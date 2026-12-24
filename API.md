@@ -1,0 +1,155 @@
+# Fuse Engine API, version 0.3.0
+
+Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
+The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
+(`import FuseEngine from ...`). It needs WebGL2 with float render targets, and it never makes an outside request by itself.
+
+## Conventions
+
+- Right-handed, **Y up**, metres, as in glTF. Matrices are 16 numbers, **column-major** (translation is 12, 13, 14).
+- Cameras and lights point down their own **-Z**, with +Y up. This is the same as Blender, so a Blender object matrix `M`
+  (Z up) becomes `C * M`, where `C` turns Z up into Y up: `(x, y, z) -> (x, z, -y)`. `FuseEngine.fromBlender(m)` does this for a
+  column-major matrix. Blender's `matrix_world` prints by rows: flatten it by columns first.
+- Colours are linear RGB, 0 to 1 and above, unless the name says sRGB. Angles are **radians**.
+
+## Quick start (headless Chrome)
+
+    const engine = await FuseEngine.create();                    // no canvas: draws off screen
+    await engine.load(glbArrayBuffer, { format: 'glb' });
+    const out = await engine.render({
+      width: 960, height: 540, mode: 'rendered', samples: 64,
+      camera: { matrix: [/* 16 */], fovY: 0.69 },
+      lights: [{ type: 'point', position: [3, 4, 2], power: 800, radius: 0.1 }],
+      world: { type: 'colour', colour: [0.05, 0.05, 0.05], strength: 1 },
+      transparent: false,
+      onProgress: p => console.log(p.samples, p.of)
+    });
+    // out.data: Uint8ClampedArray, RGBA, top row first, sRGB, straight (not premultiplied) alpha
+    const png = await engine.toBlob(out, 'image/png');
+    engine.dispose();
+
+## FuseEngine
+
+| Call | What it does |
+|---|---|
+| `FuseEngine.supported()` | `{ ok, reason, card }`. `reason` is a plain sentence to show people |
+| `await FuseEngine.create(canvas?, options?)` | Makes an engine. Options: `alpha`, `maxPixelRatio` (2), `textureBudgetMB` (256), `maxTextureSize` (2048), `warm` (true: get Rendered ready in the background) |
+| `FuseEngine.fromBlender(m16)` | Z up to Y up, for objects, cameras and lights |
+| `FuseEngine.samples` | Names of the built-in models. `FuseEngine.sample(name)` returns GLB bytes or a scene description |
+| `FuseEngine.controls(engine, element?, options?)` | Orbit, pan, zoom by mouse, touch and keyboard |
+| `FuseEngine.MODES`, `PRESETS`, `VERSION` | Lists |
+
+## Engine
+
+### `await engine.load(source, options?)` -> facts
+`source`: a URL on your own site, `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, a `FileList` or array of files (a .gltf with its .bin and
+pictures, an .obj with its .mtl), or a scene description. `options`: `format` (`'glb' | 'gltf' | 'obj' | 'stl'`, otherwise worked out),
+`name`, `files` (`{ 'name.bin': ArrayBuffer }`), `images` (`{ 0: { width, height, data } }`: 8-bit RGBA dots, top row first, used in place of that glTF image, which then needs no file), `frame` (true: aim the camera at it), `onProgress(text)`.
+The old model is freed first. Lights and cameras inside a glTF are returned in the facts and used unless you set your own.
+Facts: `{ name, format, triangles, vertices, meshes, nodes, materials, textures, animations: [{name, seconds}], lights, cameras, bounds: {min, max, centre, radius}, warnings: [] }`.
+
+Scene description, for sending geometry without a file:
+
+    { materials: [{ name, colour:[r,g,b,a], metallic, roughness, emission:[r,g,b], transmission, ior, alphaMode:'OPAQUE|MASK|BLEND', alphaCutoff, doubleSided, clearcoat, clearcoatRoughness, subsurface, sheen:[r,g,b], sheenRoughness, volume }],
+      meshes: [{ positions: Float32Array, indices?: Uint32Array, normals?, uvs?, colours?, material: 0, matrix?: [16], holdout?, shadowCatcher? }],
+      volumes?: [...] }
+
+`subsurface` is how far light travels between bounces under the skin, in metres (0 is off; about 0.0004 suits dough or wax). Only Rendered works it out; Preview softens the shading a little.
+A scene may also carry `view: { camera, world, options, lights }`, used when it is opened (`load(..., { view: false })` ignores it) and returned as `facts.view`; `detail`, the size in metres
+of its main object when the scene is much wider; `pictures: [{ bitmap }]` with `tex: { colour, normal, rough, emission, occlusion }` in a material; and `nodes` and `animations`.
+
+### `engine.setMode(mode)`
+`'wireframe' | 'solid' | 'preview' | 'rendered' | 'stylised'`.
+
+### `engine.setCamera(camera)`, `engine.getCamera()`
+Give either `matrix` (camera to world, 16) or `position`, `target` and `up`. Also:
+`projection: 'perspective' | 'orthographic' | 'equirect' | 'fisheye'`, `fovY`, or `lens` + `sensor` (both mm) + `sensorFit: 'auto' | 'horizontal' | 'vertical'` as in Blender, `orthoHeight` (metres
+seen from bottom to top), `shiftX`, `shiftY` (parts of the longer side, as Blender), `near`, `far`, `focus` (metres), `aperture` (lens radius in metres; or `fStop` with `lens`).
+`projectionMatrix` (16 numbers, column-major, OpenGL clip space) replaces `fovY`, `lens`, the shifts, `orthoHeight`, `near` and `far`. It may be off-centre, and may be
+perspective or orthographic; the path tracer builds its rays from the same numbers, so every mode lines up.
+
+`equirect` sees the whole sphere, or part of it with `longitude: [from, to]` (0 is straight ahead, right is above zero) and `latitude: [from, to]`. `fisheye` (equidistant) takes `fov`, the full angle; the circle fills
+the picture, so it is an ellipse unless the picture is square, as in Cycles, and outside it is see-through. Only Rendered can draw these: `render()` in another mode is refused, and the live view shows a plain camera. They have no lens blur.
+
+### `engine.setLights(lights)`
+`null` goes back to the lights in the file or the studio. Each light: `type: 'sun' | 'point' | 'spot' | 'area'`, `colour`, and `matrix`, or `position` + `direction`.
+- `point`, `spot`: `power` in watts (intensity = power / 4π, as Blender) or `intensity` (per steradian); `radius`. Spot: `angle` (full cone), `blend` (0 to 1).
+- `sun`: `strength` (W/m²), `angle` (full width).
+- `area`: `power` in watts (radiance = power / (π × area)) or `radiance`; `width`, `height`, `shape: 'rect' | 'disc'`.
+- `shadow: false` turns its shadow off. Up to 4,096 lights. Rendered uses them all, choosing by power and distance; the other modes draw the 16 strongest.
+Glowing triangles are sampled in the same way, so a room lit only by panels settles as fast as one lit by lamps.
+
+### `engine.setWorld(world)`
+`{ type: 'studio' | 'sky' | 'sunset' | 'kitchen' | 'colour' | 'equirect', colour, strength, rotation, visible, background, data, width, height }`.
+`equirect` takes `data` (Float32Array, RGB or RGBA, linear, top row first; centre of the picture is -Z). `background: [r,g,b]` shows a flat colour behind the
+model while the world still lights it. `visible: false` is the same as a see-through background.
+
+`seen: { data, width, height }` is a second sky picture, in the same form as `equirect`, that only the camera sees (straight on or through clear glass), while the world above gives the light. Finished as it is: `strength` is not applied to it, `rotation` is.
+`fog: { scatter: [r,g,b], absorb: [r,g,b], anisotropy, emission: [r,g,b] }` fills the whole world with fog. See "Fog and smoke".
+
+### Fog and smoke
+One form everywhere, in linear light per metre: `{ scatter, absorb, anisotropy, emission }`. `scatter` is light turned aside, `absorb` is light lost, `anisotropy` runs from -1 (back) to 1 (onwards), `emission` is light given off. Only Rendered draws it; the other styles leave it out.
+- **The world:** `world.fog`. It has no edge, so a sky or a sun behind any fog is hidden completely; a lamp is not.
+- **A closed mesh:** `extras.fuse.volume` on its glTF material, or `volume` in a scene description's material. The mesh then has no surface of its own. Either winding will do. The camera may be inside it.
+- **A box of dots (smoke, fire, cloud):** `extras.fuse.grid` on a glTF node: `{ bufferView, size: [x,y,z], matrix, emissionBufferView? }` with the fields above beside them, or, if they are left out, those of the volume material on the node's own mesh (that mesh is then only a stand-in and is replaced by the box). `matrix` is column by column and takes the unit cube to the node's own space. x runs fastest. Dots may be uint8 (0 to 1; half the memory or less) or float32 (any size), told apart by length. A dot multiplies `scatter` and `absorb`; the second set multiplies `emission`, and without it the first set does. In a scene description: `volumes: [{ size, data, emissionData?, matrix, scatter, absorb, anisotropy, emission }]`.
+Volumes that overlap add up. The first 31 are drawn. Light may turn `volumeBounces` times in fog (64; 0 is one turn, as Cycles does by default), within `bounces`. The see-through background of a picture allows for fog: alpha is 1 less the share of light that gets through.
+Very thick or very uneven volumes need more samples: a ray gives up after 1,024 steps.
+
+### Cut-outs and shadow catchers
+`extras.fuse.holdout: true` on a node: the camera sees nothing there (alpha 0), and it still blocks and reflects light. `extras.fuse.shadowCatcher: true`: the camera sees only the shadow that falls on it, black with alpha = 1 - (light with the other things there / light without them).
+In a scene description they go on the mesh. A `'float'` picture is premultiplied, so it can be laid straight over a photograph. A catcher in a picture costs about three times the drawing. Shadows only: light thrown on to a catcher by other things does not show, and mirrors do not show catchers their own shadows.
+
+### How Rendered gets ready
+Rendered is built only with the parts a scene uses (glass, coats, skin, lens blur, many lights and so on), because Windows takes many seconds to compile all of it. `create()` starts a small one at once, and `load()` starts the right one.
+In the live view people see Preview first (`progress` with `state: 'preparing'`), then a quick Rendered that leaves the costly parts out (`quick: true` in `progress`), then the full one. `render()` always waits for the full one, so finished
+pictures never depend on this. A program that can do more than a scene needs is used again, not compiled again; a page that keeps asking for something new gets the whole path tracer in the background (unless `warm: false`).
+
+### `engine.setOptions(options)`
+`resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'standard' | 'raw'`),
+`grid`, `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden }`, `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
+`stylised: { rows: 270, levels: 16, dither: 1, outline: 1 }`.
+
+### `await engine.render(settings)` -> picture
+Draws one finished picture at an exact size, without changing the view on the page.
+`width`, `height`, `samples`, `mode`, `camera`, `lights`, `world`, `transparent` (background alpha 0), `seed`, `time` + `animation`, `signal` (AbortSignal),
+`onProgress({ samples, of, ms, fraction })`, `onPicture(picture)` with `pictureEvery` (milliseconds, 1000): the picture so far, in the same `output` and `flip` form as the
+result, so a long render can be watched sharpening; and every field of `setOptions` for this picture only. `output: 'uint8'` (default, display-ready) or `'float'`
+(`Float32Array`, scene linear, RGBA, no view transform, premultiplied alpha: what Blender's Combined pass wants; in wireframe, solid and stylised it is the linear value whose plain sRGB encoding is the picture shown). `flip: true` puts the bottom row first, as Blender wants.
+`passes: ['depth', 'normal', 'albedo', 'objectIndex', 'materialIndex']` adds `out.passes.NAME`, each a `Float32Array` in the same size and `flip`, in any mode. One number a dot: `depth` (metres along the view axis, or straight-line distance
+for `equirect` and `fisheye`; 1e10 where there is nothing), `objectIndex` and `materialIndex` (from `extras.fuse.index` on the node or material, otherwise 0). These three look through the middle of each dot, once, with no lens blur. Three numbers a dot:
+`normal` (world space) and `albedo` (0 to 1), both averaged over 32 rays and 0 where there is nothing.
+**Light passes** (three numbers a dot, Rendered's light in any mode, at the picture's own `samples`, not smoothed): `diffuseDirect`, `diffuseIndirect`, `glossyDirect`, `glossyIndirect`, `transmissionDirect`, `transmissionIndirect`, `volumeDirect`, `volumeIndirect`, `emission`, `environment`, and the colours
+`diffuseColour`, `glossyColour`, `transmissionColour`. Light is sorted by what the first surface did with it, and has that surface's colour divided out. The picture is diffuseColour * (diffuseDirect + diffuseIndirect) + glossyColour * (glossyDirect + glossyIndirect) +
+transmissionColour * (transmissionDirect + transmissionIndirect) + volumeDirect + volumeIndirect + emission + environment, exactly, when `denoise` is false. Where a surface has no such colour but still sends light, the colour is 1 and the light is left whole. Direct is light met or felt after one turn. Light under the skin and cloth count as diffuse, a clear coat as glossy.
+Asking for a light also gives its colour. Ask for both halves of a kind in one call, or the colour may be patched differently. Each light pass is drawn on its own, so a full set takes several times as long as the picture.
+Returns `{ width, height, data, samples, ms, mode, stats, passes }`. It rejects with `AbortError`, or an `Error` whose `code` is `'context-lost' | 'too-big' | 'bad-file' | 'unsupported'`.
+Every draw is short, so the graphics card is never held for long.
+
+**After one `load()`, any number of `render()` calls keep the model, its pictures and its search tree on the graphics card.** Only a new camera is sent, so this is the way to
+drive a viewport. Nothing is rebuilt unless you call `load()`, change `time`, or change lights or world (those two are small).
+
+### Materials that are honoured
+Core metal and roughness with all five pictures (colour, metal-rough, normal, emission, occlusion), vertex colours, OPAQUE, MASK and BLEND. Extensions:
+`KHR_materials_transmission`, `_ior`, `_volume` (colour and distance only), `_clearcoat`, `_emissive_strength`, `_specular`, `_unlit`, and `_pbrSpecularGlossiness` (approximate). Pictures
+belonging to those extensions are not used, only their numbers. `KHR_materials_sheen` (colour and roughness; Rendered only; the base underneath gets what the cloth does not send back). `_anisotropy`, `_iridescence` and `_dispersion` are ignored and named in `facts.warnings`.
+Also `KHR_texture_transform` (one transform for each material, taken from its first picture), `KHR_lights_punctual`, `KHR_mesh_quantization`, `EXT_texture_webp`, `EXT_meshopt_compression`. Not Draco, not KTX2.
+There is no fixed limit on the number of pictures: they share one graphics card array each for colours and for data, up to 256 of each, scaled together to fit `textureBudgetMB`.
+Light under the skin has no glTF extension, so `extras.fuse: { subsurface: 0 to 1, subsurfaceRadius: [r, g, b] }` (metres) on a material is read: on at 0.5 and above, and the three distances are averaged.
+`extras.fuse.normalSpace: 'object'` on a material means its normal picture holds normals in the node's own space (glTF axes, Y up, dot × 2 − 1, no tangents); they are turned with the node. Not for skinned models.
+`extras.fuse.atlas: true` samples all of a material's pictures smoothly at full size only, never wrapped or shrunk with distance, for baked pictures whose neighbouring dots belong to other triangles.
+Pictures are only made smaller when they pass `maxTextureSize`, the card's own limit or `textureBudgetMB` (each may be raised in `create`, for example to 4096 and 1024); `facts.warnings` then says so.
+Glass: a file with `transmission` but no `volume` is thin glass by the glTF rules. For files written by Blender the engine treats it as solid glass; `load(..., { solidGlass: true | false })` decides it.
+
+### The live view
+`engine.start()`, `engine.stop()`, `engine.resize()`, `engine.redraw()`, `engine.frame()` (aim at the model), `engine.facts()`,
+`engine.play(index = 0)`, `engine.pause()`, `engine.seek(seconds)`,
+`engine.on(event, fn)`: `'progress' | 'mode' | 'error' | 'load' | 'lost' | 'restored' | 'camera'`; returns a function that removes it.
+The view pauses itself while the page is hidden or the canvas is out of sight.
+
+### Controls and samples
+`FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
+second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and
+`FuseEngine.addSample(key, title, make)` adds another. `FuseEngine.shapes` has the small mesh builders they use.
+
+### `engine.toBlob(picture, type?, quality?)`, `engine.dispose()`
+`dispose()` frees everything on the graphics card. Call `load()` again instead if you only want another model.

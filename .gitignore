@@ -1,0 +1,6 @@
+node_modules/
+dist/viewer.html
+dist/compare.html
+test/out/
+test/old-engine.js
+.DS_Store

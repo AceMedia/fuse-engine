@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+// Joins src/ into dist/: the library as a plain script and as a module, the one-tag embed (library + <fuse-viewer>),
+// and the self-contained viewer pages. No dependencies: node build.mjs
+import fs from 'fs'; import path from 'path'; import crypto from 'crypto';
+const here = path.dirname(new URL(import.meta.url).pathname);
+const R = f => fs.readFileSync(path.join(here, f), 'utf8');
+const W = (f, s) => { fs.mkdirSync(path.dirname(path.join(here, f)), { recursive: true }); fs.writeFileSync(path.join(here, f), s); console.log(f, (Buffer.byteLength(s) / 1024).toFixed(0) + ' KB'); };
+const parts = fs.readdirSync(path.join(here, 'src')).filter(f => /^\d.*\.js$/.test(f)).sort().map(f => R('src/' + f)).join('\n');
+const version = (parts.match(/VERSION: '([^']+)'/) || [])[1]; if (!version) throw Error('No VERSION in src');
+const note = `Fuse Engine ${version}. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja`;
+const body = `(function (root) {\n'use strict';\n${parts}\nif (typeof module !== 'undefined' && module.exports) module.exports = FuseEngine; else root.FuseEngine = FuseEngine;\n})(typeof globalThis !== 'undefined' ? globalThis : this);\n`;
+const lib = `// ${note}\n${body}`;
+W('dist/fuse-engine.js', lib);
+W('dist/fuse-engine.mjs', `// ${note}\n${parts}\nexport { FuseEngine };\nexport default FuseEngine;\n`);
+const viewer = `// ${note}\n// One tag for a page: the library and the <fuse-viewer> element.\n${body}${R('embed/fuse-viewer-element.js')}`;
+W('dist/fuse-viewer.js', viewer);
+for (const p of fs.readdirSync(path.join(here, 'viewer')).filter(f => f.endsWith('.html')))
+  W('dist/' + p, R('viewer/' + p)
+    .replace(/<script src="([^"]+)"><\/script>/g, (_, f) => '<script>' + (f.includes('fuse-engine') ? lib : R('viewer/' + f)).replace(/<\/script/gi, '<\\/script') + '</script>')
+    .replace(/<link rel="stylesheet" href="([^"]+)">/g, (_, f) => `<style>${R('viewer/' + f)}</style>`));
+// What a page needs to pin the embed: its size and integrity value.
+const sri = f => 'sha384-' + crypto.createHash('sha384').update(fs.readFileSync(path.join(here, f))).digest('base64');
+W('dist/manifest.json', JSON.stringify({ version, files: ['fuse-viewer.js', 'fuse-engine.js', 'fuse-engine.mjs', 'embed.html'].map(f => ({ name: f, bytes: fs.statSync(path.join(here, 'dist', f)).size, integrity: sri('dist/' + f), sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(here, 'dist', f))).digest('hex') })) }, null, 1) + '\n');

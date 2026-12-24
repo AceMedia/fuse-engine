@@ -1,0 +1,10 @@
+// Packs three models from the game that Fuse Quest's own tools made (no outside pictures or meshes) into viewer/game-samples.js.
+import fs from 'fs'; import path from 'path'; import vm from 'vm'; import zlib from 'zlib'; const here = path.dirname(new URL(import.meta.url).pathname), G = path.join(here, '../../r3'), b = {}; b.window = b; b.globalThis = b; vm.runInNewContext(fs.readFileSync(G + '/src/game3d/143c-skateboard-model.js', 'utf8'), b);
+const g = { pos: [], nrm: [], col: [], idx: [] }; b.FQSkateModel.appendGeometry(g); const b64 = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64'), P = Float32Array.from(g.pos), C = Uint8Array.from(g.col, v => Math.round(Math.pow(Math.min(1, v), 1.6) * 255)), I = Uint16Array.from(g.idx); if (g.pos.length / 3 > 65535) throw Error('too many corners');
+const glb = f => zlib.gzipSync(fs.readFileSync(`${G}/assets/models/landmark/${f}`), { level: 9 }).toString('base64');
+fs.writeFileSync(path.join(here, 'game-samples.js'), `// Our own models from Fuse Quest: made by tools in the game's repository, with no outside pictures or meshes. Written by make-game-samples.mjs.
+(() => { const zip = async s => new Response(new Blob([un(s)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+FuseEngine.addSample('skateboard', 'Skateboard from the game', () => { const c = new Uint8Array(un('${b64(C)}')); return { name: 'Skateboard', materials: [{ name: 'Painted', colour: [1, 1, 1], roughness: .38 }], meshes: [{ name: 'Board', positions: new Float32Array(un('${b64(P)}')), indices: Uint32Array.from(new Uint16Array(un('${b64(I)}'))), colours: Float32Array.from(c, v => v / 255), material: 0 }] }; });
+FuseEngine.addSample('crucible', 'Theatre from the game', () => zip('${glb('crucible.glb')}'));
+FuseEngine.addSample('parkhill', 'Hillside flats from the game', () => zip('${glb('park-hill.glb')}'));
+})();\n`); console.log('triangles', g.idx.length / 3, 'bytes', fs.statSync(path.join(here, 'game-samples.js')).size);

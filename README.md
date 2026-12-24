@@ -1,0 +1,106 @@
+# Fuse Engine
+
+A small 3D engine for web pages. It opens a model (GLB, glTF, OBJ or STL) and draws it in five ways, from bare lines to a path traced picture. It is one script with no dependencies, and it makes no outside requests by itself.
+
+Fuse Engine grew out of quest.js, the WebGL2 engine of [Fuse Quest](https://talkfuse.com/quest/), the game on TalkFuse. It is made by [AceMedia](https://acemedia.ninja). Site, live demo and embed builder: **https://fuse.acemedia.ninja**
+
+## Put a model on your page
+
+    <script defer src="dist/fuse-viewer.js"></script>
+    <fuse-viewer src="chair.glb" turn style="height:420px"></fuse-viewer>
+
+`fuse-viewer.js` is the library and the `<fuse-viewer>` element in one file. Attributes: `src`, `sample` (a built-in model when there is no `src`), `mode` (`preview`, `rendered`, `wireframe`, `solid`, `stylised`), `turn`, `buttons="off"`, `world` (`studio`, `sky`, `sunset`, `kitchen`), `background` (six hex digits), `floor="off"` and `alt`. It fires `fuse-load` and `fuse-error`, and the engine is at `element.engine`. Nothing is fetched or compiled until the viewer is near the screen.
+
+A model on another website must be served with an `Access-Control-Allow-Origin` header that allows your page.
+
+The site gives a pinned copy on a CDN with an integrity value, so you do not have to host the file. Where scripts are not allowed, use the page in an iframe: `dist/embed.html#model=https://example.com/chair.glb&turn=1`.
+
+## What is here
+
+- `dist/fuse-viewer.js`: the one-tag embed. `dist/fuse-engine.js`: the library alone as a plain script (`FuseEngine`). `dist/fuse-engine.mjs`: the same as a module.
+- `dist/embed.html`: one model, for an iframe. `node build.mjs` also writes `dist/viewer.html` (the full viewer) and `dist/compare.html` (two looks side by side); those two hold the big samples, so they are built, not committed.
+- `API.md`: every call. `src/` is the library, `embed/` the element, `viewer/` the pages.
+- `node build.mjs` rebuilds `dist/`. It needs Node and nothing else.
+
+New in 0.3, all in Rendered: fog, smoke and fire; cut-outs and shadow catchers; light passes; cloth (sheen); a sky only the camera sees. They are only compiled for a scene that uses them.
+
+## The name
+
+"Fuse.js" is a widely used JavaScript search library, and it uses the names `fuse.js` and `Fuse`. So nothing here is called that: the global is `FuseEngine`, the element is `fuse-viewer` and the files are `fuse-engine` and `fuse-viewer`.
+
+## Use the library
+
+    <canvas id="c"></canvas><script src="fuse-engine.js"></script>
+    <script>(async () => {
+      const engine = await FuseEngine.create(document.getElementById('c'));
+      await engine.load('model.glb'); engine.setMode('preview'); FuseEngine.controls(engine); engine.start();
+    })();</script>
+
+The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&turn=1`. Also `sample`, `mode`, `buttons=0`, `floor=0`, `world` and `back` (a colour such as `2b2d31`).
+
+## What each mode costs
+
+Measured on a Windows PC with an RX 7800 XT and nothing else running, 1920x1080. "Turning" is the live view while the camera moves; 125 to 129 was the most that test page could show,
+so the time on the card says more. Iced doughnut: 237,366 triangles. Knot: 260,000.
+
+| Mode | Turning, both models | One picture on the card, doughnut / knot |
+|---|---|---|
+| Wireframe | 126 / 124 a second | 3.0 / 2.9 ms |
+| Solid | 128 a second | 3.4 / 2.8 ms |
+| Preview | 128 / 125 a second | 5.9 / 3.2 ms |
+| Stylised | 128 / 125 a second | 1.5 / 1.4 ms |
+| Rendered | 129 / 125 a second, coarse and grainy until it stops | see below |
+
+Rendered, once still:
+
+| Resolution and samples | Iced doughnut | Knot |
+|---|---|---|
+| 25%, 16 | 0.12 s | 0.04 s |
+| 50%, 16 | 0.27 s | 0.11 s |
+| 50%, 64 | 0.79 s | 0.13 s |
+| 100%, 64 | 2.46 s | 0.51 s |
+| 100%, 256 | 8.45 s | 1.58 s |
+
+The doughnut costs more because light also travels under its skin.
+
+The first time Rendered is used on a machine its shaders must be compiled. From opening the viewer on that PC, with shaders it had never seen, in seconds (two runs):
+
+| Sample | Preview | First Rendered picture, quick version | Full version | 0.2.0, first Rendered picture |
+|---|---|---|---|---|
+| Iced doughnut | 0.8 to 0.9 | 2.3 to 2.6 | 3.5 to 4.2 | 6.5 to 7.6 |
+| Windmill | 0.6 to 0.7 | 2.1 to 2.3 | 3.1 to 3.2 | 6.2 to 7.1 |
+| Materials | 0.7 to 0.8 | 3.0 to 3.1 | 4.1 to 4.3 | not measured |
+| Skateboard | 0.7 to 0.8 | 2.3 to 2.6 | 2.7 to 3.1 | not measured |
+
+A PC that is busy compiling other things takes several times as long. Later visits are quicker.
+No figures were taken on a phone.
+
+## Tests
+
+`node test/unit.mjs` needs no browser. `node test/run.mjs NAME...` runs cases from `test/cases.mjs` in headless Chrome (needs Playwright). `light` compares lamps with Cycles, `models` checks moving and still models written by Blender (`test/make-blender-models.py`) against where Blender puts every corner, `drop` drags files and a folder onto the viewer,
+`formats` opens the same scene from every kind of file, `wait` checks what people see while Rendered gets ready, and `speed` and `cold` are only meaningful on an idle machine.
+`fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
+`same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
+
+## Limits
+
+Fog and smoke grain clears more slowly than the rest of a picture, and the smoothing does little for it. Light passes are each drawn on their own, so a full set takes several times the picture's own time.
+
+No Draco or KTX2 files. Extension pictures are not read, only their numbers. The quick modes draw the 16 strongest lamps, four of them with shadows; Rendered takes up to 4,096. Rendered needs its shaders compiled first, in the background;
+Preview, then a quick version without glass, coats, skin or lens blur, is shown until then. Moving models are shown in Preview while they play.
+
+## Samples
+
+The doughnuts, materials, knot and windmill are made in code. The iced doughnut is the one from our own render test (`viewer/make-doughnut.mjs`). The skateboard, theatre and flats
+come from Fuse Quest and were made by the game's own tools, with no outside pictures or meshes. `viewer/make-doughnut.mjs` and `viewer/make-game-samples.mjs` are kept to show how
+`iced-doughnut.js` and `game-samples.js` were written; they read files that are not in this repository.
+
+## Credits
+
+The code is our own. These published formulas are used: Khronos PBR Neutral tone curve (Apache 2.0); Narkowicz's filmic fit (public domain); Karis's fit for reflected
+surroundings; Burley 2020, scrambled Sobol sampling; Dupuy and Benyoub 2023, visible facet sampling; Hanika 2021, smooth shadow edges; Henyey and Greenstein 1941, how fog turns light; Estevez and Kulla 2017, cloth; Chiang and others 2016, the colour of light that has been under a skin;
+the meshopt compressed format, read by our own decoder. The dither pattern and pass order follow quest.js, the game's engine.
+
+## Licence
+
+MIT, see `LICENSE`. The sample models are part of this repository and under the same licence. The Blender add-on that renders with this engine is a separate project under the GPL: https://github.com/AceMedia/fuse-blender

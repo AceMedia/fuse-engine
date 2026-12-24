@@ -1,0 +1,26 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine model viewer</title>
+<meta name="claude:search" content="Fuse Engine model viewer: open a 3D model (GLB, glTF, OBJ or STL) and see it in wireframe, solid, preview, path traced and stylised pixel looks, with a realistic iced doughnut as the sample.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'self' data: blob:">
+<link rel="stylesheet" href="viewer.css"></head><body><div id="app">
+<header><div><strong id="title">Fuse Engine</strong><button id="open" class="go">Open a model</button><select id="sample" aria-label="Sample model"></select><input id="file" type="file" multiple hidden accept=".glb,.gltf,.obj,.stl,.bin,.mtl,.png,.jpg,.jpeg,.webp"></div>
+<div class="modes" role="group" aria-label="How to draw it"></div><div class="grow"></div><div id="acts"><button id="fit" title="F">Fit model</button><button id="save">Save picture</button></div><div><button id="more" aria-expanded="true">Settings</button></div></header>
+<main id="stage"><canvas tabindex="0" aria-label="3D model. Drag or use the arrow keys to turn, scroll or use plus and minus to zoom, hold Shift to slide, F to fit."></canvas><div id="drop" hidden>Drop your model here</div><div id="say" role="status"><div><p>Getting ready</p></div></div></main>
+<aside id="panel"><div id="acts2"></div>
+<h2>Picture</h2>
+<div class="row"><label for="res">Sharpness</label><select id="res"><option value="0.25">25%, fastest</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option></select></div>
+<div class="row"><label for="spp">Samples</label><select id="spp"><option value="16">16, quick</option><option value="64">64</option><option value="256" selected>256, normal</option><option value="1024">1,024, fine</option><option value="4000">4,000, best</option></select></div>
+<div class="row"><label for="look">Colour curve</label><select id="look"><option value="natural">Natural</option><option value="photo">Photograph</option><option value="filmic">Filmic</option><option value="standard">None</option></select></div>
+<div class="row"><label for="exp">Brightness</label><input id="exp" type="range" min="-3" max="3" step="0.1" value="0"></div>
+<label class="tick"><input id="clean" type="checkbox" checked>Smooth away grain until it settles</label><label class="tick" id="blurRow" hidden><input id="blur" type="checkbox" checked>Blur what is out of focus</label>
+<h2>Light and backdrop</h2>
+<div class="row"><label for="world">Surroundings</label><select id="world"><option value="studio">Studio</option><option value="sky">Open sky</option><option value="sunset">Sunset</option><option value="kitchen">Kitchen window</option><option value="colour">Even grey</option></select></div>
+<div class="row"><label for="turn">Turn light</label><input id="turn" type="range" min="0" max="360" step="1" value="0"></div>
+<div class="row"><label for="power">Light level</label><input id="power" type="range" min="0" max="3" step="0.05" value="1"></div>
+<div class="row"><label for="back">Backdrop</label><select id="back"><option value="flat">Plain colour</option><option value="world">Surroundings</option><option value="clear">See-through</option></select></div>
+<div class="row" id="colourRow"><label for="colour">Colour</label><input id="colour" type="color" value="#3a3d42"></div>
+<label class="tick" id="fileLightRow" hidden><input id="fileLights" type="checkbox" checked>Use the lights in the file</label>
+<label class="tick"><input id="floor" type="checkbox" checked>Floor</label><label class="tick"><input id="grid" type="checkbox">Grid, except in Rendered</label><label class="tick"><input id="spin" type="checkbox">Turn slowly</label>
+<h2>Look from</h2><div class="sides"><button data-v="front">Front</button><button data-v="right">Right</button><button data-v="top">Top</button><button data-v="back">Back</button><button data-v="left">Left</button><button data-v="bottom">Below</button></div>
+<h2>This model</h2><dl id="facts"></dl><p class="note" id="warn"></p></aside>
+<footer><div id="anim" hidden><button id="play">Play</button><select id="clip" aria-label="Animation"></select><input id="time" type="range" min="0" max="1" step="0.001" value="0" aria-label="Moment"></div><progress id="bar" max="1" value="0" hidden></progress><span id="state"></span><span id="cost"></span></footer>
+</div><script src="../dist/fuse-engine.js"></script><script src="iced-doughnut.js"></script><script src="iced-build.js"></script><script src="game-samples.js"></script><script src="viewer.js"></script></body></html>

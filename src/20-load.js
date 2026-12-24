@@ -179,12 +179,12 @@ function loadScene(s, opt) {
 async function readModel(source, opt = {}) {
   opt = { ...opt, files: { ...(opt.files || {}) } }; let data = source, name = opt.name;
   const list = source && typeof FileList !== 'undefined' && source instanceof FileList ? [...source] : Array.isArray(source) ? source : null;
-  if (list) { for (const f of list) opt.files[f.webkitRelativePath || f.name] = f; data = list.find(f => /\.(glb|gltf)$/i.test(f.name)) || list.find(f => /\.(obj|stl)$/i.test(f.name)); if (!data) throw bad('Please choose a .glb, .gltf, .obj or .stl file.'); }
+  if (list) { for (const f of list) opt.files[f.webkitRelativePath || f.name] = f; data = list.find(f => /\.(glb|gltf)$/i.test(f.name)) || list.find(f => /\.(obj|stl)$/i.test(f.name)); if (!data) data = list.find(f => /\.(rbxl|rbxlx|rbxm|rbxmx)$/i.test(f.name)); if (!data) throw bad('Please choose a .glb, .gltf, .obj or .stl file, or a Roblox .rbxl, .rbxlx, .rbxm or .rbxmx file.'); }
   if (typeof data === 'string') { const u = new URL(data, location.href); opt.base = u.href; name = name || decodeURIComponent(u.pathname.split('/').pop()); const r = await fetch(u); if (!r.ok) throw bad(`The model could not be fetched (${r.status}).`); data = await r.arrayBuffer(); }
   if (typeof Blob !== 'undefined' && data instanceof Blob) { name = name || data.name; data = await data.arrayBuffer(); }
   if (data && (data.meshes || data.volumes)) return loadScene(data, opt);
-  if (!data || !(data instanceof ArrayBuffer || ArrayBuffer.isView(data))) throw bad('There is no model to open.'); const d = bytes(data); opt.name = (name || 'model').replace(/\.(glb|gltf|obj|stl)$/i, ''); if (!d.length) throw bad('This file is empty.');
-  let f = (opt.format || (/\.(glb|gltf|obj|stl)$/i.exec(name || '') || [])[1] || '').toLowerCase(); if (d[0] === 0x67 && d[1] === 0x6c && d[2] === 0x54) f = 'glb';
+  if (!data || !(data instanceof ArrayBuffer || ArrayBuffer.isView(data))) throw bad('There is no model to open.'); const d = bytes(data); opt.name = (name || 'model').replace(/\.(glb|gltf|obj|stl|rbxlx?|rbxmx?)$/i, ''); if (!d.length) throw bad('This file is empty.');
+  let f = (opt.format || (/\.(glb|gltf|obj|stl|rbxlx?|rbxmx?)$/i.exec(name || '') || [])[1] || '').toLowerCase(); if (d[0] === 0x67 && d[1] === 0x6c && d[2] === 0x54) f = 'glb'; if (d[0] === 0x3c && text(d.subarray(0, 7)) === '<roblox') f = 'rbxl'; if (/^rbx/.test(f)) return loadRoblox(d, opt);
   if (!f) { const h = text(d.subarray(0, 400)).trim(); f = h[0] === '{' ? 'gltf' : d.length > 84 && d.length === 84 + new DataView(d.buffer, d.byteOffset).getUint32(80, true) * 50 ? 'stl' : /^solid\s/.test(h) ? 'stl' : /(^|\n)(v|o|g|mtllib|#)\s/.test(h) ? 'obj' : ''; }
-  if (f === 'glb' || f === 'gltf') return loadGltf(d, opt); if (f === 'obj') return loadObj(d, opt); if (f === 'stl') return loadStl(d, opt); throw bad('This kind of file cannot be opened. Please choose a .glb, .gltf, .obj or .stl file.');
+  if (f === 'glb' || f === 'gltf') return loadGltf(d, opt); if (f === 'obj') return loadObj(d, opt); if (f === 'stl') return loadStl(d, opt); throw bad('This kind of file cannot be opened. Please choose a .glb, .gltf, .obj or .stl file, or a Roblox .rbxl, .rbxlx, .rbxm or .rbxmx file.');
 }

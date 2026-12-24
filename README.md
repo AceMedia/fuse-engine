@@ -1,6 +1,6 @@
 # Fuse Engine
 
-A small 3D engine for web pages. It opens a model (GLB, glTF, OBJ or STL) and draws it in five ways, from bare lines to a path traced picture. It is one script with no dependencies, and it makes no outside requests by itself.
+A small 3D engine for web pages. It opens a model (GLB, glTF, OBJ, STL, or a place saved from Roblox Studio) and draws it in five ways, from bare lines to a path traced picture. It is one script with no dependencies, and it makes no outside requests by itself.
 
 Fuse Engine grew out of quest.js, the WebGL2 engine of [Fuse Quest](https://talkfuse.com/quest/), the game on TalkFuse. It is made by [AceMedia](https://acemedia.ninja). Site, live demo and embed builder: **https://fuse.acemedia.ninja**
 
@@ -104,3 +104,25 @@ the meshopt compressed format, read by our own decoder. The dither pattern and p
 ## Licence
 
 MIT, see `LICENSE`. The sample models are part of this repository and under the same licence. The Blender add-on that renders with this engine is a separate project under the GPL: https://github.com/AceMedia/fuse-blender
+
+## Opening a visitor's own file
+
+    <input type="file" id="pick">
+    <fuse-viewer id="v" sample="none" style="height:420px"></fuse-viewer>
+    <script>pick.onchange = () => v.open(pick.files[0]);</script>
+
+`open()` takes a `File`, a `Blob`, bytes, or a list of files (a .gltf with its .bin and pictures). The file is read in the page and is not sent anywhere.
+
+## Roblox Studio files
+
+`.rbxl`, `.rbxlx`, `.rbxm` and `.rbxmx` files open like any other model. The reader is our own, written from the published descriptions of the formats.
+
+- Read: blocks, balls, cylinders and wedges, with their place, size, colour, material and transparency.
+- Shown simply: unions and mesh models are drawn from the simple outline saved in the file, or as a box, because their detail is kept on Roblox's servers.
+- Left out: decals and textures, terrain, characters, sounds, lighting and effects.
+- Scripts are never run. Their text is not even decoded.
+- Nothing is fetched from Roblox.
+
+`examples/tiny-town.rbxlx` is a small place of our own to try (`node examples/make-tiny-town.mjs` writes it). `node test/roblox.mjs` checks the reader.
+
+Fuse Engine is not made by, endorsed by or connected with Roblox Corporation. Open only places you made or have permission to use.

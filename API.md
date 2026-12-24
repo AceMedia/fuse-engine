@@ -1,4 +1,4 @@
-# Fuse Engine API, version 0.3.0
+# Fuse Engine API, version 0.4.0
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
@@ -43,10 +43,14 @@ The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or
 
 ### `await engine.load(source, options?)` -> facts
 `source`: a URL on your own site, `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, a `FileList` or array of files (a .gltf with its .bin and
-pictures, an .obj with its .mtl), or a scene description. `options`: `format` (`'glb' | 'gltf' | 'obj' | 'stl'`, otherwise worked out),
+pictures, an .obj with its .mtl), or a scene description. `options`: `format` (`'glb' | 'gltf' | 'obj' | 'stl' | 'rbxl'`, otherwise worked out),
 `name`, `files` (`{ 'name.bin': ArrayBuffer }`), `images` (`{ 0: { width, height, data } }`: 8-bit RGBA dots, top row first, used in place of that glTF image, which then needs no file), `frame` (true: aim the camera at it), `onProgress(text)`.
 The old model is freed first. Lights and cameras inside a glTF are returned in the facts and used unless you set your own.
 Facts: `{ name, format, triangles, vertices, meshes, nodes, materials, textures, animations: [{name, seconds}], lights, cameras, bounds: {min, max, centre, radius}, warnings: [] }`.
+
+Roblox places and models (`.rbxl`, `.rbxlx`, `.rbxm`, `.rbxmx`) open the same way. Only shapes, places, colours and materials are read; scripts are
+stepped over and never run, and nothing is fetched from Roblox. Facts then carry `roblox: { shown, blocks, balls, cylinders, wedges, outlines, meshBoxes, hidden, scripts, pictures, terrain }`
+and `warnings` holds plain sentences about what was left out. One stud becomes 0.28 metres.
 
 Scene description, for sending geometry without a file:
 
@@ -106,7 +110,7 @@ pictures never depend on this. A program that can do more than a scene needs is 
 
 ### `engine.setOptions(options)`
 `resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'standard' | 'raw'`),
-`grid`, `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden }`, `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
+`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden }`, `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
 `stylised: { rows: 270, levels: 16, dither: 1, outline: 1 }`.
 
 ### `await engine.render(settings)` -> picture

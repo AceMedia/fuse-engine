@@ -4,7 +4,7 @@
 //
 // Attributes: src (a .glb, .gltf, .obj or .stl address), sample (a built-in model when there is no src), mode (preview,
 // rendered, wireframe, solid or stylised), turn (turn slowly), buttons="off" (hide the mode buttons), world (studio, sky,
-// sunset or kitchen), background (six hex digits), floor="off" (no floor under the model), alt (what the model is, for
+// sunset or kitchen), background (six hex digits, or none to let the page show through), floor="off" (no floor under the model), alt (what the model is, for
 // screen readers).
 // Events: fuse-load (detail: the model's facts) and fuse-error (detail: { message }). The engine is at element.engine.
 (function () {
@@ -56,9 +56,9 @@
     _turn() { return this.hasAttribute('turn') && this.getAttribute('turn') !== 'off' && !matchMedia('(prefers-reduced-motion:reduce)').matches ? .4 : 0; }
     _fail(e) { const message = (e && e.message) || 'This model could not be opened.'; this._say.textContent = message; this.dispatchEvent(new CustomEvent('fuse-error', { detail: { message } })); }
     _world() {
-      const world = this.getAttribute('world'), hex = hexOf(this.getAttribute('background'));
+      const world = this.getAttribute('world'), clear = this.getAttribute('background') === 'none', hex = hexOf(this.getAttribute('background')); this.engine.setOptions({ transparent: clear });
       this.engine.setWorld({ type: FE.WORLDS.includes(world) && world !== 'equirect' && world !== 'colour' ? world : 'studio', background: [0, 2, 4].map(i => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2)) });
-      this.style.background = '#' + hex;
+      this.style.background = clear ? 'transparent' : '#' + hex;
     }
     _mode() { const m = this.getAttribute('mode'); if (m === 'rendered' && this.engine.anim && this.engine.anim.playing) this.engine.pause(); this.engine.setMode(FE.MODES.includes(m) ? m : 'preview'); }
     _buttons() {
@@ -79,11 +79,14 @@
         this._buttons(); await this._load(); if (job === this._job) engine.start();
       } catch (e) { if (job === this._job) this._fail(e); }
     }
+    // Show a model you already hold: a File, a Blob, bytes, or a list of files (a .gltf with its parts). Nothing is fetched.
+    open(source, options) { this._data = source ? { source, options } : null; if (this.engine) return this._load(); if (!this._seen) { this._seen = true; if (this._watch) { this._watch.disconnect(); this._watch = null; } return this._open(); } }
     async _load() {
       const engine = this.engine, src = this.getAttribute('src'), sample = this.getAttribute('sample'), n = this._n = (this._n || 0) + 1;
+      if (!this._data && !src && sample === 'none') { this._say.textContent = ''; return; } // waiting for open()
       this._say.textContent = 'Opening the model';
       try {
-        const facts = await engine.load(src ? new URL(src, document.baseURI).href : await FE.sample(FE.samples.includes(sample) ? sample : 'doughnut'));
+        const own = this._data, facts = own ? await engine.load(own.source, own.options) : await engine.load(src ? new URL(src, document.baseURI).href : await FE.sample(FE.samples.includes(sample) ? sample : 'doughnut'));
         if (n !== this._n || engine !== this.engine) return;
         this._say.textContent = ''; if (facts.animations && facts.animations.length && engine.mode !== 'rendered') engine.play(0);
         this.dispatchEvent(new CustomEvent('fuse-load', { detail: facts }));

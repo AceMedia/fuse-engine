@@ -13,7 +13,7 @@ function loadVox(d, opt) {
     if (id === 'SIZE') size = [int(), int(), int()];
     else if (id === 'XYZI') { const k = int(); if (!size || k < 0 || o + k * 4 > end) throw voxBad(VOX_CUT); models.push({ size, n: k, at: o }); size = null; }
     else if (id === 'RGBA') { if (n < 1024) throw voxBad(VOX_CUT); pal = d.subarray(start, start + 1024); }
-    else if (id === 'nTRN') { const node = int(); dict(); const child = int(); int(); int(); const frames = int(); let f = {}; for (let i = 0; i < frames; i++) { const q = dict(); if (!i) f = q; } nodes.set(node, { kind: 't', child, t: (f._t || '0 0 0').trim().split(/\s+/).map(Number), r: f._r == null ? 4 : +f._r }); }
+    else if (id === 'nTRN') { const node = int(), hid = dict()._hidden === '1'; const child = int(); int(); int(); const frames = int(); let f = {}; for (let i = 0; i < frames; i++) { const q = dict(); if (!i) f = q; } nodes.set(node, { kind: 't', hid, child, t: (f._t || '0 0 0').trim().split(/\s+/).map(Number), r: f._r == null ? 4 : +f._r }); }
     else if (id === 'nGRP') { const node = int(); dict(); const k = int(), kids = []; if (k < 0 || k > 1e6) throw voxBad(VOX_CUT); for (let i = 0; i < k; i++) kids.push(int()); nodes.set(node, { kind: 'g', kids }); }
     else if (id === 'nSHP') { const node = int(); dict(); const k = int(), ids = []; if (k < 0 || k > 1e6) throw voxBad(VOX_CUT); for (let i = 0; i < k; i++) { ids.push(int()); dict(); } nodes.set(node, { kind: 's', ids }); }
     else if (id === 'MATL') { const i = int(); matl.set(i, dict()); }
@@ -24,7 +24,7 @@ function loadVox(d, opt) {
   const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], turn = b => { const a = b & 3, c = (b >> 2) & 3, e = 3 - a - c, m = [0, 0, 0, 0, 0, 0, 0, 0, 0]; if (a === c || e < 0 || e > 2) return I3; m[a] = b & 16 ? -1 : 1; m[3 + c] = b & 32 ? -1 : 1; m[6 + e] = b & 64 ? -1 : 1; return m; };
   const mul3 = (A, B) => { const r = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r.push(A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]); return r; }, app = (A, v) => [A[0] * v[0] + A[1] * v[1] + A[2] * v[2], A[3] * v[0] + A[4] * v[1] + A[5] * v[2], A[6] * v[0] + A[7] * v[1] + A[8] * v[2]];
   const placed = []; if (nodes.has(0)) { const seen = new Set(), walk = (id, R, T, depth) => { const q = nodes.get(id); if (!q || depth > 64 || seen.has(id)) return; seen.add(id);
-      if (q.kind === 't') { const t = app(R, q.t.length === 3 && q.t.every(Number.isFinite) ? q.t : [0, 0, 0]); walk(q.child, mul3(R, turn(q.r)), [T[0] + t[0], T[1] + t[1], T[2] + t[2]], depth + 1); }
+      if (q.kind === 't') { if (q.hid) { seen.delete(id); return; } const t = app(R, q.t.length === 3 && q.t.every(Number.isFinite) ? q.t : [0, 0, 0]); walk(q.child, mul3(R, turn(q.r)), [T[0] + t[0], T[1] + t[1], T[2] + t[2]], depth + 1); }
       else if (q.kind === 'g') for (const k of q.kids) walk(k, R, T, depth + 1); else for (const m of q.ids) if (models[m]) placed.push({ m: models[m], R, T }); seen.delete(id); }; walk(0, I3, [0, 0, 0], 0); }
   if (!placed.length) for (const m of models) placed.push({ m, R: I3, T: [0, 0, 0] });
   // every block into one grid
@@ -39,10 +39,10 @@ function loadVox(d, opt) {
   const colourOf = i => pal ? [pal[(i - 1) * 4], pal[(i - 1) * 4 + 1], pal[(i - 1) * 4 + 2]] : (h => [0, 8, 4].map(n => { const k = (n + h * 12) % 12; return Math.round(255 * (.55 - .35 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }))((i * 47 % 255) / 255);
   const glass = new Uint8Array(256), mats = new Map(), groups = new Map();
   const material = i => { let k = mats.get(i); if (k != null) return k; const c = colourOf(i).map(v => lin(v / 255)), q = matl.get(i) || {}, num = (key, def) => Number.isFinite(+q[key]) && q[key] !== undefined && q[key] !== '' ? +q[key] : def, m = { ...MATERIAL(), name: 'Colour ' + i, colour: [...c, 1], roughness: clamp(num('_rough', .8), .02, 1) };
-    if (q._type === '_metal') m.metallic = clamp(num('_metal', 1), 0, 1); else if (q._type === '_emit') m.emission = c.map(v => Math.min(60, v * Math.max(.5, num('_emit', 1) * Math.pow(10, clamp(num('_flux', 0), 0, 4)) * 2)));
-    else if (q._type === '_glass' || q._type === '_blend' || q._type === '_media') { const see = clamp(num('_trans', num('_alpha', .5)), 0, .95); if (see > 0) { m.colour[3] = 1 - see; m.alphaMode = 'BLEND'; m.roughness = clamp(num('_rough', .1), .02, 1); } }
+    if (q._type === '_metal') m.metallic = clamp(num('_metal', num('_weight', 1)), 0, 1); else if (q._type === '_emit') m.emission = c.map(v => Math.min(60, v * Math.max(.5, num('_emit', num('_weight', 1)) * Math.pow(10, clamp(num('_flux', 0), 0, 4)) * 2)));
+    else if (q._type === '_glass' || q._type === '_blend' || q._type === '_media') { const see = clamp(num('_trans', num('_alpha', num('_weight', .5))), 0, .95); if (see > 0) { m.colour[3] = 1 - see; m.alphaMode = 'BLEND'; m.roughness = clamp(num('_rough', .1), .02, 1); } }
     k = mats.size; mats.set(i, k); groups.set(i, { m, pos: [], nrm: [], idx: [] }); return k; };
-  for (const [i, q] of matl) if (i > 0 && i < 256 && (q._type === '_glass' || q._type === '_blend' || q._type === '_media') && +(q._trans ?? q._alpha ?? .5) > 0) glass[i] = 1;
+  for (const [i, q] of matl) if (i > 0 && i < 256 && (q._type === '_glass' || q._type === '_blend' || q._type === '_media') && +(q._trans ?? q._alpha ?? q._weight ?? .5) > 0) glass[i] = 1;
   // the faces that show, slice by slice, with flat runs of one colour joined
   const at = (x, y, z) => x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D ? 0 : G[x + W * (y + H * z)], out3 = v => [(v[0] + lo[0]) * VOX_UNIT, (v[2] + lo[2]) * VOX_UNIT, -(v[1] + lo[1]) * VOX_UNIT]; let quads = 0;
   for (let a = 0; a < 3; a++) { const u = (a + 1) % 3, v = (a + 2) % 3, U = dim[u], V = dim[v], mask = new Uint8Array(U * V), p = [0, 0, 0];

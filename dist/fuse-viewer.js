@@ -1,4 +1,4 @@
-// Fuse Engine 0.5.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Engine 0.5.1. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // One tag for a page: the library and the <fuse-viewer> element.
 (function (root) {
 'use strict';
@@ -628,7 +628,7 @@ async function loadBlockbench(d, opt) {
   const tally = { cubes: 0, meshes: 0, faces: 0, textures: pictures.length, groups, skipped: 0 };
   for (const e of j.elements) { if (!e || typeof e !== 'object') continue; const kind = e.type || 'cube'; if (kind !== 'cube' && kind !== 'mesh') { tally.skipped++; continue; } if (e.visibility === false || hidden.has(e.uuid)) continue;
     const o = vec(e.origin), r = vec(e.rotation), own = r.some(Boolean) ? [{ R: rot(r), o }] : [], steps = [...own, ...[...(chain.get(e.uuid) || [])].reverse()], place = p => { for (const s of steps) p = turn(s.R, s.o, p); return p; };
-    const first = texMat.size ? texMat.values().next().value : -1, setFor = f => { const t = f && f.texture; return (typeof t === 'number' || typeof t === 'string') && texMat.has(t) ? sets[texMat.get(t)] : t === null && pictures.length ? null : (t === undefined || t === false) && first >= 0 ? sets[first] : plainSet(e.color); }; // null is a face with nothing on it; a face with no choice made takes the first picture let any = false;
+    const first = texMat.size ? texMat.values().next().value : -1, setFor = f => { const t = f && f.texture; return (typeof t === 'number' || typeof t === 'string') && texMat.has(t) ? sets[texMat.get(t)] : t === null && pictures.length ? null : (t === undefined || t === false) && first >= 0 ? sets[first] : plainSet(e.color); }; let any = false; // null is a face with nothing on it; a face with no choice made takes the first picture
     if (kind === 'cube') { const g = num(e.inflate), a = vec(e.from).map(x => x - g), b = vec(e.to).map(x => x + g), box = [a, b];
       for (const side in BB_FACES) { const f = e.faces && e.faces[side]; if (!f) continue; const set = setFor(f); if (!set) continue; const q = Array.isArray(f.uv) && f.uv.length >= 4 ? f.uv.map(x => num(x)) : [0, 0, set.w, set.h]; let uvs = [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]]; const k = ((Math.round(num(f.rotation) / 90) % 4) + 4) % 4; if (k) uvs = uvs.map((_, i) => uvs[(i + 4 - k) % 4]);
         const c = BB_FACES[side].map(s => place([box[s[0]][0], box[s[1]][1], box[s[2]][2]])); if (face(set, [c[0], c[3], c[2], c[1]], [uvs[0], uvs[3], uvs[2], uvs[1]])) { tally.faces++; any = true; } }
@@ -1456,7 +1456,7 @@ class Engine {
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.5.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.5.1', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }

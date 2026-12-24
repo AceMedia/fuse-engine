@@ -2,7 +2,7 @@
 import fs from 'fs'; import path from 'path'; const here = path.dirname(new URL(import.meta.url).pathname), src = path.join(here, '../src');
 globalThis.createImageBitmap = async b => ({ width: 64, height: 64, bytes: b.size });   // Node cannot open pictures; the reader only passes them on
 const code = fs.readdirSync(src).filter(f => /^(10|20|25|26|27)/.test(f)).sort().map(f => fs.readFileSync(path.join(src, f), 'utf8')).join('\n');
-const { readModel } = new Function(code + '\nreturn { readModel };')();
+const { readModel } = new Function('"use strict";\n' + code + '\nreturn { readModel };')();
 let bad = 0; const ok = (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; };
 const raw = fs.readFileSync(path.join(here, '../examples/tiny-robot.bbmodel')), m = await readModel(new Uint8Array(raw), { name: 'tiny-robot.bbmodel' });
 ok('example robot opens', m.format === 'blockbench' && m.blockbench.cubes === 9 && m.blockbench.meshes === 1 && m.blockbench.faces === 55, JSON.stringify(m.blockbench));

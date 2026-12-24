@@ -1,7 +1,7 @@
 // Checks for the MagicaVoxel reader that need no browser: our example castle, a file with no tree, and broken files.
 import fs from 'fs'; import path from 'path'; const here = path.dirname(new URL(import.meta.url).pathname), src = path.join(here, '../src');
 const code = fs.readdirSync(src).filter(f => /^(10|20|25|26)/.test(f)).sort().map(f => fs.readFileSync(path.join(src, f), 'utf8')).join('\n');
-const { readModel } = new Function(code + '\nreturn { readModel };')();
+const { readModel } = new Function('"use strict";\n' + code + '\nreturn { readModel };')();
 let bad = 0; const ok = (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; };
 const file = new Uint8Array(fs.readFileSync(path.join(here, '../examples/tiny-castle.vox'))), m = await readModel(file, { name: 'tiny-castle.vox' });
 ok('example castle opens', m.format === 'vox' && m.vox.models === 3 && m.vox.blocks > 5000, JSON.stringify(m.vox));

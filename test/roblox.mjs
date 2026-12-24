@@ -1,7 +1,7 @@
 // Checks for the Roblox reader that need no browser: the unpacker against Node's own, and our example place.
 import fs from 'fs'; import zlib from 'zlib'; import path from 'path'; const here = path.dirname(new URL(import.meta.url).pathname), src = path.join(here, '../src');
 const code = fs.readdirSync(src).filter(f => /^(10|20|25)/.test(f)).sort().map(f => fs.readFileSync(path.join(src, f), 'utf8')).join('\n');
-const { rbxZstd, readModel } = new Function(code + '\nreturn { rbxZstd, readModel };')();
+const { rbxZstd, readModel } = new Function('"use strict";\n' + code + '\nreturn { rbxZstd, readModel };')();
 let bad = 0; const ok = (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; };
 let seed = 5; const rnd = () => (seed = seed * 48271 % 2147483647) / 2147483647;
 const makers = [k => Buffer.alloc(k, 7), k => Buffer.from(Array.from({ length: k }, () => rnd() * 256 | 0)), k => Buffer.from(Array.from({ length: k }, () => rnd() * 4 | 0)), k => Buffer.from(Array.from({ length: k }, (_, i) => 'the quick brown fox jumps '.charCodeAt(i % 26) ^ (rnd() < .02 ? 1 : 0))), k => Buffer.from(new Float32Array(Array.from({ length: k >> 2 }, (_, i) => Math.sin(i / 50) * 100)).buffer), k => Buffer.from(code).subarray(0, k)];

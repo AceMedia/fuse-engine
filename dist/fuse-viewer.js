@@ -1,4 +1,4 @@
-// Fuse Engine 0.4.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Engine 0.5.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // One tag for a page: the library and the <fuse-viewer> element.
 (function (root) {
 'use strict';
@@ -37,7 +37,7 @@ class FuseError extends Error { constructor(code, message) { super(message); thi
 
 // ---- model files. Everything becomes the same plain shape: materials, pictures, meshes, a tree of nodes, animations.
 const text = b => new TextDecoder().decode(b), bytes = d => d instanceof Uint8Array ? d : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d);
-const bad = m => new FuseError('bad-file', m);
+const bad = m => new FuseError('bad-file', m), FILE_KINDS = 'Please choose a .glb, .gltf, .obj, .stl, .vox or .bbmodel file, or a Roblox .rbxl, .rbxlx, .rbxm or .rbxmx file.';
 const partOf = q => q ? q.holdout === true ? 1 : q.shadowCatcher === true ? 2 : 0 : 0; // cut out of the picture, or only there to catch shadows
 const skin = q => { const r = q && q.subsurface >= .5 && q.subsurfaceRadius; return Array.isArray(r) && r.length === 3 && r.every(v => v >= 0 && v < 1e6) ? (r[0] + r[1] + r[2]) / 3 : 0; }; // one distance for all colours
 const MATERIAL = () => ({ name: '', colour: [1, 1, 1, 1], metallic: 0, roughness: .5, emission: [0, 0, 0], normalScale: 1, occlusion: 1, alphaMode: 'OPAQUE', alphaCutoff: .5, doubleSided: false, index: 0, atlas: false, objectNormals: false, transmission: 0, ior: 1.5, thin: false, clearcoat: 0, sheen: [0, 0, 0], sheenRoughness: 0, subsurface: 0, clearcoatRoughness: .03, specular: 1, specularColour: [1, 1, 1], attenuation: [1, 1, 1], attenuationDistance: 0, unlit: false, tex: {} });
@@ -216,14 +216,14 @@ function loadScene(s, opt) {
 async function readModel(source, opt = {}) {
   opt = { ...opt, files: { ...(opt.files || {}) } }; let data = source, name = opt.name;
   const list = source && typeof FileList !== 'undefined' && source instanceof FileList ? [...source] : Array.isArray(source) ? source : null;
-  if (list) { for (const f of list) opt.files[f.webkitRelativePath || f.name] = f; data = list.find(f => /\.(glb|gltf)$/i.test(f.name)) || list.find(f => /\.(obj|stl)$/i.test(f.name)); if (!data) data = list.find(f => /\.(rbxl|rbxlx|rbxm|rbxmx)$/i.test(f.name)); if (!data) throw bad('Please choose a .glb, .gltf, .obj or .stl file, or a Roblox .rbxl, .rbxlx, .rbxm or .rbxmx file.'); }
+  if (list) { for (const f of list) opt.files[f.webkitRelativePath || f.name] = f; data = list.find(f => /\.(glb|gltf)$/i.test(f.name)) || list.find(f => /\.(obj|stl)$/i.test(f.name)); if (!data) data = list.find(f => /\.(rbxl|rbxlx|rbxm|rbxmx|vox|bbmodel)$/i.test(f.name)); if (!data) throw bad(FILE_KINDS); }
   if (typeof data === 'string') { const u = new URL(data, location.href); opt.base = u.href; name = name || decodeURIComponent(u.pathname.split('/').pop()); const r = await fetch(u); if (!r.ok) throw bad(`The model could not be fetched (${r.status}).`); data = await r.arrayBuffer(); }
   if (typeof Blob !== 'undefined' && data instanceof Blob) { name = name || data.name; data = await data.arrayBuffer(); }
   if (data && (data.meshes || data.volumes)) return loadScene(data, opt);
-  if (!data || !(data instanceof ArrayBuffer || ArrayBuffer.isView(data))) throw bad('There is no model to open.'); const d = bytes(data); opt.name = (name || 'model').replace(/\.(glb|gltf|obj|stl|rbxlx?|rbxmx?)$/i, ''); if (!d.length) throw bad('This file is empty.');
-  let f = (opt.format || (/\.(glb|gltf|obj|stl|rbxlx?|rbxmx?)$/i.exec(name || '') || [])[1] || '').toLowerCase(); if (d[0] === 0x67 && d[1] === 0x6c && d[2] === 0x54) f = 'glb'; if (d[0] === 0x3c && text(d.subarray(0, 7)) === '<roblox') f = 'rbxl'; if (/^rbx/.test(f)) return loadRoblox(d, opt);
+  if (!data || !(data instanceof ArrayBuffer || ArrayBuffer.isView(data))) throw bad('There is no model to open.'); const d = bytes(data); opt.name = (name || 'model').replace(/\.(glb|gltf|obj|stl|rbxlx?|rbxmx?|vox|bbmodel)$/i, ''); if (!d.length) throw bad('This file is empty.');
+  let f = (opt.format || (/\.(glb|gltf|obj|stl|rbxlx?|rbxmx?|vox|bbmodel)$/i.exec(name || '') || [])[1] || '').toLowerCase(); if (d[0] === 0x67 && d[1] === 0x6c && d[2] === 0x54) f = 'glb'; if (d[0] === 0x3c && text(d.subarray(0, 7)) === '<roblox') f = 'rbxl'; if (/^rbx/.test(f)) return loadRoblox(d, opt); if (d[0] === 0x56 && d[1] === 0x4f && d[2] === 0x58 && d[3] === 0x20) f = 'vox'; if (f === 'vox') return loadVox(d, opt); if (!f && d[0] === 0x7b && /"format_version"/.test(text(d.subarray(0, 400))) && /"meta"/.test(text(d.subarray(0, 400)))) f = 'bbmodel'; if (f === 'bbmodel') return loadBlockbench(d, opt);
   if (!f) { const h = text(d.subarray(0, 400)).trim(); f = h[0] === '{' ? 'gltf' : d.length > 84 && d.length === 84 + new DataView(d.buffer, d.byteOffset).getUint32(80, true) * 50 ? 'stl' : /^solid\s/.test(h) ? 'stl' : /(^|\n)(v|o|g|mtllib|#)\s/.test(h) ? 'obj' : ''; }
-  if (f === 'glb' || f === 'gltf') return loadGltf(d, opt); if (f === 'obj') return loadObj(d, opt); if (f === 'stl') return loadStl(d, opt); throw bad('This kind of file cannot be opened. Please choose a .glb, .gltf, .obj or .stl file, or a Roblox .rbxl, .rbxlx, .rbxm or .rbxmx file.');
+  if (f === 'glb' || f === 'gltf') return loadGltf(d, opt); if (f === 'obj') return loadObj(d, opt); if (f === 'stl') return loadStl(d, opt); throw bad('This kind of file cannot be opened. ' + FILE_KINDS);
 }
 
 // ---- Roblox places and models (.rbxl, .rbxm, .rbxlx, .rbxmx): shapes, places, colours and materials only.
@@ -534,6 +534,114 @@ function loadRoblox(d, opt) {
   if (tally.trimmed) out.warnings.push('The big floor was trimmed to fit round your build.');
   if (tally.terrain) out.warnings.push('The land (terrain) is not shown yet.'); if (tally.scripts) out.warnings.push(tally.scripts === 1 ? '1 script was skipped. Scripts are never run here.' : `${tally.scripts} scripts were skipped. Scripts are never run here.`);
   return out;
+}
+
+// ---- MagicaVoxel .vox: coloured blocks on a grid. Every model in the file is set in its place, only the faces that
+// show are kept, and flat runs of one colour are joined into single rectangles. One block is a tenth of a metre.
+const voxBad = m => new FuseError('bad-file', m), VOX_CUT = 'This file stops early. Try saving it again.', VOX_UNIT = .1, VOX_MAX_CELLS = 48e6, VOX_MAX_BLOCKS = 6e6;
+function loadVox(d, opt) {
+  const dv = new DataView(d.buffer, d.byteOffset, d.byteLength); if (d.length < 20 || text(d.subarray(0, 4)) !== 'VOX ') throw voxBad('This does not look like a MagicaVoxel file.');
+  let o = 8, size = null, pal = null; const models = [], nodes = new Map(), matl = new Map();
+  const int = () => { if (o + 4 > d.length) throw voxBad(VOX_CUT); const v = dv.getInt32(o, true); o += 4; return v; };
+  const str = () => { const n = int(); if (n < 0 || o + n > d.length) throw voxBad(VOX_CUT); const s = text(d.subarray(o, o + n)); o += n; return s; };
+  const dict = () => { const n = int(), r = {}; if (n < 0 || n > 4096) throw voxBad(VOX_CUT); for (let i = 0; i < n; i++) { const k = str(); r[k] = str(); } return r; };
+  while (o + 12 <= d.length) {
+    const id = text(d.subarray(o, o + 4)), n = dv.getInt32(o + 4, true), start = o + 12, end = start + n; if (id === 'MAIN') { o = start + Math.max(0, n); continue; }
+    if (n < 0 || end > d.length) throw voxBad(VOX_CUT); o = start;
+    if (id === 'SIZE') size = [int(), int(), int()];
+    else if (id === 'XYZI') { const k = int(); if (!size || k < 0 || o + k * 4 > end) throw voxBad(VOX_CUT); models.push({ size, n: k, at: o }); size = null; }
+    else if (id === 'RGBA') { if (n < 1024) throw voxBad(VOX_CUT); pal = d.subarray(start, start + 1024); }
+    else if (id === 'nTRN') { const node = int(); dict(); const child = int(); int(); int(); const frames = int(); let f = {}; for (let i = 0; i < frames; i++) { const q = dict(); if (!i) f = q; } nodes.set(node, { kind: 't', child, t: (f._t || '0 0 0').trim().split(/\s+/).map(Number), r: f._r == null ? 4 : +f._r }); }
+    else if (id === 'nGRP') { const node = int(); dict(); const k = int(), kids = []; if (k < 0 || k > 1e6) throw voxBad(VOX_CUT); for (let i = 0; i < k; i++) kids.push(int()); nodes.set(node, { kind: 'g', kids }); }
+    else if (id === 'nSHP') { const node = int(); dict(); const k = int(), ids = []; if (k < 0 || k > 1e6) throw voxBad(VOX_CUT); for (let i = 0; i < k; i++) { ids.push(int()); dict(); } nodes.set(node, { kind: 's', ids }); }
+    else if (id === 'MATL') { const i = int(); matl.set(i, dict()); }
+    o = end;
+  }
+  if (!models.length) throw voxBad('We could not find any blocks in this file.');
+  // where each model sits: a turn (whole quarter turns only) and a move, from the file's tree, or all at the middle in an old file
+  const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], turn = b => { const a = b & 3, c = (b >> 2) & 3, e = 3 - a - c, m = [0, 0, 0, 0, 0, 0, 0, 0, 0]; if (a === c || e < 0 || e > 2) return I3; m[a] = b & 16 ? -1 : 1; m[3 + c] = b & 32 ? -1 : 1; m[6 + e] = b & 64 ? -1 : 1; return m; };
+  const mul3 = (A, B) => { const r = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r.push(A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]); return r; }, app = (A, v) => [A[0] * v[0] + A[1] * v[1] + A[2] * v[2], A[3] * v[0] + A[4] * v[1] + A[5] * v[2], A[6] * v[0] + A[7] * v[1] + A[8] * v[2]];
+  const placed = []; if (nodes.has(0)) { const seen = new Set(), walk = (id, R, T, depth) => { const q = nodes.get(id); if (!q || depth > 64 || seen.has(id)) return; seen.add(id);
+      if (q.kind === 't') { const t = app(R, q.t.length === 3 && q.t.every(Number.isFinite) ? q.t : [0, 0, 0]); walk(q.child, mul3(R, turn(q.r)), [T[0] + t[0], T[1] + t[1], T[2] + t[2]], depth + 1); }
+      else if (q.kind === 'g') for (const k of q.kids) walk(k, R, T, depth + 1); else for (const m of q.ids) if (models[m]) placed.push({ m: models[m], R, T }); seen.delete(id); }; walk(0, I3, [0, 0, 0], 0); }
+  if (!placed.length) for (const m of models) placed.push({ m, R: I3, T: [0, 0, 0] });
+  // every block into one grid
+  let total = 0; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], cell = (p, x, y, z) => { const s = p.m.size, v = app(p.R, [x + .5 - (s[0] >> 1), y + .5 - (s[1] >> 1), z + .5 - (s[2] >> 1)]); return [Math.floor(v[0] + p.T[0]), Math.floor(v[1] + p.T[1]), Math.floor(v[2] + p.T[2])]; };
+  for (const p of placed) { total += p.m.n; if (!p.m.n) continue; const s = p.m.size; for (const x of [0, s[0] - 1]) for (const y of [0, s[1] - 1]) for (const z of [0, s[2] - 1]) { const c = cell(p, x, y, z); for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], c[k]); hi[k] = Math.max(hi[k], c[k]); } } }
+  if (!total) throw voxBad('We could not find any blocks in this file.'); if (total > VOX_MAX_BLOCKS) throw voxBad('This model has too many blocks to open here.');
+  const W = hi[0] - lo[0] + 1, H = hi[1] - lo[1] + 1, D = hi[2] - lo[2] + 1; if (!(W > 0 && H > 0 && D > 0) || W * H * D > VOX_MAX_CELLS) throw voxBad('This model is too big to open here.');
+  const G = new Uint8Array(W * H * D), dim = [W, H, D]; let blocks = 0, outside = 0;
+  for (const p of placed) for (let i = 0; i < p.m.n; i++) { const a = p.m.at + i * 4, ci = d[a + 3], s = p.m.size; if (!ci || d[a] >= s[0] || d[a + 1] >= s[1] || d[a + 2] >= s[2]) { outside++; continue; } const c = cell(p, d[a], d[a + 1], d[a + 2]), k = c[0] - lo[0] + W * (c[1] - lo[1] + H * (c[2] - lo[2])); if (!G[k]) blocks++; G[k] = ci; }
+  if (!blocks) throw voxBad('We could not find any blocks in this file.');
+  // colours and what they are made of
+  const colourOf = i => pal ? [pal[(i - 1) * 4], pal[(i - 1) * 4 + 1], pal[(i - 1) * 4 + 2]] : (h => [0, 8, 4].map(n => { const k = (n + h * 12) % 12; return Math.round(255 * (.55 - .35 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }))((i * 47 % 255) / 255);
+  const glass = new Uint8Array(256), mats = new Map(), groups = new Map();
+  const material = i => { let k = mats.get(i); if (k != null) return k; const c = colourOf(i).map(v => lin(v / 255)), q = matl.get(i) || {}, num = (key, def) => Number.isFinite(+q[key]) && q[key] !== undefined && q[key] !== '' ? +q[key] : def, m = { ...MATERIAL(), name: 'Colour ' + i, colour: [...c, 1], roughness: clamp(num('_rough', .8), .02, 1) };
+    if (q._type === '_metal') m.metallic = clamp(num('_metal', 1), 0, 1); else if (q._type === '_emit') m.emission = c.map(v => Math.min(60, v * Math.max(.5, num('_emit', 1) * Math.pow(10, clamp(num('_flux', 0), 0, 4)) * 2)));
+    else if (q._type === '_glass' || q._type === '_blend' || q._type === '_media') { const see = clamp(num('_trans', num('_alpha', .5)), 0, .95); if (see > 0) { m.colour[3] = 1 - see; m.alphaMode = 'BLEND'; m.roughness = clamp(num('_rough', .1), .02, 1); } }
+    k = mats.size; mats.set(i, k); groups.set(i, { m, pos: [], nrm: [], idx: [] }); return k; };
+  for (const [i, q] of matl) if (i > 0 && i < 256 && (q._type === '_glass' || q._type === '_blend' || q._type === '_media') && +(q._trans ?? q._alpha ?? .5) > 0) glass[i] = 1;
+  // the faces that show, slice by slice, with flat runs of one colour joined
+  const at = (x, y, z) => x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D ? 0 : G[x + W * (y + H * z)], out3 = v => [(v[0] + lo[0]) * VOX_UNIT, (v[2] + lo[2]) * VOX_UNIT, -(v[1] + lo[1]) * VOX_UNIT]; let quads = 0;
+  for (let a = 0; a < 3; a++) { const u = (a + 1) % 3, v = (a + 2) % 3, U = dim[u], V = dim[v], mask = new Uint8Array(U * V), p = [0, 0, 0];
+    for (const dir of [-1, 1]) for (let s = 0; s < dim[a]; s++) { let any = false; p[a] = s;
+      for (let j = 0; j < V; j++) for (let i = 0; i < U; i++) { p[u] = i; p[v] = j; const c = at(p[0], p[1], p[2]); let show = 0; if (c) { p[a] = s + dir; const nb = at(p[0], p[1], p[2]); p[a] = s; if (!nb || (glass[nb] && nb !== c)) show = c; } mask[i + U * j] = show; if (show) any = true; }
+      if (!any) continue;
+      for (let j = 0; j < V; j++) for (let i = 0; i < U;) { const c = mask[i + U * j]; if (!c) { i++; continue; } let w = 1; while (i + w < U && mask[i + w + U * j] === c) w++; let h = 1; grow: for (; j + h < V; h++) for (let k = 0; k < w; k++) if (mask[i + k + U * (j + h)] !== c) break grow;
+        for (let y = 0; y < h; y++) mask.fill(0, i + U * (j + y), i + w + U * (j + y)); material(c); const g = groups.get(c), base = g.pos.length / 3, q = [0, 0, 0], n = [0, 0, 0]; n[a] = dir; const N = out3([n[0] - lo[0], n[1] - lo[1], n[2] - lo[2]]).map(x => Math.round(x / VOX_UNIT));
+        for (const [du, dw] of dir > 0 ? [[0, 0], [w, 0], [w, h], [0, h]] : [[0, 0], [0, h], [w, h], [w, 0]]) { q[a] = s + (dir > 0 ? 1 : 0); q[u] = i + du; q[v] = j + dw; g.pos.push(...out3(q)); g.nrm.push(...N); }
+        g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3); quads++; i += w; } } }
+  const list = [...groups.values()], res = simple(opt.name || 'model', 'vox', list.map(g => ({ name: g.m.name, pos: new Float32Array(g.pos), nrm: new Float32Array(g.nrm), idx: new Uint32Array(g.idx), material: 0 })), list.map(g => g.m)); res.meshes.forEach((m, i) => { m.prims[0].material = i; });
+  res.vox = { blocks, models: placed.length, size: [W, D, H], colours: list.length, faces: quads };
+  if (!pal) res.warnings.push('This file has no colours of its own, so a standard set was used.'); if (outside) res.warnings.push(`${outside} blocks were outside their model and were left out.`);
+  return res;
+}
+
+// ---- Blockbench .bbmodel: boxes and loose meshes with small pixel pictures on them. The file is plain JSON with its
+// pictures inside. Sixteen units are one metre. Only shapes, pictures and where things sit are read; animations are not.
+const bbBad = m => new FuseError('bad-file', m), BB_UNIT = 1 / 16, BB_MAX = 200000;
+const BB_COLOURS = [[.55, .6, .9], [.9, .7, .35], [.5, .8, .55], [.9, .5, .5], [.6, .8, .9], [.8, .55, .85], [.85, .85, .5], [.7, .7, .74]];
+const BB_FACES = { // the four corners of each side, seen from outside: top left, top right, bottom right, bottom left (0 is "from", 1 is "to")
+  north: [[1, 1, 0], [0, 1, 0], [0, 0, 0], [1, 0, 0]], south: [[0, 1, 1], [1, 1, 1], [1, 0, 1], [0, 0, 1]], east: [[1, 1, 1], [1, 1, 0], [1, 0, 0], [1, 0, 1]],
+  west: [[0, 1, 0], [0, 1, 1], [0, 0, 1], [0, 0, 0]], up: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]], down: [[0, 0, 1], [1, 0, 1], [1, 0, 0], [0, 0, 0]] };
+async function loadBlockbench(d, opt) {
+  let j; try { j = JSON.parse(text(d)); } catch { throw bbBad('This Blockbench file could not be read. Try saving it again.'); }
+  if (!j || typeof j !== 'object' || !Array.isArray(j.elements)) throw bbBad('This does not look like a Blockbench model file.'); if (j.elements.length > BB_MAX) throw bbBad('This model has too many pieces to open here.');
+  const num = (v, def = 0) => Number.isFinite(+v) ? +v : def, vec = (v, def = [0, 0, 0]) => Array.isArray(v) && v.length >= 3 ? [num(v[0]), num(v[1]), num(v[2])] : [...def], warnings = [], files = opt.files || {};
+  // turns: Blockbench turns about Z, then Y, then X, round a pivot
+  const rot = r => { const [x, y, z] = r.map(a => a * Math.PI / 180), cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z); return [cy * cz, -cy * sz, sy, cx * sz + sx * sy * cz, cx * cz - sx * sy * sz, -sx * cy, sx * sz - cx * sy * cz, sx * cz + cx * sy * sz, cx * cy]; };
+  const turn = (R, o, p) => { const x = p[0] - o[0], y = p[1] - o[1], z = p[2] - o[2]; return [R[0] * x + R[1] * y + R[2] * z + o[0], R[3] * x + R[4] * y + R[5] * z + o[1], R[6] * x + R[7] * y + R[8] * z + o[2]]; };
+  const chain = new Map(); let groups = 0; const walk = (list, above, depth) => { if (!Array.isArray(list) || depth > 64) return; for (const c of list) { if (typeof c === 'string') chain.set(c, above); else if (c && typeof c === 'object') { groups++; if (c.visibility === false) { hide(c.children, 0); continue; } const r = vec(c.rotation); walk(c.children, r.some(Boolean) ? [...above, { R: rot(r), o: vec(c.origin) }] : above, depth + 1); } } };
+  const hidden = new Set(), hide = (list, depth) => { if (Array.isArray(list) && depth < 64) for (const c of list) typeof c === 'string' ? hidden.add(c) : c && hide(c.children, depth + 1); }; walk(j.outliner, [], 0);
+  // pictures: only ones inside the file, or ones chosen along with it. Nothing is fetched.
+  const res = j.resolution || {}, pictures = [], mats = [], sets = [], texMat = new Map(), list = Array.isArray(j.textures) ? j.textures.slice(0, 256) : [];
+  for (let i = 0; i < list.length; i++) { const t = list[i] || {}; let blob = null; const m = /^data:image\/(png|jpeg|webp);base64,(.+)$/.exec(typeof t.source === 'string' ? t.source : '');
+    if (m) { try { blob = new Blob([b64(m[2])], { type: 'image/' + m[1] }); } catch { } } else if (t.name) { const f = findFile(files, String(t.name)); if (f) blob = f instanceof Blob ? f : new Blob([f]); }
+    if (!blob) { warnings.push(`Picture ${t.name || i + 1} is not inside the file, so its faces are shown plain.`); continue; }
+    try { pictures.push({ bitmap: await openPicture(blob) }); } catch { warnings.push(`Picture ${t.name || i + 1} could not be opened.`); continue; }
+    const mat = { ...MATERIAL(), name: String(t.name || 'Picture ' + (i + 1)).replace(/\.png$/i, ''), roughness: .9, alphaMode: 'MASK', alphaCutoff: .5, doubleSided: true }; mat.tex.colour = { ...PLAIN(pictures.length - 1), nearest: true };
+    texMat.set(i, mats.length); mats.push(mat); sets.push({ pos: [], nrm: [], uv: [], idx: [], w: num(t.uv_width) || num(res.width) || 16, h: num(t.uv_height) || num(res.height) || 16 }); }
+  const plain = new Map(), plainSet = c => { c = ((c | 0) % 8 + 8) % 8; if (!plain.has(c)) { plain.set(c, mats.length); mats.push({ ...MATERIAL(), name: 'Colour ' + (c + 1), colour: [...BB_COLOURS[c].map(lin), 1], roughness: .9, doubleSided: true }); sets.push({ pos: [], nrm: [], uv: [], idx: [], w: 16, h: 16 }); } return sets[plain.get(c)]; };
+  const face = (set, pts, uvs) => { const a = pts[0], b = pts[1], c = pts[pts.length - 1], u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const l = Math.hypot(...n); if (!(l > 1e-12)) return false; n = n.map(x => x / l);
+    const base = set.pos.length / 3; pts.forEach((p, i) => { set.pos.push(p[0] * BB_UNIT, p[1] * BB_UNIT, p[2] * BB_UNIT); set.nrm.push(...n); set.uv.push(uvs[i][0] / set.w, uvs[i][1] / set.h); }); for (let i = 1; i < pts.length - 1; i++) set.idx.push(base, base + i, base + i + 1); return true; };
+  const tally = { cubes: 0, meshes: 0, faces: 0, textures: pictures.length, groups, skipped: 0 };
+  for (const e of j.elements) { if (!e || typeof e !== 'object') continue; const kind = e.type || 'cube'; if (kind !== 'cube' && kind !== 'mesh') { tally.skipped++; continue; } if (e.visibility === false || hidden.has(e.uuid)) continue;
+    const o = vec(e.origin), r = vec(e.rotation), own = r.some(Boolean) ? [{ R: rot(r), o }] : [], steps = [...own, ...[...(chain.get(e.uuid) || [])].reverse()], place = p => { for (const s of steps) p = turn(s.R, s.o, p); return p; };
+    const setFor = f => { const t = f && f.texture; return typeof t === 'number' && texMat.has(t) ? sets[texMat.get(t)] : t === null && pictures.length ? null : plainSet(e.color); }; let any = false;
+    if (kind === 'cube') { const g = num(e.inflate), a = vec(e.from).map(x => x - g), b = vec(e.to).map(x => x + g), box = [a, b];
+      for (const side in BB_FACES) { const f = e.faces && e.faces[side]; if (!f) continue; const set = setFor(f); if (!set) continue; const q = Array.isArray(f.uv) && f.uv.length >= 4 ? f.uv.map(x => num(x)) : [0, 0, set.w, set.h]; let uvs = [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]]; const k = ((Math.round(num(f.rotation) / 90) % 4) + 4) % 4; if (k) uvs = uvs.map((_, i) => uvs[(i + 4 - k) % 4]);
+        const c = BB_FACES[side].map(s => place([box[s[0]][0], box[s[1]][1], box[s[2]][2]])); if (face(set, [c[0], c[3], c[2], c[1]], [uvs[0], uvs[3], uvs[2], uvs[1]])) { tally.faces++; any = true; } }
+      if (any) tally.cubes++; }
+    else { const V = e.vertices && typeof e.vertices === 'object' ? e.vertices : {}, at = id => { const p = vec(V[id]); return place([p[0] + o[0], p[1] + o[1], p[2] + o[2]]); };
+      for (const id in e.faces || {}) { const f = e.faces[id]; if (!f || !Array.isArray(f.vertices) || f.vertices.length < 3 || f.vertices.length > 4 || f.vertices.some(v => !V[v])) continue; const set = setFor(f); if (!set) continue; let ids = f.vertices.slice();
+        if (ids.length === 4) { const P = ids.map(at), u = [P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]], w = [P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]], n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], side = (A, B, C) => { const x = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], y = [C[0] - A[0], C[1] - A[1], C[2] - A[2]]; return (x[1] * y[2] - x[2] * y[1]) * n[0] + (x[2] * y[0] - x[0] * y[2]) * n[1] + (x[0] * y[1] - x[1] * y[0]) * n[2]; };
+          if (side(P[1], P[2], P[3]) < 0) ids = [ids[0], ids[1], ids[3], ids[2]]; else if (side(P[0], P[2], P[3]) < 0) ids = [ids[0], ids[2], ids[1], ids[3]]; } // put the four corners in order round the edge
+        if (face(set, ids.map(at), ids.map(v => { const q = f.uv && f.uv[v]; return Array.isArray(q) ? [num(q[0]), num(q[1])] : [0, 0]; }))) { tally.faces++; any = true; } }
+      if (any) tally.meshes++; } }
+  const keep = sets.map((s, i) => ({ s, i })).filter(q => q.s.idx.length); if (!keep.length) throw bbBad('We could not find any shapes in this file.');
+  const out = simple(opt.name || 'model', 'blockbench', keep.map(q => ({ name: mats[q.i].name, pos: new Float32Array(q.s.pos), nrm: new Float32Array(q.s.nrm), uv: new Float32Array(q.s.uv), idx: new Uint32Array(q.s.idx), material: q.i })), mats); out.pictures = pictures; out.warnings.push(...warnings);
+  if (Array.isArray(j.animations) && j.animations.length) out.warnings.push(j.animations.length === 1 ? '1 animation was left out. The model is shown standing still.' : `${j.animations.length} animations were left out. The model is shown standing still.`);
+  if (tally.skipped) out.warnings.push(tally.skipped === 1 ? '1 helper piece (such as a marker) was left out.' : `${tally.skipped} helper pieces (such as markers) were left out.`); out.blockbench = tally; return out;
 }
 
 // ---- from a model to flat lists the graphics card can use. One corner is 48 bytes: the same bytes are a vertex buffer and a texture.
@@ -1061,7 +1169,7 @@ function clothBack(nv, r) { const i = 1 / Math.max(1e-3, r * r), so = Math.sqrt(
 // ---- the engine
 const MODES = ['wireframe', 'solid', 'preview', 'rendered', 'stylised'], VIEWS = ['natural', 'filmic', 'standard', 'raw', 'photo'], viewNo = v => v === 'photo' ? 5 : Math.max(0, VIEWS.indexOf(v));
 const PRESETS = { quick: { resolution: .5, samples: 16 }, normal: { resolution: 1, samples: 128 }, good: { resolution: 1, samples: 512 }, best: { resolution: 1, samples: 2000 } };
-const DEFAULTS = { resolution: 1, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', grid: false, transparent: false, floor: false, wire: { colour: [.82, .85, .9], hidden: false }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1 } };
+const DEFAULTS = { resolution: 1, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', grid: false, transparent: false, floor: false, wire: { colour: [.82, .85, .9], hidden: false, width: 1 }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1 } };
 const mergeOptions = (a, b) => { const o = { ...a }; for (const k in b || {}) if (k in DEFAULTS && b[k] !== undefined) o[k] = a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) && b[k] && typeof b[k] === 'object' && k !== 'floor' ? { ...a[k], ...b[k] } : b[k]; return o; };
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
@@ -1127,7 +1235,7 @@ class Engine {
   turns() { const { flat } = this; if (!flat.materials.some(x => x.objectNormals)) return new Float32Array(0); const O = new Float32Array(Math.ceil(flat.items.length * 3 / 1024) * 4096); for (const it of flat.items) { const c = it.turn, o = flat.u[it.v * STRIDE + 11] * 12; for (let k = 0; k < 9; k++) O[o + (k / 3 | 0) * 4 + k % 3] = c[k]; } return O; }
   floorOf(o) { return o.floor && typeof o.floor === 'object' ? o.floor : {}; }
   floorAt(o) { const b = this.flat.bounds, f = this.floorOf(o), y = f.height ?? b.min[1]; return [y - (f.height == null ? b.radius * 5e-4 : 0), b.radius * 7, o.floor ? 1 : 0, b.radius]; }
-  makeFacts() { const f = this.flat, M0 = f.model; return { name: M0.name, format: M0.format, triangles: f.triangles, vertices: f.vertices, meshes: f.items.length, nodes: M0.nodes.length, materials: f.materials.length, materialNames: f.materials.map(x => x.name), textures: M0.pictures.filter(Boolean).length, animations: M0.animations.map(a => ({ name: a.name, seconds: a.seconds })), lights: this.ownLights.length, cameras: this.cameras.length, bounds: f.bounds, view: M0.view || null, warnings: M0.warnings, roblox: M0.roblox || null }; }
+  makeFacts() { const f = this.flat, M0 = f.model; return { name: M0.name, format: M0.format, triangles: f.triangles, vertices: f.vertices, meshes: f.items.length, nodes: M0.nodes.length, materials: f.materials.length, materialNames: f.materials.map(x => x.name), textures: M0.pictures.filter(Boolean).length, animations: M0.animations.map(a => ({ name: a.name, seconds: a.seconds })), lights: this.ownLights.length, cameras: this.cameras.length, bounds: f.bounds, view: M0.view || null, warnings: M0.warnings, roblox: M0.roblox || null, vox: M0.vox || null, blockbench: M0.blockbench || null }; }
   facts() { return this.info; }
   fileLights() { // lamps and cameras that came in the file
     const { flat } = this, k = flat.model.lightScale; this.ownLights = []; this.cameras = []; flat.model.nodes.forEach((n, i) => { const m = flat.world[i]; if (n.light) { const l = n.light, c = l.color || [1, 1, 1], v = (l.intensity ?? 1) * k, s = l.spot || {}, o = Math.cos(s.outerConeAngle ?? Math.PI / 4); this.ownLights.push(l.type === 'directional' ? { type: 'sun', matrix: m, colour: c, strength: v } : l.type === 'spot' ? { type: 'spot', matrix: m, colour: c, intensity: v, angle: 2 * (s.outerConeAngle ?? Math.PI / 4), blend: clamp((Math.cos(s.innerConeAngle || 0) - o) / Math.max(1e-6, 1 - o), 0, 1), radius: flat.bounds.radius * .01 } : { type: 'point', matrix: m, colour: c, intensity: v, radius: flat.bounds.radius * .01 }); } if (n.camera) { const c = n.camera, p = c.perspective, q = c.orthographic; this.cameras.push({ name: n.name, matrix: m, ...(p ? { fovY: p.yfov, near: p.znear } : { projection: 'orthographic', orthoHeight: 2 * q.ymag, near: q.znear }) }); } });
@@ -1228,7 +1336,7 @@ class Engine {
         if (j - i === 2) { const p = Math.floor(by[i] / 3) * 3, q = Math.floor(by[i + 1] / 3) * 3; if (nr[p] * nr[q] + nr[p + 1] * nr[q + 1] + nr[p + 2] * nr[q + 2] > .9995) continue; } // the diagonal across a flat face is not drawn
         e[n++] = rep[a]; e[n++] = rep[b]; }
       m.lineN = n; m.lineVao = this.layout(m.vbo); m.lines = g.hold('Buffer', gl.createBuffer(), n * 4); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.lines); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, e.subarray(0, n), gl.STATIC_DRAW); gl.bindVertexArray(null); }
-    const q = g.use('line'), c = o.wire.colour; q.area = base.uArea; g.set(q, { ...base, uCol: [0, 0, 0, 0] }); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); all(0, N); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.bindVertexArray(m.lineVao); const line = (f, a) => { gl.depthFunc(f); g.set(q, { uCol: [...c.map(x => x * a), a] }); gl.drawElements(gl.LINES, m.lineN, gl.UNSIGNED_INT, 0); }; const thick = clamp(Math.sqrt(q.area * .08 / Math.max(1, m.lineN)), .07, .95); if (!o.wire.hidden) line(gl.GREATER, .22 * thick); line(gl.LEQUAL, thick); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
+    const q = g.use('line'), c = o.wire.colour; q.area = base.uArea; g.set(q, { ...base, uCol: [0, 0, 0, 0] }); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); all(0, N); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.bindVertexArray(m.lineVao); const vp = gl.getParameter(gl.VIEWPORT), W = clamp(Math.round(o.wire.width || 1), 1, 4), VP = base.uVP, line = (f, a) => { gl.depthFunc(f); g.set(q, { uCol: [...c.map(x => x * a), a] }); for (let dy = 0; dy < W; dy++) for (let dx = 0; dx < W; dx++) { if (W > 1) { const ox = (dx - (W - 1) / 2) * 2 / vp[2], oy = (dy - (W - 1) / 2) * 2 / vp[3], v = VP.slice(); for (let k = 0; k < 4; k++) { v[k * 4] += ox * VP[k * 4 + 3]; v[k * 4 + 1] += oy * VP[k * 4 + 3]; } g.set(q, { uVP: v }); } gl.drawElements(gl.LINES, m.lineN, gl.UNSIGNED_INT, 0); } if (W > 1) g.set(q, { uVP: VP }); }; const thick = clamp(Math.sqrt(q.area * .08 / Math.max(1, m.lineN)), .07, .95); if (!o.wire.hidden) line(gl.GREATER, .22 * thick); line(gl.LEQUAL, thick); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
   }
 
   // ---- the path tracer
@@ -1347,7 +1455,7 @@ class Engine {
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.4.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.5.0', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }

@@ -126,3 +126,28 @@ MIT, see `LICENSE`. The sample models are part of this repository and under the 
 `examples/tiny-town.rbxlx` is a small place of our own to try (`node examples/make-tiny-town.mjs` writes it). `node test/roblox.mjs` checks the reader.
 
 Fuse Engine is not made by, endorsed by or connected with Roblox Corporation. Open only places you made or have permission to use.
+
+## MagicaVoxel files
+
+`.vox` files open like any other model. The reader is our own, written from the published description of the format.
+
+- Read: every model in the file, set in its place by the file's own tree (moves and quarter turns), with the file's palette.
+- Kept: glass, glowing and metal blocks. Other material settings are read as plain colour.
+- Only faces that show are drawn, and flat runs of one colour are joined, so a model is far fewer triangles than it has blocks.
+- Left out: layers that are switched off are still shown, animation frames after the first are ignored, and the camera and render settings saved in the file are not used.
+
+`examples/tiny-castle.vox` is a small castle of our own to try (`node examples/make-tiny-castle.mjs` writes it). `node test/vox.mjs` checks the reader. It has not yet been tried on a file saved by MagicaVoxel itself.
+
+Fuse Engine is not made by or connected with the maker of MagicaVoxel.
+
+## Blockbench files
+
+`.bbmodel` files open like any other model. The reader is our own.
+
+- Read: boxes and loose meshes, where they sit, the turns of pieces and of the groups they are in, and which part of a picture each face shows.
+- Pictures kept inside the file are used and drawn sharp, pixel for pixel. Clear pixels are cut out. A picture that is only named, not inside the file, is used if you choose it along with the model. Nothing is fetched.
+- Left out: animations, markers and other helper pieces, hidden pieces, and glow or other special picture layers.
+
+`examples/tiny-robot.bbmodel` is a small robot of our own to try (`node examples/make-tiny-robot.mjs` writes it). `node test/blockbench.mjs` checks the reader. It has not yet been tried on a file saved by Blockbench itself, so the way round a picture sits on top and bottom faces, and turned pictures, still need checking against the program.
+
+Fuse Engine is not made by or connected with the makers of Blockbench or of Minecraft.

@@ -52,6 +52,10 @@ Roblox places and models (`.rbxl`, `.rbxlx`, `.rbxm`, `.rbxmx`) open the same wa
 stepped over and never run, and nothing is fetched from Roblox. Facts then carry `roblox: { shown, blocks, balls, cylinders, wedges, outlines, meshBoxes, hidden, scripts, pictures, terrain }`
 and `warnings` holds plain sentences about what was left out. One stud becomes 0.28 metres.
 
+MagicaVoxel models (`.vox`) open the same way. Every model in the file is set in its place, hidden faces are dropped and flat runs of one colour are joined. Colours come from the file's palette; glass, glowing and metal blocks keep those looks. Facts then carry `vox: { blocks, models, size, colours, faces }`. One block becomes 0.1 metres.
+
+Blockbench models (`.bbmodel`) open the same way: boxes and meshes, with the pictures kept inside the file drawn sharp, pixel for pixel. Turns of pieces and groups are kept; animations are left out. Facts then carry `blockbench: { cubes, meshes, faces, textures, groups, skipped }`. Sixteen units become one metre.
+
 Scene description, for sending geometry without a file:
 
     { materials: [{ name, colour:[r,g,b,a], metallic, roughness, emission:[r,g,b], transmission, ior, alphaMode:'OPAQUE|MASK|BLEND', alphaCutoff, doubleSided, clearcoat, clearcoatRoughness, subsurface, sheen:[r,g,b], sheenRoughness, volume }],
@@ -110,7 +114,7 @@ pictures never depend on this. A program that can do more than a scene needs is 
 
 ### `engine.setOptions(options)`
 `resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'standard' | 'raw'`),
-`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden }`, `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
+`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden, width }` (`width` is 1 to 4 pixels), `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
 `stylised: { rows: 270, levels: 16, dither: 1, outline: 1 }`.
 
 ### `await engine.render(settings)` -> picture

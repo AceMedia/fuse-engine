@@ -2,7 +2,7 @@
 <meta name="claude:search" content="Fuse Engine model viewer: open a 3D model (GLB, glTF, OBJ or STL) and see it in wireframe, solid, preview, path traced and stylised pixel looks, with a realistic iced doughnut as the sample.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'self' data: blob:">
 <link rel="stylesheet" href="viewer.css"></head><body><div id="app">
-<header><div><strong id="title">Fuse Engine</strong><button id="open" class="go">Open a model</button><select id="sample" aria-label="Sample model"></select><input id="file" type="file" multiple hidden accept=".glb,.gltf,.obj,.stl,.rbxl,.rbxlx,.rbxm,.rbxmx,.bin,.mtl,.png,.jpg,.jpeg,.webp"></div>
+<header><div><strong id="title">Fuse Engine</strong><button id="open" class="go">Open a model</button><select id="sample" aria-label="Sample model"></select><input id="file" type="file" multiple hidden accept=".glb,.gltf,.obj,.stl,.rbxl,.rbxlx,.rbxm,.rbxmx,.bin,.mtl,.png,.jpg,.jpeg,.webp,.vox,.bbmodel"></div>
 <div class="modes" role="group" aria-label="How to draw it"></div><div class="grow"></div><div id="acts"><button id="fit" title="F">Fit model</button><button id="save">Save picture</button></div><div><button id="more" aria-expanded="true">Settings</button></div></header>
 <main id="stage"><canvas tabindex="0" aria-label="3D model. Drag or use the arrow keys to turn, scroll or use plus and minus to zoom, hold Shift to slide, F to fit."></canvas><div id="drop" hidden>Drop your model here</div><div id="say" role="status"><div><p>Getting ready</p></div></div></main>
 <aside id="panel"><div id="acts2"></div>

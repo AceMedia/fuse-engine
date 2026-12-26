@@ -3,7 +3,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'self' https: data: blob:">
 <style>:root{color-scheme:dark}html,body{margin:0;height:100%;background:#2b2d31;color:#eeeae4;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}canvas:focus-visible,button:focus-visible{outline:2px solid #62c4c9;outline-offset:-3px}#bar{position:absolute;left:10px;bottom:10px;display:flex;border-radius:8px;overflow:hidden;background:#1e2125}#bar[hidden]{display:none}button{font:inherit;min-height:40px;padding:0 12px;border:0;background:none;color:#a9a69f;cursor:pointer}button[aria-pressed=true]{background:#62c4c9;color:#0d2224}#say{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;pointer-events:none}#say:empty{display:none}</style></head>
 <body><canvas tabindex="0" aria-label="3D model. Drag or use the arrow keys to turn it."></canvas><div id="bar" hidden></div><div id="say" role="status">Opening the model</div>
-<script>// Fuse Engine 0.6.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+<script>// Fuse Engine 0.6.1. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // ---- small maths. Matrices are 16 numbers, column-major. Y is up, metres, right-handed, as in glTF.
@@ -1492,7 +1492,7 @@ class Engine {
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.6.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.6.1', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }

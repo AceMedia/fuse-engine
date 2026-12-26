@@ -1,4 +1,4 @@
-// Fuse Engine 0.6.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Engine 0.6.1. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // One tag for a page: the library and the <fuse-viewer> element.
 (function (root) {
 'use strict';
@@ -1488,7 +1488,7 @@ class Engine {
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.6.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.6.1', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }
@@ -1637,7 +1637,8 @@ FuseEngine.replay = (bytes, work, { check = 16, tolerance } = {}) => {
   };
 };
 
-if (typeof module !== 'undefined' && module.exports) module.exports = FuseEngine; else root.FuseEngine = FuseEngine;
+if (typeof module !== 'undefined' && module.exports) module.exports = FuseEngine;
+root.FuseEngine = FuseEngine;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 // <fuse-viewer>: one 3D model in a page. Needs FuseEngine (the build joins the two into dist/fuse-viewer.js).
 //

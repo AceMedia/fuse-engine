@@ -73,6 +73,8 @@ try {
     fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><script type="importmap">{"imports":{"fuse-engine":"/node_modules/fuse-engine/dist/fuse-engine.mjs"}}</script>
 <script defer src="/node_modules/fuse-engine/dist/fuse-viewer.js"></script><fuse-viewer sample="windmill" style="height:300px"></fuse-viewer><canvas id="c" width="400" height="300"></canvas>
 <script type="module">import FuseEngine from 'fuse-engine'; const e = await FuseEngine.create(document.getElementById('c')); const f = await e.load(FuseEngine.sample('windmill')); e.setMode('preview'); FuseEngine.controls(e); e.start(); window.lib = f.triangles;</script>`);
+    // The same file as a bundler wraps it, with a module of its own.
+    fs.writeFileSync(path.join(dir, 'bundled.html'), `<!doctype html><fuse-viewer sample="windmill" style="height:300px"></fuse-viewer><script>(function (module, exports) {${fs.readFileSync(path.join(dir, 'node_modules/fuse-engine/dist/fuse-viewer.js'), 'utf8').replace(/<\/script/gi, '<\\/script')}\n})({ exports: {} }, {});</script>`);
     const server = http.createServer((q, a) => { const f = path.join(dir, q.url === '/' ? 'index.html' : q.url); if (!fs.existsSync(f)) return a.writeHead(404).end(); a.writeHead(200, { 'content-type': /js$/.test(f) ? 'text/javascript' : 'text/html' }).end(fs.readFileSync(f)); });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const b = await chromium.launch({ channel: 'chrome', headless: true, args: process.platform === 'darwin' ? ['--use-angle=metal'] : [] });
@@ -83,6 +85,9 @@ try {
       await page.waitForFunction(() => window.lib && window.tag, null, { timeout: 45000 }).catch(() => {});
       const got = await page.evaluate(() => ({ lib: window.lib, tag: window.tag }));
       ok('npm library opens a model in a browser', got.lib > 0, `${got.lib} triangles`); ok('npm viewer tag opens a model in a browser', got.tag > 0, `${got.tag} triangles`);
+      await page.goto(`http://127.0.0.1:${server.address().port}/bundled.html`);
+      await page.waitForFunction(() => window.tag, null, { timeout: 45000 }).catch(() => {});
+      const inBundle = await page.evaluate(() => window.tag); ok('npm viewer tag opens a model when bundled', inBundle > 0, `${inBundle} triangles`);
       ok('no page errors', !errors.length, errors[0]);
     } finally { await b.close(); server.close(); }
   });

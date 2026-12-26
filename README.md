@@ -48,6 +48,8 @@ If you bundle your own code, `npm install fuse-engine` and import it. The page n
     FuseEngine.controls(engine);
     engine.start();
 
+For the tag in a bundle, `import 'fuse-engine/viewer'` once and write `<fuse-viewer>` in the page. That needs 0.6.1 or newer.
+
 The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&turn=1`. Also `sample`, `mode`, `buttons=0`, `floor=0`, `world` and `back` (a colour such as `2b2d31`).
 
 ## What each mode costs

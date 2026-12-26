@@ -12,7 +12,10 @@ const body = `(function (root) {\n'use strict';\n${parts}\nif (typeof module !==
 const lib = `// ${note}\n${body}`;
 W('dist/fuse-engine.js', lib);
 W('dist/fuse-engine.mjs', `// ${note}\n${parts}\nexport { FuseEngine };\nexport default FuseEngine;\n`);
-const viewer = `// ${note}\n// One tag for a page: the library and the <fuse-viewer> element.\n${body}${R('embed/fuse-viewer-element.js')}`;
+// The element looks for the global, so this file always sets it. Inside a bundle the library used to go to module.exports alone, and the tag then drew nothing.
+const both = body.replace('module.exports = FuseEngine; else root.FuseEngine = FuseEngine;', 'module.exports = FuseEngine;\nroot.FuseEngine = FuseEngine;');
+if (both === body) throw Error('The end of the library has changed: see how the viewer gets it');
+const viewer = `// ${note}\n// One tag for a page: the library and the <fuse-viewer> element.\n${both}${R('embed/fuse-viewer-element.js')}`;
 W('dist/fuse-viewer.js', viewer);
 for (const p of fs.readdirSync(path.join(here, 'viewer')).filter(f => f.endsWith('.html')))
   W('dist/' + p, R('viewer/' + p)

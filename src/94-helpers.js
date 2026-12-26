@@ -2,8 +2,9 @@
 FuseEngine.ladder = ladder;
 // Floors: which storey somebody is standing on. A building adds itself once: near(x, z) is a quick "is this spot mine", floorAt(x, z, y) is the floor under feet
 // at height y (null: not mine), and shows(x, z, y), if it has one, says whether somebody at that height can be seen just now (false on a storey opened up to look in).
+// levels(x, z), if it has one, lists the heights of its storeys: then somebody can say which storey they are on, and everybody puts them on their own copy of it, whatever two devices make of the ground.
 FuseEngine.floors = ({ snap = .35, near = .2, far = 3, rate = 18 } = {}) => {
-  const list = new Map, num = v => typeof v === 'number' && isFinite(v); return {
+  const list = new Map, num = v => typeof v === 'number' && isFinite(v), levels = (x, z) => { for (const p of list.values()) if (p.levels && p.near(x, z)) { const v = p.levels(x, z); if (v) return v; } return null; }; const self = {
     add(id, place) { if (!place || typeof place.near !== 'function' || typeof place.floorAt !== 'function') throw new FuseError('unsupported', 'A place needs near(x, z) and floorAt(x, z, y).'); list.delete(id); list.set(id, place); }, remove(id) { return list.delete(id); },
     at(x, z, y) { for (const p of list.values()) if (p.near(x, z)) { const v = p.floorAt(x, z, y); if (num(v)) return v; } return null; },
     shows(x, z, y) { for (const p of list.values()) if (p.shows && p.near(x, z) && !p.shows(x, z, y)) return false; return true; },
@@ -11,8 +12,12 @@ FuseEngine.floors = ({ snap = .35, near = .2, far = 3, rate = 18 } = {}) => {
     send(y, ground) { return num(y) && num(ground) && Math.abs(y - ground) > .05 ? Math.round(y * 100) / 100 : undefined; },
     // Where the feet go this frame. was: last frame's height; sent: the height that came in; floor: the floor found for it, or null. Close to a floor means standing on it.
     // Anything else (a lift, a jump, a fall) follows the height that was sent.
-    stand(was, sent, floor, dt) { const on = num(floor) && Math.abs(sent - floor) <= snap, want = on ? floor : sent, d = want - was; return !num(was) || Math.abs(d) > far || on && Math.abs(d) <= near ? want : was + d * easeBy(rate, Math.max(0, dt)); }
-  };
+    stand(was, sent, floor, dt) { const on = num(floor) && Math.abs(sent - floor) <= snap, want = on ? floor : sent, d = want - was; return !num(was) || Math.abs(d) > far || on && Math.abs(d) <= near ? want : was + d * easeBy(rate, Math.max(0, dt)); },
+    // The storey somebody is standing on, to send along with the height, or undefined: on the stairs, in a lift, in the air, outside.
+    level(x, z, y) { const L = levels(x, z), i = L ? L.findIndex(h => Math.abs(h - y) < .06) : -1; return i < 0 ? undefined : i; },
+    // Where to put somebody, from the height and storey they sent: { height, floor } to give to stand(). last: what this gave for them before, so in a lift they keep the little their building and this one differ by.
+    put(last, x, z, sent, level) { const L = levels(x, z), y = L && level != null ? L[level] : NaN, on = Math.abs(y - sent) < 1.4, off = on ? y - sent : L && last ? last.off : 0; return { height: sent + off, floor: on ? y : self.at(x, z, sent + off), off }; }
+  }; return self;
 };
 // Answers worked out ahead of time. Placing thousands of things on a slope asks how high the ground is thousands of times, and the answers are the same for everybody.
 // record() writes them down in order; replay() reads them back. Every 64th answer carries a check of the questions so far and one in 16 is worked out afresh, so

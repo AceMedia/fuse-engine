@@ -1,4 +1,4 @@
-# Fuse Engine API, version 0.6.1
+# Fuse Engine API, version 0.7.0
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
@@ -120,7 +120,7 @@ pictures never depend on this. A program that can do more than a scene needs is 
 
 ### `engine.setOptions(options)`
 `resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'standard' | 'raw'`),
-`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden, width }` (`width` is 1 to 4 pixels), `steady` (false; true: when frames run long while the camera or the model moves, the live Wireframe, Solid and Preview drop to 80%, 65% and then 50% of their resolution, a step at a time; a still view is always drawn in full), `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
+`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden, width }` (`width` is 1 to 4 pixels), `steady` (false; true: when frames run long while the camera or the model moves, the live Wireframe, Solid and Preview drop to 80%, 65% and then 50% of their resolution, a step at a time; a still view is always drawn in full), `cull` (true: a model of 65,536 triangles or more is drawn in parts, and the parts out of view are left out; the picture is the same either way, and `engine.drawn` says how much of the last one was drawn), `farShadows` (0; milliseconds: while an animation plays and the model fills less than about a quarter of the view, its shadows are redrawn only this often; 250 is a fair figure), `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
 `stylised: { rows: 270, levels: 16, dither: 1, outline: 1 }`.
 
 ### `await engine.render(settings)` -> picture
@@ -160,6 +160,11 @@ Glass: a file with `transmission` but no `volume` is thin glass by the glTF rule
 `engine.on(event, fn)`: `'progress' | 'mode' | 'error' | 'load' | 'lost' | 'restored' | 'camera'`; returns a function that removes it.
 The view pauses itself while the page is hidden or the canvas is out of sight.
 
+### `await engine.prepare(modes?)`
+Gets modes ready before anybody asks for them, so the first change to one does not hold up the page. Call it behind a loading screen, after `load()`: `await engine.prepare(['preview', 'stylised'])`. Its shaders are built in the background, then each mode is drawn once at 16 dots across, out of sight. That small draw can still take some tens of milliseconds, which is why it belongs in the loading. With no model open it only builds the shaders.
+
+`engine.inView(pad = 0)` gives a function `(min, max) => boolean` that says whether a box is in the live view. `pad` widens the sides: 0.15 is 15% more.
+
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
 second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and
@@ -175,8 +180,9 @@ It returns `{ state, flying, start(), stop(), dispose() }`. People who ask their
 ### Helpers for scenes people walk about in
 These draw nothing and need no engine.
 
-`FuseEngine.floors()` keeps other people on the right storey of a building. `add(id, { near(x, z), floorAt(x, z, y), shows?(x, z, y) })` and `remove(id)` look after the buildings; `at(x, z, y)` is the floor under those feet or `null`; `shows(x, z, y)` says whether somebody there can be seen;
+`FuseEngine.floors()` keeps other people on the right storey of a building. `add(id, { near(x, z), floorAt(x, z, y), shows?(x, z, y), levels?(x, z) })` and `remove(id)` look after the buildings; `at(x, z, y)` is the floor under those feet or `null`; `shows(x, z, y)` says whether somebody there can be seen;
 `send(y, ground)` is the height worth sending, or `undefined` for somebody on the ground; `stand(was, sent, floor, seconds)` is where the feet go this frame: locked to a floor when they are close to it, eased up a lift or a stair, and set down at once after a big jump.
+When two devices do not quite agree on the height of a building, send the storey as well. Give the building `levels(x, z)`, the heights of its storeys from the bottom. `level(x, z, y)` is the number of the storey somebody is standing on, or `undefined` on the stairs, in a lift or outside. The other end calls `put(last, x, z, height, storey)`, where `last` is what it gave for that person before, and passes the `height` and `floor` it returns to `stand()`. `examples/floors.html` shows both ends.
 
 `FuseEngine.record(work, { scale: 1024 })` and `FuseEngine.replay(bytes, work, { check: 16, tolerance })` save working out the same numbers on every visit, such as the height of the ground under thousands of plants. `work` takes numbers and gives one number, kept to 1/`scale`. Ask the recorder every question once and keep its `bytes()`. Later, ask `replay` the same questions in the same order.
 It checks the questions every 64 answers and works out one answer in 16 afresh. If anything differs it uses `work` from there on. Finish with `done()`: `false` means some answers may have been wrong, `why` says how, and the work should be done again from the start.
@@ -187,6 +193,24 @@ It checks the questions every 64 answers and works out one answer in 16 afresh. 
     if (!tape.done()) plants = plant(groundHeight);
 
 `FuseEngine.ladder({ steps: 3, slow: 22, wait: 90 })` decides when to leave work out of your own drawing. Call `frame(ms)` once a frame; it returns the step, from 0 up to `steps`, and goes up one each time a run of `wait` frames has averaged more than `slow` milliseconds (a single frame counts as 60 at most). It never comes back down by itself, so nothing flickers; `reset()` starts again.
+
+### Helpers for scenes built while somebody is in them
+These need no engine either, apart from `inView`. Each has a small page in `examples/`.
+
+`FuseEngine.share({ ms: 7, turns: 2 })` is one time limit a frame for every job that builds a piece at a time. Call `frame()` once a frame. Then each job calls `run(id, work, want)`: `work(ms)` is called if there is time left, and timed. Or call `ask(id, want)`, which gives the milliseconds the job may take or 0 for not now, and `spent(ms)` afterwards. A job turned away `turns` frames running goes ahead of the others, whatever order they ask in. The limit is checked before a job starts, so one long job can still go over it.
+
+`FuseEngine.pace({ ms: 700 })` gathers up changes. `mark()` says something has changed, and `due(far)` is true when it is time to do the work again: at once when `far` is false, every `ms` when it is true. `clear()` makes it due now.
+
+`FuseEngine.hold({ frames: 3, ms: 100, turn: 0.055, move: 1.5, lens: 0.05 })` keeps a sorted list of what is in view for a few frames. `keep(camera)` is true while the last list will still do. When it is false, make a new one, with wider edges than the view: `engine.inView(0.15)`. `turn` is in radians and `move` in metres, so allow more of it from further off. Call `clear()` when the things in the list change.
+
+    const see = () => { const inView = engine.inView(.15); return things.filter(t => inView(t.min, t.max)).sort(byDistance); };
+    if (!hold.keep(engine.getCamera())) list = see();
+
+`FuseEngine.shaders(gl)` builds shaders of your own in the background, on any WebGL2 context. `add(name, vertex, fragment, { rehearse })` starts one. `ready(name)` says whether it can be used without a wait, so leave the effect out until it can. `take(name)` hands the program over, and waits if it must. `await all()` waits for the lot, `failed` lists any that did not compile, and `dispose()` puts away what was not taken.
+`rehearse` draws it once out of sight, as some drivers build a finished program again on its first draw. `true` means one plain colour target. For anything else say what it will draw into: `{ colours: [gl.RGBA8, gl.RGBA16F], depth: gl.DEPTH_COMPONENT24, attributes: { aJoints: { size: 4, type: gl.UNSIGNED_BYTE, integer: true } } }`; `colours: []` is depth alone. Everything it touches on the context is put back. Where the browser cannot say when a shader is finished there is no rehearsal.
+
+`FuseEngine.heights(work, { step: 0.25, key, most: 200000, check: 64 })` remembers the height of the ground on a grid, and reads heights worked out before. `corner(i, j)` is `work(i * step, j * step)` to the last digit, `at(x, z)` is anywhere in between, and `bytes()` is a file of everything asked so far. Later, `offer(bytes)` takes that file and is true if it is in use.
+`key` must name everything the heights depend on. A file for another key, a damaged one, or one where any of about 64 heights worked out afresh differs at all is left alone, and every height is worked out as before; `why` says which. It is a check against mistakes, not against somebody who means harm. Unlike `replay` it can be asked in any order. Call `clear(newKey)` when the ground is edited.
 
 ### `engine.toBlob(picture, type?, quality?)`, `engine.dispose()`
 `dispose()` frees everything on the graphics card. Call `load()` again instead if you only want another model.

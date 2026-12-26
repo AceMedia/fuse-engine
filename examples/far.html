@@ -1,0 +1,20 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine: less work from far away</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:24px;background:#15191b;color:#eaf1f1;font:16px/1.5 system-ui,sans-serif;max-width:760px}canvas{display:block;width:100%;height:360px;margin:16px 0}pre{white-space:pre-wrap;color:#62c4c9}</style></head>
+<body><h1>Less work from far away</h1><p>A list of 40,000 trees is sorted by distance to draw it. From far off it is kept for a few frames, and trees that arrive are gathered up instead of each one making it all again.</p><canvas aria-label="less work from far away"></canvas><pre role="status">Working</pre>
+<script src="../dist/fuse-engine.js"></script><script>
+const say = t => { document.querySelector('pre').textContent = t; }, finish = (ok, t) => { say(t); window.done = { ok, t }; };
+(async () => {
+  const engine = await FuseEngine.create(document.querySelector('canvas'), { maxPixelRatio: 1 }); await engine.load(FuseEngine.sample('windmill')); engine.setOptions({ farShadows: 250 }); engine.start(); engine.play(0);
+  const trees = Array.from({ length: 40000 }, (_, i) => ({ at: [Math.sin(i) * 300, 0, Math.cos(i * 1.3) * 300] })), hold = FuseEngine.hold({ move: 4 }), arrivals = FuseEngine.pace({ ms: 700 }); let known = trees.slice(0, 30000), list = [], next = 30000;
+  const sort = (camera, pad) => { const see = engine.inView(pad), c = camera.position; list = known.filter(({ at }) => see([at[0] - 1, 0, at[2] - 1], [at[0] + 1, 4, at[2] + 1])).map(t => ({ t, d: Math.hypot(t.at[0] - c[0], t.at[2] - c[2]) })).sort((a, b) => a.d - b.d); };
+  async function circle(clever) {
+    let ms = 0, sorts = 0; for (let i = 0; i < 90; i++) {
+      await new Promise(requestAnimationFrame); const a = i * .004, camera = { position: [Math.sin(a) * 200, 90, Math.cos(a) * 200], target: [0, 0, 0], fovY: .7 }; engine.setCamera(camera); const t = performance.now();
+      next = Math.min(trees.length, next + 20); arrivals.mark(); if (!clever || arrivals.due(true)) { known = trees.slice(0, next); hold.clear(); }
+      if (!clever || !hold.keep(camera)) { sort(camera, clever ? .15 : 0); sorts++; } ms += performance.now() - t;
+    } return { ms: ms / 90, sorts };
+  }
+  const plain = await circle(false); next = 30000; const clever = await circle(true);
+  finish(clever.sorts < plain.sorts / 2, `Every frame: ${plain.sorts} sorts, ${plain.ms.toFixed(2)} ms a frame\nKept: ${clever.sorts} sorts, ${clever.ms.toFixed(2)} ms a frame`);
+})().catch(e => finish(false, e.message));
+</script></body></html>

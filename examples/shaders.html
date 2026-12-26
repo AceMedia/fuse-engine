@@ -1,0 +1,17 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine: shaders ready before they are needed</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:24px;background:#15191b;color:#eaf1f1;font:16px/1.5 system-ui,sans-serif;max-width:760px}canvas{display:block;width:100%;height:360px;margin:16px 0}pre{white-space:pre-wrap;color:#62c4c9}</style></head>
+<body><h1>Shaders ready before they are needed</h1><p>The engine gets all its styles ready first, and a shader of my own is built and tried out in the background beside it.</p><canvas aria-label="shaders ready before they are needed"></canvas><pre role="status">Working</pre>
+<script src="../dist/fuse-engine.js"></script><script>
+const say = t => { document.querySelector('pre').textContent = t; }, finish = (ok, t) => { say(t); window.done = { ok, t }; };
+(async () => {
+  const canvas = document.querySelector('canvas'), engine = await FuseEngine.create(canvas, { maxPixelRatio: 1 }); await engine.load(FuseEngine.sample('materials')); engine.start(); say('Getting the styles ready'); await engine.prepare(['preview', 'solid', 'wireframe', 'stylised']);
+  const mine = document.createElement('canvas'), gl = mine.getContext('webgl2'), shaders = FuseEngine.shaders(gl);
+  shaders.add('water', `#version 300 es
+in vec2 aAt; out vec2 vAt; void main(){ vAt = aAt; gl_Position = vec4(aAt, 0., 1.); }`, `#version 300 es
+precision highp float; in vec2 vAt; uniform float uTime; out vec4 colour; void main(){ colour = vec4(.2, .5, .6 + .2 * sin(vAt.x * 20. + uTime), 1.); }`, { rehearse: true });
+  let without = 0; while (!shaders.ready('water')) { without++; await new Promise(requestAnimationFrame); } // the scene goes on without its water for these
+  const water = shaders.take('water'); gl.useProgram(water); let longest = 0, last = performance.now();
+  for (const mode of ['solid', 'wireframe', 'stylised', 'preview']) { engine.setMode(mode); for (let i = 0; i < 20; i++) { await new Promise(requestAnimationFrame); const t = performance.now(); longest = Math.max(longest, t - last); last = t; } }
+  finish(!gl.getError(), `The water sat out ${without} frames and then was there\nLongest frame while going through the styles: ${longest.toFixed(0)} ms`);
+})().catch(e => finish(false, e.message));
+</script></body></html>

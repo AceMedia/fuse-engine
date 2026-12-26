@@ -1,0 +1,13 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine: the right storey for everybody</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:24px;background:#15191b;color:#eaf1f1;font:16px/1.5 system-ui,sans-serif;max-width:760px}canvas{display:block;width:100%;height:360px;margin:16px 0}pre{white-space:pre-wrap;color:#62c4c9}</style></head>
+<body><h1>The right storey for everybody</h1><p>Two devices, each with its own copy of a tower. Theirs stands 0.3 m higher than mine. A visitor on my second storey is sent as a height and a storey.</p><pre role="status">Working</pre>
+<script src="../dist/fuse-engine.js"></script><script>
+const say = t => { document.querySelector('pre').textContent = t; }, finish = (ok, t) => { say(t); window.done = { ok, t }; };
+(async () => {
+  const tower = base => { const f = FuseEngine.floors(); f.add('tower', { near: (x, z) => Math.hypot(x, z) < 6, floorAt: (x, z, y) => base + Math.max(0, Math.round((y - base) / 3)) * 3, levels: () => [base, base + 3, base + 6] }); return f; };
+  const mine = tower(0), theirs = tower(.3), me = { x: 1, z: 1, y: 6 };
+  const sent = { x: me.x, z: me.z, y: mine.send(me.y, 0), level: mine.level(me.x, me.z, me.y) };       // goes over the wire
+  const spot = theirs.put(null, sent.x, sent.z, sent.y, sent.level), feet = theirs.stand(NaN, spot.height, spot.floor, 1 / 60); // and is put in place there
+  finish(Math.abs(feet - 6.3) < 1e-9, `Sent: height ${sent.y}, storey ${sent.level}\nTheir floor there: 6.3\nFeet at: ${feet.toFixed(1)}, not sunk 0.3 into the floor`);
+})().catch(e => finish(false, e.message));
+</script></body></html>

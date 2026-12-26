@@ -1,0 +1,20 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine: one time limit for every job</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:24px;background:#15191b;color:#eaf1f1;font:16px/1.5 system-ui,sans-serif;max-width:760px}canvas{display:block;width:100%;height:360px;margin:16px 0}pre{white-space:pre-wrap;color:#62c4c9}</style></head>
+<body><h1>One time limit for every job</h1><p>Ten jobs each build a wall a brick at a time, and each would like 4 ms of every frame. First they all take it, then they share 7 ms.</p><pre role="status">Working</pre>
+<script src="../dist/fuse-engine.js"></script><script>
+const say = t => { document.querySelector('pre').textContent = t; }, finish = (ok, t) => { say(t); window.done = { ok, t }; };
+(async () => {
+  const busy = ms => { const t = performance.now(); while (performance.now() - t < ms); }, frame = () => new Promise(requestAnimationFrame);
+  async function build(share) {
+    const left = Array(10).fill(12); let longest = 0, frames = 0;
+    while (left.some(n => n > 0)) {
+      await frame(); frames++; const t = performance.now(); if (share) share.frame();
+      left.forEach((n, i) => { if (n <= 0) return; const work = () => { busy(4); left[i]--; }; if (share) share.run('wall ' + i, work, 4); else work(); });
+      longest = Math.max(longest, performance.now() - t);
+    }
+    return { longest, frames };
+  }
+  const each = await build(null), shared = await build(FuseEngine.share({ ms: 7 }));
+  finish(shared.longest < each.longest / 2, `Each for itself: ${each.longest.toFixed(1)} ms in the longest frame, done in ${each.frames} frames\nShared: ${shared.longest.toFixed(1)} ms in the longest frame, done in ${shared.frames} frames`);
+})().catch(e => finish(false, e.message));
+</script></body></html>

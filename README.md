@@ -26,6 +26,8 @@ New in 0.3, all in Rendered: fog, smoke and fire; cut-outs and shadow catchers; 
 
 New in 0.6: a painted cloudscape (`world="clouds"`), flying the camera through a model (`FuseEngine.flight`), a live view that gives up resolution only when frames run long (`steady`), and two helpers for scenes people walk about in, `FuseEngine.floors` and `FuseEngine.record` with `FuseEngine.replay`. They grew out of work on Fuse Quest. `examples/fly.html` shows the first three together.
 
+New in 0.7, for bigger scenes: a large model is drawn in parts and the parts out of view are left out, `engine.prepare()` gets modes ready before they are first used, and there are helpers for sharing out building work (`share`), doing less from far away (`pace`, `hold`, `farShadows`), building your own shaders ahead of time (`shaders`) and ready-made ground heights (`heights`). `examples/` has a page for each. `node test/bench7.mjs` measures them beside an older build.
+
 ## The name
 
 "Fuse.js" is a widely used JavaScript search library, and it uses the names `fuse.js` and `Fuse`. So nothing here is called that: the global is `FuseEngine`, the element is `fuse-viewer` and the files are `fuse-engine` and `fuse-viewer`.
@@ -94,6 +96,7 @@ No figures were taken on a phone.
 `node test/unit.mjs` needs no browser. `node test/run.mjs NAME...` runs cases from `test/cases.mjs` in headless Chrome (needs Playwright). `light` compares lamps with Cycles, `models` checks moving and still models written by Blender (`test/make-blender-models.py`) against where Blender puts every corner, `drop` drags files and a folder onto the viewer,
 `formats` opens the same scene from every kind of file, `wait` checks what people see while Rendered gets ready, and `speed` and `cold` are only meaningful on an idle machine.
 `node test/helpers.mjs` checks the clouds, flight, floors and recorded answers without a browser; `clouds`, `flying` and `steady` in `test/run.mjs` check them in one.
+`node test/scenes.mjs` checks the 0.7 helpers without a browser; `culling`, `farshadows`, `shaders`, `prepare` and `scenes` in `test/run.mjs` check the rest and the example pages.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
 

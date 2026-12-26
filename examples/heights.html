@@ -1,0 +1,14 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine: heights worked out before</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:24px;background:#15191b;color:#eaf1f1;font:16px/1.5 system-ui,sans-serif;max-width:760px}canvas{display:block;width:100%;height:360px;margin:16px 0}pre{white-space:pre-wrap;color:#62c4c9}</style></head>
+<body><h1>Heights worked out before</h1><p>The height of the ground at 20,000 spots, first worked out, then read from a file made earlier. The file is only used if the ground is the same.</p><pre role="status">Working</pre>
+<script src="../dist/fuse-engine.js"></script><script>
+const say = t => { document.querySelector('pre').textContent = t; }, finish = (ok, t) => { say(t); window.done = { ok, t }; };
+(async () => {
+  const ground = roll => (x, z) => { let y = 0; for (let i = 1; i < 60; i++) y += Math.sin(x * i * .013 + i) * Math.cos(z * i * .017 - i) / i; return y * roll; }, spots = Array.from({ length: 20000 }, (_, i) => [Math.floor(Math.sin(i) * 600), Math.floor(Math.cos(i * 1.7) * 600)]);
+  const time = h => { const t = performance.now(), v = spots.map(s => h.corner(...s)); return { ms: performance.now() - t, v }; };
+  const first = FuseEngine.heights(ground(4), { key: 'hills, 4 high' }), a = time(first), file = first.bytes(); // keep this on your server
+  const t = performance.now(), second = FuseEngine.heights(ground(4), { key: 'hills, 4 high' }), taken = second.offer(file), opening = performance.now() - t, b = time(second);
+  const moved = FuseEngine.heights(ground(5), { key: 'hills, 4 high' }), refused = !moved.offer(file);
+  finish(taken && refused && a.v.every((v, i) => Object.is(v, b.v[i])), `Worked out: ${a.ms.toFixed(1)} ms\nFrom the file: ${(opening + b.ms).toFixed(1)} ms, checking it included (${(file.length / 1024).toFixed(0)} KB)\nOn ground that has changed the file was refused: ${moved.why}`);
+})().catch(e => finish(false, e.message));
+</script></body></html>

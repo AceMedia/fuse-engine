@@ -1,0 +1,12 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fuse Engine: big models, only the part in view</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:24px;background:#15191b;color:#eaf1f1;font:16px/1.5 system-ui,sans-serif;max-width:760px}canvas{display:block;width:100%;height:360px;margin:16px 0}pre{white-space:pre-wrap;color:#62c4c9}</style></head>
+<body><h1>Big models, only the part in view</h1><p>A field of 900 balls, a little over two million triangles, drawn from inside it. Only the parts in view go to the graphics card.</p><canvas aria-label="big models, only the part in view"></canvas><pre role="status">Working</pre>
+<script src="../dist/fuse-engine.js"></script><script>
+const say = t => { document.querySelector('pre').textContent = t; }, finish = (ok, t) => { say(t); window.done = { ok, t }; };
+(async () => {
+  const { positions, normals, indices } = FuseEngine.shapes.ball(.8, 24), meshes = []; for (let x = 0; x < 30; x++) for (let z = 0; z < 30; z++) meshes.push({ positions, normals, indices, material: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x * 2 - 29, 0, z * 2 - 29, 1] });
+  const engine = await FuseEngine.create(document.querySelector('canvas'), { maxPixelRatio: 1 }); await engine.load({ materials: [{ name: 'clay', colour: [.75, .42, .3, 1], roughness: .6 }], meshes }); engine.start();
+  const look = async cull => { engine.setOptions({ cull }); let part = 0; for (let i = 0; i < 40; i++) { engine.setCamera({ position: [0, 2.2, 0], target: [Math.sin(i * .05) * 9, 0, -Math.cos(i * .05) * 9], fovY: .8 }); await new Promise(requestAnimationFrame); if (engine.drawn) part = engine.drawn.triangles / engine.drawn.of; } return part; };
+  const all = await look(false), some = await look(true); finish(some < all, `${engine.info.triangles.toLocaleString('en-GB')} triangles\nWithout: ${(all * 100).toFixed(0)}% of them drawn\nWith: ${(some * 100).toFixed(0)}%, and the same picture`);
+})().catch(e => finish(false, e.message));
+</script></body></html>

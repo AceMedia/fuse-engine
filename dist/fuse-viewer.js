@@ -1,4 +1,4 @@
-// Fuse Engine 0.6.1. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Engine 0.7.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // One tag for a page: the library and the <fuse-viewer> element.
 (function (root) {
 'use strict';
@@ -1197,7 +1197,7 @@ function clothBack(nv, r) { const i = 1 / Math.max(1e-3, r * r), so = Math.sqrt(
 // ---- the engine
 const MODES = ['wireframe', 'solid', 'preview', 'rendered', 'stylised'], VIEWS = ['natural', 'filmic', 'standard', 'raw', 'photo'], viewNo = v => v === 'photo' ? 5 : Math.max(0, VIEWS.indexOf(v));
 const PRESETS = { quick: { resolution: .5, samples: 16 }, normal: { resolution: 1, samples: 128 }, good: { resolution: 1, samples: 512 }, best: { resolution: 1, samples: 2000 } };
-const DEFAULTS = { resolution: 1, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', grid: false, transparent: false, steady: false, floor: false, wire: { colour: [.82, .85, .9], hidden: false, width: 1 }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1 } };
+const DEFAULTS = { resolution: 1, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', grid: false, transparent: false, steady: false, cull: true, farShadows: 0, floor: false, wire: { colour: [.82, .85, .9], hidden: false, width: 1 }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1 } };
 const mergeOptions = (a, b) => { const o = { ...a }; for (const k in b || {}) if (k in DEFAULTS && b[k] !== undefined) o[k] = a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) && b[k] && typeof b[k] === 'object' && k !== 'floor' ? { ...a[k], ...b[k] } : b[k]; return o; };
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
@@ -1207,6 +1207,11 @@ const LIGHT = { diffuseDirect: [1, 'diffuseColour'], diffuseIndirect: [2, 'diffu
 // Work to leave out when frames run long, a step at a time. It never steps back by itself, so nothing flickers; reset() starts again.
 // slow: milliseconds that count as long, wait: how many frames each step is judged by; one hitch among them does not count for much.
 const ladder = ({ steps = 3, slow = 22, wait = 90 } = {}) => { let step = 0, sum = 0, n = 0; return { get step() { return step; }, frame(ms) { if (!(ms >= 0)) return step; sum += Math.min(ms, 60); if (++n >= wait) { if (sum / n > slow && step < steps) step++; sum = n = 0; } return step; }, reset() { step = n = sum = 0; } }; };
+// Is a box in view? Six edges from a camera's matrix; pad widens the four sides, so a list made now still does when the view has turned a little.
+const edgesOf = (m, pad = 0) => { const row = i => [m[i], m[i + 4], m[i + 8], m[i + 12]], w = row(3), W = w.map(v => v * (1 + pad)), P = []; [0, 1].forEach(i => { const r = row(i); P.push(W.map((v, k) => v + r[k]), W.map((v, k) => v - r[k])); }); const z = row(2); P.push(w.map((v, k) => v + z[k]), w.map((v, k) => v - z[k])); return (lo, hi) => { for (const p of P) if (p[0] * (p[0] > 0 ? hi[0] : lo[0]) + p[1] * (p[1] > 0 ? hi[1] : lo[1]) + p[2] * (p[2] > 0 ? hi[2] : lo[2]) + p[3] < 0) return false; return true; }; };
+const RUN = 4096 * 3, CULL_FROM = 65536 * 3; // corners in one part of a big model, and how many make it worth it
+// A big model in parts, each with a box round it. The parts are runs of the list the card already has, in its own order, so leaving some out cannot change the picture.
+function partsIn(flat) { const { idx, f, items } = flat, n = Math.ceil(idx.length / RUN), box = new Float32Array(n * 6), moves = new Uint8Array(n); for (let p = 0; p < n; p++) { let a = Infinity, b = Infinity, c = Infinity, d = -Infinity, e = -Infinity, g = -Infinity; for (let i = p * RUN, to = Math.min(idx.length, i + RUN); i < to; i++) { const o = idx[i] * STRIDE, x = f[o], y = f[o + 1], z = f[o + 2]; if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; if (z < c) c = z; if (z > g) g = z; } box.set([a, b, c, d, e, g], p * 6); } for (const it of items) if (it.moves && it.count) for (let p = Math.floor(it.i / RUN); p <= Math.floor((it.i + it.count - 1) / RUN); p++) moves[p] = 1; return { n, box, moves }; }
 const STEADY = [1, .8, .65, .5]; // how much of the live view's resolution each step keeps while it moves
 
 class Engine {
@@ -1318,8 +1323,13 @@ class Engine {
       this.lightWas = [from, traced, w.strength, String(w.colour), this.treeAt, this.geometry]; }
     const r = w.rotation || 0; return { uEnv: this.sky.env, uEnvK: this.envK, uEnvT: [Math.cos(r), Math.sin(r)], uLights: this.lightTex, uLightN: this.lamps.length, uSuns: this.suns };
   }
-  shadowMaps() {
-    const { g, gl, m, flat } = this, key = this.geometry + this.lightKey; if (key === this.shadowKey) return; this.shadowKey = key; const { centre: C, radius: R } = flat.bounds, list = [], S = Math.min(2048, g.max); this.lamps.map((l, i) => ({ l, i, k: strengthAt(l, C, R) })).filter(x => x.l.shadow && x.k > 0).sort((a, b) => b.k - a.k).slice(0, 4).forEach(({ l, i }) => {
+  // the parts of the model this view can see, as runs of corners: [from, count, from, count ...]
+  inParts(VP) { const { m, flat } = this; if (flat.idx.length < CULL_FROM) return null; const q = m.parts ||= partsIn(flat), see = edgesOf(VP), out = [], lo = [0, 0, 0], hi = [0, 0, 0], B = q.box; for (let p = 0; p < q.n; p++) { for (let k = 0; k < 3; k++) { lo[k] = B[p * 6 + k]; hi[k] = B[p * 6 + 3 + k]; } if (!q.moves[p] && !see(lo, hi)) continue; const at = p * RUN, n = Math.min(RUN, flat.idx.length - at), e = out.length; if (e && out[e - 2] + out[e - 1] === at) out[e - 1] += n; else out.push(at, n); } return out; }
+  shadowMaps(s, live) {
+    const { g, gl, m, flat } = this, key = this.geometry + this.lightKey; if (key === this.shadowKey) return;
+    // a model playing far off: its shadows are a few dots, so they may wait
+    const every = s.options.farShadows, setting = [s.lights, this.worldKey, s.world.rotation, this.lamps.length], now = performance.now(); if (live && every > 0 && this.anim.playing && this.shadowM === m && now - this.shadowAt < every && setting.every((v, i) => v === this.shadowFor[i])) { const c = s.camera, at = c.matrix ? [c.matrix[12], c.matrix[13], c.matrix[14]] : c.position || [0, 0, 5]; if (!c.projectionMatrix && c.projection !== 'orthographic' && !c.lens && flat.bounds.radius < V.len(V.sub(at, flat.bounds.centre)) * Math.tan((c.fovY || .69) / 2) / 4) return; } this.shadowKey = key; this.shadowM = m; this.shadowAt = now; this.shadowFor = setting; this.shadowDraws = (this.shadowDraws || 0) + 1;
+     const { centre: C, radius: R } = flat.bounds, list = [], S = Math.min(2048, g.max); this.lamps.map((l, i) => ({ l, i, k: strengthAt(l, C, R) })).filter(x => x.l.shadow && x.k > 0).sort((a, b) => b.k - a.k).slice(0, 4).forEach(({ l, i }) => {
       let Pm, Vm, soft; if (l.type === 0) { Vm = M.inv(M.look(V.add(C, V.mul(l.z, R * 1.5)), C)); Pm = M.proj(R * 1.02, R * 1.02, 0, 0, .01 * R, R * 14, true); soft = Math.max(.0012, Math.tan(Math.acos(l.b)) * .35); }
       else { const d = V.len(V.sub(l.at, C)), out = d > R * 1.06, h = l.type === 2 && !(out && Math.asin(R / d) < Math.acos(l.outer)) ? Math.min(1.45, Math.acos(l.outer)) : out ? Math.asin(R / d) * 1.02 : 1.2, aim = out && !(l.type === 2 && h < Math.asin(R / d)) ? C : V.sub(l.at, l.z); if (l.type === 1 && !out) return; Vm = M.inv(M.look(l.at, aim)); const t = Math.tan(h); Pm = M.proj(t, t, 0, 0, Math.max(d - R * 1.05, d * .01, R * .002), d + R * 14, false); soft = clamp((l.size || l.a) / Math.max(d, 1e-6) * .16 / t, .0012, .04); }
       list.push({ i, m: M.mul(Pm, Vm), soft, bias: 2 * R / S * 1.6 }); });
@@ -1343,10 +1353,10 @@ class Engine {
   dropFrame(F) { if (F) { this.g.free(F.col, F.geoT, F.d, F.geo, F.mc, F.md, F.draw, F.res, F.accT, F.acc, F.oneT, F.one, F.behind); } }
   // one pass of any mode except the path tracer, averaged into F.acc
   drawTriangles(F, s, i) {
-    const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', styl = mode === 'stylised', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps();
+    const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', styl = mode === 'stylised', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps(s, !!this.live && F === this.live.F);
     const cam = this.view(s.camera, w, h, o.floor && !wire ? this.floorAt(o)[0] : null), jit = i ? [(halton(i, 2) - .5) * 2 / w, (halton(i, 3) - .5) * 2 / h] : [0, 0], P = cam.P(...jit), VP = M.mul(P, cam.V), fl = this.floorAt(o), floor = o.floor && !wire && cam.eye[1] > fl[0], seed = styl ? 0 : i;
     const base = { uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h };
-    const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, all = (from, n) => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
+    const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, seen = o.cull === false ? null : this.inParts(VP), tally = { triangles: 0, of: 0 }, all = (from, n) => { gl.bindVertexArray(m.vao); tally.of += n / 3; if (!seen) { tally.triangles += n / 3; gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); return; } for (let i = 0; i < seen.length; i += 2) { const a = Math.max(from, seen[i]), b = Math.min(from + n, seen[i] + seen[i + 1]); if (b > a) { tally.triangles += (b - a) / 3; gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); } } }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const N = flat.idx.length, clear = solid || wire ? N : flat.solidCount; if (floor) this.putFloor(fl);
     if (!wire || o.grid) { target(F.geo); const q = g.use('geo'); g.set(q, base); all(0, N); if (floor) ground(); }
     target(F.draw); if (wire) this.drawLines(base, o, all, N); else {
@@ -1354,7 +1364,7 @@ class Engine {
       const blend = () => { gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }; if (floor) { blend(); ground(); gl.disable(gl.BLEND); }
       if (clear < N) { const list = flat.items.filter(t => t.clear).map(t => ({ t, d: V.dot(V.sub(V.mul(V.add(t.lo, t.hi), .5), cam.eye), cam.fwd) })).sort((a, b) => b.d - a.d); if (list.some(x => flat.materials[x.t.material].transmission > 0)) { const lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (!F.behind) F.behind = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR, lv); this.resolve(F); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.res); gl.bindTexture(gl.TEXTURE_2D, F.behind); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, F.draw); g.set(q, { uBehind: F.behind }); } blend(); gl.enable(gl.CULL_FACE); for (const { t } of list) { if (flat.materials[t.material].alphaMode === 'BLEND') { gl.depthMask(false); gl.cullFace(gl.FRONT); all(t.i, t.count); } else gl.depthMask(true); gl.cullFace(gl.BACK); all(t.i, t.count); } gl.disable(gl.CULL_FACE); gl.depthMask(true); }
     }
-    this.resolve(F); g.flat(styl || !i ? F.acc : F.one, w, h); const j = g.use('join'), step = Math.pow(10, Math.round(Math.log10(b.radius * .35))), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
+    this.drawn = tally; this.resolve(F); g.flat(styl || !i ? F.acc : F.one, w, h); const j = g.use('join'), step = Math.pow(10, Math.round(Math.log10(b.radius * .35))), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
     g.set(j, { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: [o.floor ? fl[0] + b.radius * .001 : 0, step, Math.max(b.radius * 14, step * 20), o.grid ? 1 : 0], uFx: fx, uCrush: styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view) }); g.tri();
     if (i && !styl) { g.flat(F.acc, w, h); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendColor(0, 0, 0, 1 / (i + 1)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); const c = g.use('copy'); g.set(c, { uC: F.oneT, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); }
   }
@@ -1429,6 +1439,14 @@ class Engine {
   backOf(world, transparent, mode) { if (transparent) return [0, 0, 0, 0]; if (!world.background && world.visible !== false && world.type === 'kitchen' && (mode === 'wireframe' || mode === 'solid')) return [.035, .04, .045, 1]; if (world.background) return [...world.background.slice(0, 3), 1]; return world.visible === false ? [0, 0, 0, 0] : [0, 0, 0, .4]; }
 
   // ---- a finished picture
+  // Get modes ready before anybody asks for them: the shaders in the background, then one draw of a few dots, out of sight, so the first real one does not stop the page.
+  async prepare(modes = [this.mode]) {
+    for (const mode of [].concat(modes)) { if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); this.check(); const names = ['shade', 'join', 'copy', 'geo', 'shadow', 'spec', 'resize', ...(mode === 'wireframe' ? ['line'] : [])]; names.forEach(n => this.g.start(n)); while (!names.every(n => this.g.ready(n))) { await soon(true); this.check(); }
+      for (const n of names) { this.g.use(n); await soon(); this.check(); } if (!this.flat) continue; if (mode === 'rendered') { await this.render({ width: 16, height: 16, mode, samples: 1 }); continue; }
+      await this.lock(async () => { this.check(); if (!this.flat) return; const s = { ...this.now(), mode }, drawn = this.drawn, F = this.frameSet(16, 16, null, mode === 'stylised' ? 0 : this.g.ms); try { this.drawTriangles(F, s, 0); await this.g.done(); this.check(); if (mode !== 'stylised') { this.drawTriangles(F, s, 1); await this.g.done(); } } finally { this.dropFrame(F); this.drawn = drawn; } }); } this.touch();
+  }
+  // is a box in the live view? For a list of your own; pad .25 widens the sides by a quarter
+  inView(pad = 0) { if (!this.flat) return () => true; const c = this.canvas, cam = this.view(this.camera, c.width || 1, c.height || 1, null); return edgesOf(M.mul(cam.P(), cam.V), pad); }
   render(set = {}) { return this.lock(() => this.renderNow(set)); }
   async renderNow(set) {
     this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); const w = Math.round(set.width || this.canvas.width), h = Math.round(set.height || this.canvas.height), mode = set.mode || this.mode, t0 = performance.now(), float = set.output === 'float'; if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); if (!(w > 0 && h > 0) || w > 16384 || h > 16384) throw new FuseError('too-big', 'Choose a size between 1 and 16384 dots.'); if (mode !== 'rendered' && Math.max(w, h) > this.g.maxRb) throw new FuseError('too-big', `This graphics card can only draw this mode up to ${this.g.maxRb} dots.`);
@@ -1488,7 +1506,7 @@ class Engine {
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.6.1', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.7.0', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }
@@ -1602,8 +1620,9 @@ FuseEngine.flight = (engine, el = engine.canvas, opt = {}) => {
 FuseEngine.ladder = ladder;
 // Floors: which storey somebody is standing on. A building adds itself once: near(x, z) is a quick "is this spot mine", floorAt(x, z, y) is the floor under feet
 // at height y (null: not mine), and shows(x, z, y), if it has one, says whether somebody at that height can be seen just now (false on a storey opened up to look in).
+// levels(x, z), if it has one, lists the heights of its storeys: then somebody can say which storey they are on, and everybody puts them on their own copy of it, whatever two devices make of the ground.
 FuseEngine.floors = ({ snap = .35, near = .2, far = 3, rate = 18 } = {}) => {
-  const list = new Map, num = v => typeof v === 'number' && isFinite(v); return {
+  const list = new Map, num = v => typeof v === 'number' && isFinite(v), levels = (x, z) => { for (const p of list.values()) if (p.levels && p.near(x, z)) { const v = p.levels(x, z); if (v) return v; } return null; }; const self = {
     add(id, place) { if (!place || typeof place.near !== 'function' || typeof place.floorAt !== 'function') throw new FuseError('unsupported', 'A place needs near(x, z) and floorAt(x, z, y).'); list.delete(id); list.set(id, place); }, remove(id) { return list.delete(id); },
     at(x, z, y) { for (const p of list.values()) if (p.near(x, z)) { const v = p.floorAt(x, z, y); if (num(v)) return v; } return null; },
     shows(x, z, y) { for (const p of list.values()) if (p.shows && p.near(x, z) && !p.shows(x, z, y)) return false; return true; },
@@ -1611,8 +1630,12 @@ FuseEngine.floors = ({ snap = .35, near = .2, far = 3, rate = 18 } = {}) => {
     send(y, ground) { return num(y) && num(ground) && Math.abs(y - ground) > .05 ? Math.round(y * 100) / 100 : undefined; },
     // Where the feet go this frame. was: last frame's height; sent: the height that came in; floor: the floor found for it, or null. Close to a floor means standing on it.
     // Anything else (a lift, a jump, a fall) follows the height that was sent.
-    stand(was, sent, floor, dt) { const on = num(floor) && Math.abs(sent - floor) <= snap, want = on ? floor : sent, d = want - was; return !num(was) || Math.abs(d) > far || on && Math.abs(d) <= near ? want : was + d * easeBy(rate, Math.max(0, dt)); }
-  };
+    stand(was, sent, floor, dt) { const on = num(floor) && Math.abs(sent - floor) <= snap, want = on ? floor : sent, d = want - was; return !num(was) || Math.abs(d) > far || on && Math.abs(d) <= near ? want : was + d * easeBy(rate, Math.max(0, dt)); },
+    // The storey somebody is standing on, to send along with the height, or undefined: on the stairs, in a lift, in the air, outside.
+    level(x, z, y) { const L = levels(x, z), i = L ? L.findIndex(h => Math.abs(h - y) < .06) : -1; return i < 0 ? undefined : i; },
+    // Where to put somebody, from the height and storey they sent: { height, floor } to give to stand(). last: what this gave for them before, so in a lift they keep the little their building and this one differ by.
+    put(last, x, z, sent, level) { const L = levels(x, z), y = L && level != null ? L[level] : NaN, on = Math.abs(y - sent) < 1.4, off = on ? y - sent : L && last ? last.off : 0; return { height: sent + off, floor: on ? y : self.at(x, z, sent + off), off }; }
+  }; return self;
 };
 // Answers worked out ahead of time. Placing thousands of things on a slope asks how high the ground is thousands of times, and the answers are the same for everybody.
 // record() writes them down in order; replay() reads them back. Every 64th answer carries a check of the questions so far and one in 16 is worked out afresh, so
@@ -1634,6 +1657,108 @@ FuseEngine.replay = (bytes, work, { check = 16, tolerance } = {}) => {
     },
     // Call when the work is done. False means some answers may have been wrong: throw the result away and do the work again, which now uses the real sum.
     done() { if (!why && (i !== n || sum >>> 0 !== end)) why = i !== n ? 'fewer questions than answers' : 'different questions'; return !why; }, get why() { return why; }, get asked() { return i; }, get checked() { return fresh; }
+  };
+};
+
+// ---- for scenes that are built while somebody is already in them: sharing out the work, waiting when far away, shaders ahead of time, and heights worked out before.
+// One time limit a frame for every job that builds a piece at a time. Each job taking "only" a few milliseconds soon adds up to a long frame.
+// ask(id, want) is how long that job may take now, 0 for not this frame. Then say what it took with spent(ms). A job that has been turned away `turns` frames running goes ahead of those
+// that have waited less, whatever order they ask in, so nothing starves and nobody has to break the limit to be heard.
+FuseEngine.share = ({ ms = 7, turns = 2, now = () => performance.now() } = {}) => {
+  let used = 0, n = 0; const jobs = new Map; const it = {
+    frame() { used = 0; n++; }, get used() { return used; },
+    ask(id, want = ms) {
+      const me = jobs.get(id) || { waits: 0, at: n }; if (me.at < n - 1) me.waits = 0; me.at = n; jobs.set(id, me); let go = used < ms;
+      if (go) for (const q of jobs.values()) if (q !== me && q.waits >= turns && q.waits > me.waits && q.at === n - 1) { go = false; break; } // it asked last frame and has yet to ask in this one, so I leave it the room
+      if (go) { me.waits = 0; return want; } me.waits++; return 0;
+    },
+    spent(t) { if (t > 0) used += t; },
+    // both at once: work(ms) is called if there is time, and timed. True if it was called.
+    run(id, work, want = ms) { const left = it.ask(id, want); if (!left) return false; const t = now(); try { work(left); } finally { it.spent(now() - t); } return true; },
+    forget(id) { jobs.delete(id); }
+  }; return it;
+};
+// Gather up changes and redo the work once in a while, not every time. mark() says something changed; due(far) is true when it is time: at once when near, every `ms` when far.
+FuseEngine.pace = ({ ms = 700, now = () => performance.now() } = {}) => {
+  let old = true, at = -Infinity; return { mark() { old = true; }, get waiting() { return old; }, due(far = true) { const t = now(); if (!old || far && t - at < ms) return false; old = false; at = t; return true; }, clear() { old = true; at = -Infinity; } };
+};
+// Keep a sorted list of what is in view for a few frames and draw it again. Make the list with wider edges (engine.inView(pad)), and keep(camera) says whether it will still do.
+// turn: radians it may turn; move: how far it may travel; lens: how much the zoom may change, as a share.
+FuseEngine.hold = ({ frames = 3, ms = 100, turn = .055, move = 1.5, lens = .05, now = () => performance.now() } = {}) => {
+  const look = c => { const m = c.matrix || M.look(c.position || [0, 0, 5], c.target || [0, 0, 0], c.up), k = [0, 4, 8].map(o => V.norm([m[o], m[o + 1], m[o + 2]])), t = c.projectionMatrix ? 1 / c.projectionMatrix[5] : c.projection === 'orthographic' ? c.orthoHeight || 2 : c.lens ? 1 / c.lens : Math.tan((c.fovY || .69) / 2); return { at: [m[12], m[13], m[14]], fwd: k[2], up: k[1], t, kind: c.projectionMatrix ? c.projectionMatrix[11] : c.projection }; };
+  let was = null, n = 0, at = 0, held = 0, made = 0; const angle = (a, b) => 2 * Math.asin(clamp(V.len(V.sub(a, b)) / 2, 0, 1)); return {
+    // true: draw the last list again. False: make a new one now, which this takes as made for the camera it was given.
+    keep(camera) { const c = look(camera), t = now(); if (was && n < frames && t - at <= ms && c.kind === was.kind && angle(c.fwd, was.fwd) <= turn && angle(c.up, was.up) <= turn && V.len(V.sub(c.at, was.at)) <= move && Math.abs(c.t / was.t - 1) <= lens) { n++; held++; return true; } was = c; n = 0; at = t; made++; return false; },
+    clear() { was = null; }, get held() { return held; }, get made() { return made; }
+  };
+};
+// Shaders of your own, built in the background before they are first needed. A finished program can still be built again by its first draw, into two targets or from whole-number
+// corners for one, so a rehearsal draws it once out of sight: three corners on one spot, into targets of a single dot.
+FuseEngine.shaders = (gl, { every = 30 } = {}) => {
+  const list = new Map, par = gl.getExtension('KHR_parallel_shader_compile'); let timer = 0, dead = false; const waiting = [];
+  const settled = q => q.state === 'ready' || q.state === 'failed', kick = () => { if (!timer && !dead) timer = setTimeout(settle, every); };
+  const finish = q => {
+    if (settled(q) || gl.isContextLost()) return; if (!gl.getProgramParameter(q.program, gl.LINK_STATUS)) { q.why = q.parts.map(s => gl.getShaderInfoLog(s) || '').join('\n') + (gl.getProgramInfoLog(q.program) || ''); q.state = 'failed'; gl.deleteProgram(q.program); q.program = null; }
+    else { gl.getUniformLocation(q.program, 'fuse'); if (q.rehearse && par) try { rehearse(gl, q.program, q.rehearse); } catch (e) { q.unrehearsed = String(e.message || e); } q.state = 'ready'; } q.parts.forEach(s => gl.deleteShader(s)); q.parts = [];
+  };
+  const settle = () => { timer = 0; if (dead) return; let left = false; if (!gl.isContextLost()) for (const q of list.values()) { if (settled(q)) continue; if (!par || gl.getProgramParameter(q.program, par.COMPLETION_STATUS_KHR)) { finish(q); if ([...list.values()].some(x => !settled(x))) left = true; break; } left = true; } // one a turn, so the page breathes in between
+    if (left) kick(); else waiting.splice(0).forEach(f => f()); };
+  const need = name => { const q = list.get(name); if (!q) throw new FuseError('unsupported', `There is no shader called ${name} here.`); return q; };
+  return {
+    add(name, vertex, fragment, { rehearse = null } = {}) { if (list.has(name)) throw new FuseError('unsupported', `There is already a shader called ${name}.`); const program = gl.createProgram(), parts = [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]].map(([k, src]) => { const s = gl.createShader(k); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(program, s); return s; }); gl.linkProgram(program); list.set(name, { program, parts, rehearse: rehearse === true ? {} : rehearse, state: 'building', why: '' }); kick(); },
+    // Finished, rehearsed and safe to use without a wait? Leave the effect out until it is.
+    ready(name) { return need(name).state === 'ready'; },
+    // The program, and it is yours from here. If it is not ready yet this waits for it, as if you had built it there and then.
+    take(name) { const q = need(name); if (gl.isContextLost()) return null; finish(q); list.delete(name); if (q.state === 'failed') throw new FuseError('unsupported', `The ${name} shader did not compile here: ${q.why.slice(0, 1500)}`); return q.program; },
+    all() { return new Promise(k => { if ([...list.values()].every(settled)) k(); else { waiting.push(k); kick(); } }); }, get failed() { return [...list].filter(([, q]) => q.state === 'failed').map(([name, q]) => ({ name, why: q.why })); },
+    dispose() { dead = true; clearTimeout(timer); for (const q of list.values()) { q.parts.forEach(s => gl.deleteShader(s)); if (q.program) gl.deleteProgram(q.program); } list.clear(); waiting.splice(0).forEach(f => f()); }
+  };
+};
+// how: colours, the formats drawn into ([RGBA8] unless told; [] for depth alone); depth: a depth format; attributes: { aJoints: { size: 4, type: gl.UNSIGNED_BYTE, integer: false, normalized: false } }.
+// Everything it touches is put back.
+function rehearse(gl, p, how) {
+  const get = k => gl.getParameter(k), old = { p: get(gl.CURRENT_PROGRAM), v: get(gl.VERTEX_ARRAY_BINDING), d: get(gl.DRAW_FRAMEBUFFER_BINDING), r: get(gl.READ_FRAMEBUFFER_BINDING), a: get(gl.ARRAY_BUFFER_BINDING), k: get(gl.RENDERBUFFER_BINDING), u: get(gl.ACTIVE_TEXTURE), b: get(gl.UNIFORM_BUFFER_BINDING), w: get(gl.VIEWPORT) };
+  const S = [gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY_SHADOW, gl.SAMPLER_CUBE_SHADOW], ANY = [gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY, gl.INT_SAMPLER_2D, gl.INT_SAMPLER_3D, gl.INT_SAMPLER_CUBE, gl.INT_SAMPLER_2D_ARRAY, gl.UNSIGNED_INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_3D, gl.UNSIGNED_INT_SAMPLER_CUBE, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY, ...S], KINDS = [[gl.TEXTURE_2D, gl.TEXTURE_BINDING_2D], [gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BINDING_2D_ARRAY], [gl.TEXTURE_3D, gl.TEXTURE_BINDING_3D], [gl.TEXTURE_CUBE_MAP, gl.TEXTURE_BINDING_CUBE_MAP]];
+  const colours = how.colours || [gl.RGBA8], fb = gl.createFramebuffer(), rbs = [], buf = gl.createBuffer(), vao = gl.createVertexArray(), units = [], blocks = [], generic = [], keep = [], depths = []; const top = get(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1;
+  try {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); const target = (fmt, at) => { const r = gl.createRenderbuffer(); rbs.push(r); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorage(gl.RENDERBUFFER, fmt, 1, 1); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, r); };
+    colours.forEach((f, i) => target(f, gl.COLOR_ATTACHMENT0 + i)); if (how.depth || !colours.length) target(how.depth || gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT); gl.drawBuffers(colours.length ? colours.map((_, i) => gl.COLOR_ATTACHMENT0 + i) : [gl.NONE]); gl.viewport(0, 0, 1, 1); gl.useProgram(p);
+    // a unit to itself for every texture the shader reads, counted down from the last: empty, or a depth picture of one dot for a shadow map
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i); if (!ANY.includes(a.type)) continue; for (let j = 0; j < a.size; j++) { const l = gl.getUniformLocation(p, a.name.replace(/\[0\]$/, '') + (a.size > 1 ? `[${j}]` : '')), u = top - units.length; if (!l || u < 0) continue; keep.push([l, gl.getUniform(p, l)]); gl.activeTexture(gl.TEXTURE0 + u); units.push([u, KINDS.map(([, b]) => get(b)), get(gl.SAMPLER_BINDING)]); gl.bindSampler(u, null); KINDS.forEach(([k]) => gl.bindTexture(k, null)); if (S.includes(a.type)) { const k = a.type === gl.SAMPLER_2D_SHADOW ? gl.TEXTURE_2D : a.type === gl.SAMPLER_CUBE_SHADOW ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D_ARRAY, t = gl.createTexture(); depths.push(t); gl.bindTexture(k, t); if (k === gl.TEXTURE_2D_ARRAY) gl.texStorage3D(k, 1, gl.DEPTH_COMPONENT16, 1, 1, 1); else gl.texStorage2D(k, 1, gl.DEPTH_COMPONENT16, 1, 1); gl.texParameteri(k, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(k, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(k, gl.TEXTURE_MAG_FILTER, gl.NEAREST); } gl.uniform1i(l, u); } }
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORM_BLOCKS); i < n; i++) { const at = gl.getActiveUniformBlockParameter(p, i, gl.UNIFORM_BLOCK_BINDING), b = gl.createBuffer(); blocks.push([at, gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, at), gl.getIndexedParameter(gl.UNIFORM_BUFFER_START, at), gl.getIndexedParameter(gl.UNIFORM_BUFFER_SIZE, at), b]); gl.bindBuffer(gl.UNIFORM_BUFFER, b); gl.bufferData(gl.UNIFORM_BUFFER, gl.getActiveUniformBlockParameter(p, i, gl.UNIFORM_BLOCK_DATA_SIZE), gl.STATIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, at, b); }
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, 256, gl.STATIC_DRAW); const INTS = [gl.INT, gl.INT_VEC2, gl.INT_VEC3, gl.INT_VEC4], UINTS = [gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4];
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i < n; i++) { const a = gl.getActiveAttrib(p, i), l = gl.getAttribLocation(p, a.name), h = how.attributes && how.attributes[a.name], whole = INTS.includes(a.type) ? gl.INT : UINTS.includes(a.type) ? gl.UNSIGNED_INT : 0; if (l < 0) continue; const columns = { [gl.FLOAT_MAT2]: 2, [gl.FLOAT_MAT3]: 3, [gl.FLOAT_MAT4]: 4 }[a.type] || 1;
+      for (let c = 0; c < columns; c++) { gl.enableVertexAttribArray(l + c); if (whole || h && h.integer) gl.vertexAttribIPointer(l + c, h && h.size || 4, h && h.type || whole, 0, 0); else gl.vertexAttribPointer(l + c, h && h.size || 4, h && h.type || gl.FLOAT, !!(h && h.normalized), 0, 0); } generic.push(l); }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  } finally {
+    gl.useProgram(p); keep.forEach(([l, v]) => gl.uniform1i(l, v)); units.forEach(([u, t, s]) => { gl.activeTexture(gl.TEXTURE0 + u); KINDS.forEach(([k], i) => gl.bindTexture(k, t[i])); gl.bindSampler(u, s); }); gl.activeTexture(old.u);
+    blocks.forEach(([at, b, from, size, mine]) => { if (b && size) gl.bindBufferRange(gl.UNIFORM_BUFFER, at, b, from, size); else gl.bindBufferBase(gl.UNIFORM_BUFFER, at, b); gl.deleteBuffer(mine); }); gl.bindBuffer(gl.UNIFORM_BUFFER, old.b);
+    gl.useProgram(old.p); gl.bindVertexArray(old.v); gl.bindBuffer(gl.ARRAY_BUFFER, old.a); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, old.d); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old.r); gl.bindRenderbuffer(gl.RENDERBUFFER, old.k); gl.viewport(...old.w); gl.deleteVertexArray(vao); gl.deleteBuffer(buf); gl.deleteFramebuffer(fb); rbs.forEach(r => gl.deleteRenderbuffer(r)); depths.forEach(t => gl.deleteTexture(t));
+  }
+}
+// Heights of the ground on a grid, remembered to the last digit, and written to a file so the next visitor need not work them out. Unlike record and replay they can be asked for in any order.
+// key names the ground: put into it everything the heights depend on. A file for another key, a damaged one, or one with a single height that differs from the real sum is left alone.
+const HEIGHTS = 0x32485546, SIDE = 2 ** 25, markOf = (a, h = 2166136261, from = 0) => { for (let i = from; i < a.length; i++) h = Math.imul(h ^ a[i], 16777619); return h >>> 0; }, nameOf = key => { const b = new TextEncoder().encode(String(key)); return [markOf(b), markOf(b, 0x9747b28c)]; };
+FuseEngine.heights = (work, { step = .25, key = '', most = 2e5, check = 64 } = {}) => {
+  if (!(step > 0 && isFinite(step))) throw new FuseError('unsupported', 'The step must be above nought.'); const notes = new Map; let name = nameOf(key), sums = 0, state = 'working them out';
+  const spot = (i, j) => (i + SIDE) * 2 * SIDE + j + SIDE, sum = (i, j) => { sums++; return +work(i * step, j * step); }, inside = i => i >= -SIDE && i < SIDE;
+  const corner = (i, j) => { if (!inside(i) || !inside(j)) return sum(i, j); const k = spot(i, j); let v = notes.get(k); if (v === undefined) { v = sum(i, j); if (notes.size >= most) notes.clear(); notes.set(k, v); } return v; };
+  const read = bytes => {
+    const a = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), d = new DataView(a.buffer, a.byteOffset, a.byteLength); if (a.length < 32 || d.getUint32(0, true) !== HEIGHTS) return 'not a file of heights'; const n = d.getUint32(4, true); if (markOf(a, 2166136261, 32) !== d.getUint32(24, true)) return 'damaged'; if (d.getFloat64(8, true) !== step || d.getUint32(16, true) !== name[0] || d.getUint32(20, true) !== name[1]) return 'other ground'; if (!n || n > most || n * 9 > a.length - 32) return n > most ? 'too many heights' : 'damaged';
+    const K = new Float64Array(n), H = new Float64Array(n), o = new Uint8Array(H.buffer); let p = 32, k = 0; for (let i = 0; i < n; i++) { let m = 1, c; do { if (p >= a.length || m > 2 ** 49) return 'damaged'; c = a[p++]; k += (c & 127) * m; m *= 128; } while (c > 127); K[i] = k; } if (a.length - p !== n * 8) return 'damaged'; for (let b = 0; b < 8; b++) for (let i = 0; i < n; i++) o[i * 8 + b] = a[p++]; return [K, H];
+  };
+  return {
+    corner, // the height at a corner of the grid, by its two whole numbers
+    at(x, z) { const u = x / step, v = z / step, i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j, a = corner(i, j), b = s ? corner(i + 1, j) : a, c = t ? corner(i, j + 1) : a, e = s && t ? corner(i + 1, j + 1) : s ? b : c; return (a * (1 - s) + b * s) * (1 - t) + (c * (1 - s) + e * s) * t; }, // anywhere, evenly between the four corners round it
+    // Hand over a file. True if its heights are in use now. `why` says what happened; false costs nothing but the time, and every height is a sum as before.
+    offer(bytes) {
+      let r; try { r = read(bytes); } catch { r = 'not a file of heights'; } if (typeof r === 'string') { state = r; return false; } const [K, H] = r, n = K.length, each = Math.max(1, Math.floor(n / Math.max(1, check)));
+      for (let q = 0; q < n; q++) { let v = notes.get(K[q]); if (v === undefined && q % each === 0) v = sum(Math.floor(K[q] / (2 * SIDE)) - SIDE, K[q] % (2 * SIDE) - SIDE); if (v !== undefined && !Object.is(v, H[q])) { state = 'different heights'; return false; } } if (notes.size + n > most) notes.clear(); for (let q = 0; q < n; q++) notes.set(K[q], H[q]); state = 'ready made'; return true;
+    },
+    // Everything asked so far, as a file. It squeezes well, so serve it compressed.
+    bytes() { const all = [...notes].filter(([, v]) => isFinite(v)).sort((a, b) => a[0] - b[0]), n = all.length, H = new Float64Array(all.map(x => x[1])), o = new Uint8Array(H.buffer), out = []; let last = 0; for (const [k] of all) { let d = k - last; last = k; while (d > 127) { out.push(d % 128 + 128); d = Math.floor(d / 128); } out.push(d); } const a = new Uint8Array(32 + out.length + n * 8), d = new DataView(a.buffer); a.set(out, 32); let p = 32 + out.length; for (let b = 0; b < 8; b++) for (let i = 0; i < n; i++) a[p++] = o[i * 8 + b]; d.setUint32(0, HEIGHTS, true); d.setUint32(4, n, true); d.setFloat64(8, step, true); d.setUint32(16, name[0], true); d.setUint32(20, name[1], true); d.setUint32(24, markOf(a, 2166136261, 32), true); return a; },
+    // The ground has changed: forget the lot. Give the new key if there is one.
+    clear(next) { notes.clear(); if (next !== undefined) name = nameOf(next); state = 'working them out'; }, get why() { return state; }, get known() { return notes.size; }, get sums() { return sums; }
   };
 };
 

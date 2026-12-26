@@ -2,7 +2,7 @@
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
-(`import FuseEngine from ...`). It needs WebGL2 with float render targets, and it never makes an outside request by itself.
+(`import FuseEngine from 'fuse-engine'` after `npm install fuse-engine`). It needs WebGL2 with float render targets, and it never makes an outside request by itself.
 
 ## Conventions
 

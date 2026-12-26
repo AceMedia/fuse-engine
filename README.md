@@ -13,7 +13,7 @@ Fuse Engine grew out of quest.js, the WebGL2 engine of [Fuse Quest](https://talk
 
 A model on another website must be served with an `Access-Control-Allow-Origin` header that allows your page.
 
-The site gives a pinned copy on a CDN with an integrity value, so you do not have to host the file. Where scripts are not allowed, use the page in an iframe: `dist/embed.html#model=https://example.com/chair.glb&turn=1`.
+To get the files, run `npm install fuse-engine` and copy `node_modules/fuse-engine/dist/fuse-viewer.js` to your site, or take the zip from the [download page](https://fuse.acemedia.ninja/download/). The site also gives a pinned copy on a CDN with an integrity value, so you do not have to host the file. Where scripts are not allowed, use the page in an iframe: `dist/embed.html#model=https://example.com/chair.glb&turn=1`.
 
 ## What is here
 
@@ -37,6 +37,16 @@ New in 0.6: a painted cloudscape (`world="clouds"`), flying the camera through a
       const engine = await FuseEngine.create(document.getElementById('c'));
       await engine.load('model.glb'); engine.setMode('preview'); FuseEngine.controls(engine); engine.start();
     })();</script>
+
+If you bundle your own code, `npm install fuse-engine` and import it. The page needs a `<canvas id="c">`:
+
+    import FuseEngine from 'fuse-engine';
+
+    const engine = await FuseEngine.create(document.getElementById('c'));
+    await engine.load('model.glb');
+    engine.setMode('preview');
+    FuseEngine.controls(engine);
+    engine.start();
 
 The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&turn=1`. Also `sample`, `mode`, `buttons=0`, `floor=0`, `world` and `back` (a colour such as `2b2d31`).
 
@@ -84,6 +94,8 @@ No figures were taken on a phone.
 `node test/helpers.mjs` checks the clouds, flight, floors and recorded answers without a browser; `clouds`, `flying` and `steady` in `test/run.mjs` check them in one.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
+
+`npm run check-release` checks a release once it is out. `RELEASING.md` has the steps.
 
 ## Limits
 

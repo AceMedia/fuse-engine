@@ -4,7 +4,7 @@
 //
 // Attributes: src (a .glb, .gltf, .obj or .stl address), sample (a built-in model when there is no src), mode (preview,
 // rendered, wireframe, solid or stylised), turn (turn slowly), buttons="off" (hide the mode buttons), world (studio, sky,
-// sunset or kitchen), background (six hex digits, or none to let the page show through), floor="off" (no floor under the model), alt (what the model is, for
+// sunset, kitchen or clouds), background (six hex digits, world to show the surroundings, or none to let the page show through), floor="off" (no floor under the model), alt (what the model is, for
 // screen readers).
 // Events: fuse-load (detail: the model's facts) and fuse-error (detail: { message }). The engine is at element.engine.
 (function () {
@@ -56,8 +56,8 @@
     _turn() { return this.hasAttribute('turn') && this.getAttribute('turn') !== 'off' && !matchMedia('(prefers-reduced-motion:reduce)').matches ? .4 : 0; }
     _fail(e) { const message = (e && e.message) || 'This model could not be opened.'; this._say.textContent = message; this.dispatchEvent(new CustomEvent('fuse-error', { detail: { message } })); }
     _world() {
-      const world = this.getAttribute('world'), clear = this.getAttribute('background') === 'none', hex = hexOf(this.getAttribute('background')); this.engine.setOptions({ transparent: clear });
-      this.engine.setWorld({ type: FE.WORLDS.includes(world) && world !== 'equirect' && world !== 'colour' ? world : 'studio', background: [0, 2, 4].map(i => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2)) });
+      const world = this.getAttribute('world'), clear = this.getAttribute('background') === 'none', all = this.getAttribute('background') === 'world', hex = hexOf(this.getAttribute('background')); this.engine.setOptions({ transparent: clear });
+      this.engine.setWorld({ type: FE.WORLDS.includes(world) && world !== 'equirect' && world !== 'colour' ? world : 'studio', visible: all, background: all ? null : [0, 2, 4].map(i => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2)) });
       this.style.background = clear ? 'transparent' : '#' + hex;
     }
     _mode() { const m = this.getAttribute('mode'); if (m === 'rendered' && this.engine.anim && this.engine.anim.playing) this.engine.pause(); this.engine.setMode(FE.MODES.includes(m) ? m : 'preview'); }

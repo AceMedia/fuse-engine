@@ -1,6 +1,6 @@
 {
   "name": "fuse-engine",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "A small WebGL2 engine and embeddable viewer for 3D models: wireframe, solid, preview, path traced and stylised looks.",
   "license": "MIT",
   "author": "AceMedia (https://acemedia.ninja)",
@@ -20,5 +20,5 @@
   },
   "files": ["dist/fuse-engine.js", "dist/fuse-engine.mjs", "dist/fuse-viewer.js", "dist/embed.html", "dist/manifest.json", "API.md", "README.md", "LICENSE"],
   "sideEffects": ["dist/fuse-viewer.js"],
-  "scripts": { "build": "node build.mjs", "test": "node --check dist/fuse-viewer.js && node --check dist/fuse-engine.js && node test/unit.mjs && node test/roblox.mjs && node test/vox.mjs && node test/blockbench.mjs" }
+  "scripts": { "build": "node build.mjs", "test": "node --check dist/fuse-viewer.js && node --check dist/fuse-engine.js && node test/unit.mjs && node test/roblox.mjs && node test/vox.mjs && node test/blockbench.mjs && node test/helpers.mjs" }
 }

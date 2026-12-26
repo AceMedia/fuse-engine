@@ -1,4 +1,4 @@
-# Fuse Engine API, version 0.4.0
+# Fuse Engine API, version 0.6.0
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
@@ -88,9 +88,15 @@ the picture, so it is an ellipse unless the picture is square, as in Cycles, and
 Glowing triangles are sampled in the same way, so a room lit only by panels settles as fast as one lit by lamps.
 
 ### `engine.setWorld(world)`
-`{ type: 'studio' | 'sky' | 'sunset' | 'kitchen' | 'colour' | 'equirect', colour, strength, rotation, visible, background, data, width, height }`.
+`{ type: 'studio' | 'sky' | 'sunset' | 'kitchen' | 'clouds' | 'colour' | 'equirect', colour, strength, rotation, visible, background, data, width, height }`.
 `equirect` takes `data` (Float32Array, RGB or RGBA, linear, top row first; centre of the picture is -Z). `background: [r,g,b]` shows a flat colour behind the
 model while the world still lights it. `visible: false` is the same as a see-through background.
+
+`clouds` is a painted cloudscape: high sheets that run away to the horizon and a bank of heaped clouds along it, in a few flat tones with a dithered edge. It lights the model too, with a sun of its own, and it works in every mode that shows its surroundings.
+Its settings are `cover` (0 to 1, 0.45), `storm` (0 to 1, 0), `night` (0 to 1, 0), `sun` (the direction towards the sun; a low sun warms the sky), `drift` (seconds of wind, 0), and `top` and `horizon` (linear colours in place of the usual ones).
+Add `visible: true` to see it behind the model in the live view. The same settings always paint the same sky. Changing one paints it again on the page's own thread, a tenth of a second or so, so step `drift` now and then rather than every frame.
+
+    engine.setWorld({ type: 'clouds', visible: true, cover: 0.6, sun: [0.8, 0.15, -0.5] });
 
 `seen: { data, width, height }` is a second sky picture, in the same form as `equirect`, that only the camera sees (straight on or through clear glass), while the world above gives the light. Finished as it is: `strength` is not applied to it, `rotation` is.
 `fog: { scatter: [r,g,b], absorb: [r,g,b], anisotropy, emission: [r,g,b] }` fills the whole world with fog. See "Fog and smoke".
@@ -114,7 +120,7 @@ pictures never depend on this. A program that can do more than a scene needs is 
 
 ### `engine.setOptions(options)`
 `resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'standard' | 'raw'`),
-`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden, width }` (`width` is 1 to 4 pixels), `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
+`grid`, `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height }`), `wire: { colour, hidden, width }` (`width` is 1 to 4 pixels), `steady` (false; true: when frames run long while the camera or the model moves, the live Wireframe, Solid and Preview drop to 80%, 65% and then 50% of their resolution, a step at a time; a still view is always drawn in full), `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
 `stylised: { rows: 270, levels: 16, dither: 1, outline: 1 }`.
 
 ### `await engine.render(settings)` -> picture
@@ -158,6 +164,29 @@ The view pauses itself while the page is hidden or the canvas is out of sight.
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
 second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and
 `FuseEngine.addSample(key, title, make)` adds another. `FuseEngine.shapes` has the small mesh builders they use.
+
+### Flying
+`FuseEngine.flight(engine, element?, options?)` flies the camera through the scene. Use it in place of `controls`, not beside it: call `dispose()` on the controls first.
+A click, a steering key or `start()` sets off. W, S, A, D or the arrow keys steer, W and Up lift the nose, Shift goes faster, C slower, and Escape or leaving the view stops. The mouse is a stick: the further it is from the middle of the view, the harder the turn. The first gamepad works too: left stick, triggers for faster, B for slower.
+Keys are eased, so a tap is a nudge. Far from the model the camera turns itself back, and it does not go below the floor. It does not steer round walls, and it does not answer to touch.
+Options: `speed` (metres a second), `turn` (radians a second, 1.3), `reach` (how far from the middle before it turns back), `floor` (`(x, z) => height` for ground that is not flat, or `false`), `gap` (the least height above it), `lean: false`, `invert: true` (up and down swapped), `mouse: false`, `gamepad: false`, `onChange(flying)`.
+It returns `{ state, flying, start(), stop(), dispose() }`. People who ask their device for less motion get no lean and no widening of the view.
+
+### Helpers for scenes people walk about in
+These draw nothing and need no engine.
+
+`FuseEngine.floors()` keeps other people on the right storey of a building. `add(id, { near(x, z), floorAt(x, z, y), shows?(x, z, y) })` and `remove(id)` look after the buildings; `at(x, z, y)` is the floor under those feet or `null`; `shows(x, z, y)` says whether somebody there can be seen;
+`send(y, ground)` is the height worth sending, or `undefined` for somebody on the ground; `stand(was, sent, floor, seconds)` is where the feet go this frame: locked to a floor when they are close to it, eased up a lift or a stair, and set down at once after a big jump.
+
+`FuseEngine.record(work, { scale: 1024 })` and `FuseEngine.replay(bytes, work, { check: 16, tolerance })` save working out the same numbers on every visit, such as the height of the ground under thousands of plants. `work` takes numbers and gives one number, kept to 1/`scale`. Ask the recorder every question once and keep its `bytes()`. Later, ask `replay` the same questions in the same order.
+It checks the questions every 64 answers and works out one answer in 16 afresh. If anything differs it uses `work` from there on. Finish with `done()`: `false` means some answers may have been wrong, `why` says how, and the work should be done again from the start.
+
+    const plant = ask => spots.map(([x, z]) => [x, ask(x, z), z]);
+    const tape = FuseEngine.replay(bytes, groundHeight);
+    let plants = plant(tape.ask);
+    if (!tape.done()) plants = plant(groundHeight);
+
+`FuseEngine.ladder({ steps: 3, slow: 22, wait: 90 })` decides when to leave work out of your own drawing. Call `frame(ms)` once a frame; it returns the step, from 0 up to `steps`, and goes up one each time a run of `wait` frames has averaged more than `slow` milliseconds (a single frame counts as 60 at most). It never comes back down by itself, so nothing flickers; `reset()` starts again.
 
 ### `engine.toBlob(picture, type?, quality?)`, `engine.dispose()`
 `dispose()` frees everything on the graphics card. Call `load()` again instead if you only want another model.

@@ -9,7 +9,7 @@ Fuse Engine grew out of quest.js, the WebGL2 engine of [Fuse Quest](https://talk
     <script defer src="dist/fuse-viewer.js"></script>
     <fuse-viewer src="chair.glb" turn style="height:420px"></fuse-viewer>
 
-`fuse-viewer.js` is the library and the `<fuse-viewer>` element in one file. Attributes: `src`, `sample` (a built-in model when there is no `src`), `mode` (`preview`, `rendered`, `wireframe`, `solid`, `stylised`), `turn`, `buttons="off"`, `world` (`studio`, `sky`, `sunset`, `kitchen`), `background` (six hex digits), `floor="off"` and `alt`. It fires `fuse-load` and `fuse-error`, and the engine is at `element.engine`. Nothing is fetched or compiled until the viewer is near the screen.
+`fuse-viewer.js` is the library and the `<fuse-viewer>` element in one file. Attributes: `src`, `sample` (a built-in model when there is no `src`), `mode` (`preview`, `rendered`, `wireframe`, `solid`, `stylised`), `turn`, `buttons="off"`, `world` (`studio`, `sky`, `sunset`, `kitchen`, `clouds`), `background` (six hex digits, or `world` to show the surroundings, or `none`), `floor="off"` and `alt`. It fires `fuse-load` and `fuse-error`, and the engine is at `element.engine`. Nothing is fetched or compiled until the viewer is near the screen.
 
 A model on another website must be served with an `Access-Control-Allow-Origin` header that allows your page.
 
@@ -23,6 +23,8 @@ The site gives a pinned copy on a CDN with an integrity value, so you do not hav
 - `node build.mjs` rebuilds `dist/`. It needs Node and nothing else.
 
 New in 0.3, all in Rendered: fog, smoke and fire; cut-outs and shadow catchers; light passes; cloth (sheen); a sky only the camera sees. They are only compiled for a scene that uses them.
+
+New in 0.6: a painted cloudscape (`world="clouds"`), flying the camera through a model (`FuseEngine.flight`), a live view that gives up resolution only when frames run long (`steady`), and two helpers for scenes people walk about in, `FuseEngine.floors` and `FuseEngine.record` with `FuseEngine.replay`. They grew out of work on Fuse Quest. `examples/fly.html` shows the first three together.
 
 ## The name
 
@@ -79,6 +81,7 @@ No figures were taken on a phone.
 
 `node test/unit.mjs` needs no browser. `node test/run.mjs NAME...` runs cases from `test/cases.mjs` in headless Chrome (needs Playwright). `light` compares lamps with Cycles, `models` checks moving and still models written by Blender (`test/make-blender-models.py`) against where Blender puts every corner, `drop` drags files and a folder onto the viewer,
 `formats` opens the same scene from every kind of file, `wait` checks what people see while Rendered gets ready, and `speed` and `cold` are only meaningful on an idle machine.
+`node test/helpers.mjs` checks the clouds, flight, floors and recorded answers without a browser; `clouds`, `flying` and `steady` in `test/run.mjs` check them in one.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
 

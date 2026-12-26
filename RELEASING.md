@@ -11,4 +11,4 @@ A release is finished when `npm run check-release` passes, and not before. It fa
 
 A change to `README.md` or `API.md` shows on GitHub at once, but on npm only with the next version.
 
-Posts and docs read for: 0.6.1
+Posts and docs read for: 0.7.0

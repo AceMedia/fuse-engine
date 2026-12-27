@@ -1,3 +1,4 @@
+const ART_CREDIT="Fuse Quest wardrobe artwork \u00a9 AceMedia\nYou may use the models and your customised variations in games with the following credit.\nFuse Quest by AceMedia \u00b7 https://fuse.acemedia.ninja/wardrobe/\nAceMedia retains ownership of the character artwork and original character names.\nNo endorsement by any artist or brand is implied.\nThe engine and editor code are distributed separately under the MIT licence in ENGINE-LICENCE.txt.\n";
 import {openWardrobe,presets,colours} from './wardrobe.js';
 const $=id=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
@@ -18,8 +19,8 @@ function camera(){
  engine.setCamera({position:[4*Math.sin(angle),y+.21,z+4*Math.cos(angle)],target:[0,y,z],up:[0,1,0],projection:'orthographic',orthoHeight:size,near:.02,far:12});
  engine.redraw();
 }
-function download(data,type,ext){
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=entry.id+ext;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+function download(data,type,ext,id=entry.id){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=id+ext;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 function refresh(redraw=true){
  $('name').textContent=entry.name;$('count').textContent='LOOK '+String(list.findIndex(p=>p.id===entry.id)+1).padStart(2,'0')+' / '+list.length;
@@ -83,7 +84,7 @@ function run(){
    else entry.parts[k]=pick(api.choices[k]);
   });controls();refresh();
  };
- $('model').onclick=()=>download(api.glb(entry),'model/gltf-binary','.glb');
+ setupExports();
  $('preset').onclick=()=>download(JSON.stringify(entry,null,2),'application/json','.json');
  $('open').onclick=()=>$('file').click();
  $('file').onchange=async()=>{
@@ -110,3 +111,67 @@ try{
   engine.setMode('preview');engine.start();refresh();
  }catch(e){status('3D needs WebGL2. Downloads still work.');console.error(e)}
 }catch(e){status('Wardrobe unavailable. Reload to try again.');console.error(e)}
+
+function setupExports(){
+ const menu=$('exports'),trigger=$('model'),save=$('saveModels'),note=$('exportNote');
+ const boxes=[...menu.querySelectorAll('input')];
+ const selected=()=>boxes.filter(b=>b.checked).map(b=>b.value);
+ let worker;
+ function update(){
+  const names=selected();
+  $('all').textContent=names.length===boxes.length?'Clear all':'Select all';
+  save.textContent=names.length>1?'↓ Download ZIP · '+names.length+' formats':names.length?'↓ Download '+names[0].toUpperCase():'Select a format';
+  save.disabled=!names.length||!!worker;
+  note.textContent=names.length>1?'Includes the preset and artwork terms.':'';
+ }
+ function position(){
+  const r=trigger.getBoundingClientRect();
+  menu.style.left=Math.max(8,Math.min(innerWidth-menu.offsetWidth-8,r.left))+'px';
+  menu.style.top=Math.max(8,Math.min(innerHeight-menu.offsetHeight-8,r.top-menu.offsetHeight-5))+'px';
+ }
+ trigger.onclick=()=>{
+  $('chosen').textContent=entry.name;update();menu.showModal();position();
+  trigger.setAttribute('aria-expanded','true');
+  addEventListener('resize',position);
+ };
+ menu.onclose=()=>{
+  worker?.terminate();worker=null;removeEventListener('resize',position);
+  trigger.setAttribute('aria-expanded','false');trigger.focus({preventScroll:true});
+ };
+ $('dismiss').onclick=()=>menu.close();
+ menu.onclick=e=>{
+  const r=menu.getBoundingClientRect();
+  if(e.target===menu&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))menu.close();
+ };
+ $('formats').onchange=update;
+ $('all').onclick=()=>{
+  const all=selected().length!==boxes.length;
+  boxes.forEach(b=>b.checked=all);update();
+ };
+ save.onclick=()=>{
+  const p=copy(entry),formats=selected();
+  if(!formats.length||worker)return;
+  if(formats.length===1&&formats[0]==='glb'){
+   download(api.glb(p),'model/gltf-binary','.glb',p.id);menu.close();return;
+  }
+  function busy(value){boxes.forEach(b=>b.disabled=value);$('all').disabled=save.disabled=value}
+  function fail(error){
+   console.error(error);worker?.terminate();worker=null;busy(false);update();
+   note.textContent='Export failed. Try fewer formats or download GLB.';
+  }
+  try{
+   busy(true);note.textContent='Preparing model…';
+   worker=new Worker(new URL('./export-worker.js',import.meta.url),{type:'module'});
+   worker.onerror=fail;
+   worker.onmessage=({data})=>{
+    if(data.error)return fail(data.error);
+    if(data.progress){note.textContent='Preparing '+data.progress.toUpperCase()+'…';return}
+    download(data.blob,data.blob.type,'.'+data.ext,p.id);menu.close();
+   };
+   const mesh=api.assemble(p);
+   const glb=formats.some(f=>f==='glb'||f==='gltf')?api.glb(p):null;
+   worker.postMessage({formats,mesh,glb,credit:ART_CREDIT});
+  }catch(error){fail(error)}
+ };
+ menu.addEventListener('close',()=>{boxes.forEach(b=>b.disabled=false);$('all').disabled=false});
+}

@@ -62,3 +62,21 @@ nav{margin:8px 0}footer{padding:12px}.row{min-height:38px}
 #caption{top:5px;left:7px}#caption h1{max-width:none;font-size:12px}
 .pick select{font-size:13px}.row{font-size:12px}nav button{min-width:54px}
 }
+
+#exports{position:fixed;inset:auto;margin:0;width:min(394px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);padding:14px;color:var(--paper);background:var(--panel);border:1px solid var(--edge);border-radius:14px;box-shadow:0 15px 54px #0009}
+#exports[open]{display:flex;flex-direction:column;gap:7px}
+#exports::backdrop{background:#060d1166}
+.exportHead,#formats label{display:flex;align-items:center;gap:9px}
+.exportHead{justify-content:space-between}
+.exportHead button{height:32px;color:var(--sky);padding:0 10px}
+#chosen{font-size:14px;overflow-wrap:anywhere}
+#formats{overflow:auto;overscroll-behavior:contain;min-height:0}
+#formats h3{color:var(--sky);font:700 11px system-ui;letter-spacing:1px;text-transform:uppercase;margin:14px 4px 5px}
+#formats label{cursor:pointer;min-height:40px;padding:5px 8px;font-weight:650;border-radius:6px;font-size:14px}
+#formats label:hover,#formats label:has(:checked){background:#253e44}
+#formats input{accent-color:var(--sky);width:18px;height:18px;flex:none;margin:0}
+#formats small,#formats p,#exportNote{color:var(--soft);font:13px/1.4 system-ui}
+#formats small{margin-left:auto;text-align:right}
+#formats p{margin:10px 5px}
+#saveModels{flex:none}
+#saveModels:disabled{opacity:.65}

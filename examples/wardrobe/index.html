@@ -2,9 +2,9 @@
 <html lang="en-GB"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,"><title>Character wardrobe · Fuse Engine</title>
-<meta name="description" content="Build a Fuse Quest character and download a rigged GLB, wardrobe preset and editable Blender library.">
-<link rel="stylesheet" href="./studio.css">
-<script defer src="./fuse-engine.js"></script><script type="module" src="./studio.js"></script>
+<meta name="description" content="Build a Fuse Quest character and download FBX, GLB, glTF, OBJ, USDZ, wardrobe preset and editable Blender library.">
+<link rel="stylesheet" href="./studio.css?v=2">
+<script defer src="./fuse-engine.js"></script><script type="module" src="./studio.js?v=2"></script>
 </head><body>
 <header><a href="/" id="home"><span class="mark" aria-hidden="true">F</span> FUSE <b>ENGINE</b></a><span id="edition">QUEST COLLECTION &nbsp; / &nbsp; 01</span></header>
 <main>
@@ -23,7 +23,28 @@
 <div id="actions"><button id="undo">Undo</button><button id="reset">Reset</button><button id="random">Shuffle</button><button id="open">Load preset</button><input type="file" accept=".json" id="file" hidden></div>
 </div>
 <footer>
-<div class="files"><button id="model" class="main">↓ GLB</button><button id="preset">↓ Preset</button><a download href="./Fuse-Wardrobe.blend">↓ Blender library</a></div>
+<div class="files"><button id="model" aria-haspopup="dialog" aria-controls="exports" aria-expanded="false" class="main">↓ Model ▾</button><button id="preset">↓ Preset</button><a download href="./Fuse-Wardrobe.blend">↓ Blender library</a></div>
 <p>Use in games with credit to Fuse Quest by AceMedia. <a href="./ART.txt" target="_blank" rel="noopener">Terms</a> <a id="bundle" hidden href="./fuse-wardrobe-1.zip" download>Engine pack</a></p>
 </footer></section>
-</main></body></html>
+</main>
+<dialog id="exports" aria-labelledby="exportTitle">
+<div class="exportHead"><strong id="exportTitle">Download model</strong><button id="dismiss" aria-label="Close">✕</button></div>
+<div class="exportHead"><span id="chosen"></span><button id="all">Select all</button></div>
+<div id="formats">
+<h3>Rig, animations &amp; shape controls</h3>
+<label><input type="checkbox" value="glb" checked>GLB <small>Blender, Godot, web</small></label>
+<label><input type="checkbox" value="gltf">glTF <small>Embedded buffers</small></label>
+<h3>Rigged · fitted body, no clips</h3>
+<label><input type="checkbox" value="fbx">FBX <small>Unreal, Unity, Maya, Marmoset</small></label>
+<h3>Static · fitted mesh</h3>
+<label><input type="checkbox" value="obj">OBJ <small>Modelling &amp; sculpting</small></label>
+<label><input type="checkbox" value="dae">DAE <small>COLLADA</small></label>
+<label><input type="checkbox" value="usda">USDA <small>OpenUSD</small></label>
+<label><input type="checkbox" value="usdz">USDZ <small>Apple &amp; AR</small></label>
+<label><input type="checkbox" value="ply">PLY <small>Vertex colours</small></label>
+<label><input type="checkbox" value="stl">STL <small>Geometry only · mm</small></label>
+<label><input type="checkbox" value="3mf">3MF <small>Print workflow · mm</small></label>
+<p>Colours need vertex colour support. Check meshes for gaps before printing. For a custom .blend, import GLB in Blender and save.</p>
+</div>
+<div id="exportNote" role="status"></div><button id="saveModels" class="main"></button>
+</dialog></body></html>

@@ -15,11 +15,11 @@ function binary(tree) {
   if(typeof v==='bigint')return scalar('L',v);
   if(typeof v==='number')return scalar('I',v);
   if(v.double!==undefined)return scalar('D',v.double);
-  const str=typeof v==='string', type=str?'S':v instanceof Int32Array?'i':'d';
+  const raw=v instanceof Uint8Array,str=typeof v==='string', type=raw?'R':str?'S':v instanceof Int32Array?'i':'d';
   const bytes=str?utf.encode(v):new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
-  const h=new Uint8Array(str?5:13), data=new DataView(h.buffer);
+  const h=new Uint8Array(str||raw?5:13), data=new DataView(h.buffer);
   h[0]=type.charCodeAt(0);
-  if(!str)data.setUint32(1,v.length,true);
+  if(!str&&!raw)data.setUint32(1,v.length,true);
   data.setUint32(h.length-4,bytes.length,true);
   put(h);put(bytes);
  }
@@ -37,7 +37,7 @@ function binary(tree) {
  put(Uint8Array.of(232,28,0,0));
  tree.forEach(node);put(new Uint8Array(13));
  put(Uint8Array.of(250,188,171,9,208,200,212,102,177,118,251,131,28,247,38,126));
- put(new Uint8Array(16-offset%16+4));
+ put(new Uint8Array(4+16-(offset+4)%16));
  put(Uint8Array.of(232,28,0,0));put(new Uint8Array(120));
  put(Uint8Array.of(248,90,140,106,222,245,217,126,236,233,12,227,117,143,41,11));
  const out=new Uint8Array(offset);let cursor=0;
@@ -45,7 +45,7 @@ function binary(tree) {
  return out;
 }
 
-export function fbx({pos,norm,paint,idx,joints,weights,rig,name='Character'}){
+export function fbx({pos,norm,paint,idx,joints,weights,rig,atlas,name='Character'}){
  const leaf=(k,...v)=>[k,v], group=(k,...children)=>[k,[],children];
  const double=value=>({double:value}), cm=v=>100*v;
  const axis=(k,v)=>leaf('P',k,'int','Integer','',v);
@@ -63,11 +63,28 @@ export function fbx({pos,norm,paint,idx,joints,weights,rig,name='Character'}){
  const layer=(type,label,field,data)=>[type,[0],[leaf('Version',101),leaf('Name',label),
   leaf('MappingInformationType','ByVertice'),leaf('ReferenceInformationType','Direct'),leaf(field,data)]];
  const normal='LayerElementNormal',color='LayerElementColor';
+ const layers=[normal,color],extra=[];
+ if(atlas){
+  const material='LayerElementMaterial',uv='LayerElementUV';
+  layers.push(material,uv);
+  extra.push([uv,[0],[leaf('Version',101),leaf('Name','UVMap'),leaf('MappingInformationType','ByPolygonVertex'),
+   leaf('ReferenceInformationType','IndexToDirect'),leaf('UV',atlas.uv),leaf('UVIndex',Int32Array.from(idx,(_,i)=>i))]],
+   [material,[0],[leaf('Version',101),leaf('Name',''),leaf('MappingInformationType','AllSame'),
+    leaf('ReferenceInformationType','IndexToDirect'),leaf('Materials',Int32Array.of(0))]]);
+  add('Material',5n,'Wardrobe','',leaf('Version',102),leaf('ShadingModel','phong'),leaf('MultiLayer',0),
+   group('Properties70',leaf('P','DiffuseColor','Color','','A',double(1),double(1),double(1)),leaf('P','DiffuseFactor','Number','','A',double(1))));
+  add('Video',6n,atlas.file,'Clip',leaf('Type','Clip'),leaf('Filename',atlas.file),leaf('RelativeFilename',atlas.file),leaf('Content',atlas.png));
+  add('Texture',7n,'BaseColour','',leaf('Type','TextureVideoClip'),leaf('Version',202),
+   leaf('TextureName','BaseColour\0\x01Texture'),group('Properties70',leaf('P','UVSet','KString','','','UVMap')),
+   leaf('Media',atlas.file+'\0\x01Video'),leaf('FileName',atlas.file),leaf('RelativeFilename',atlas.file),
+   leaf('ModelUVTranslation',double(0),double(0)),leaf('ModelUVScaling',double(1),double(1)),leaf('Texture_Alpha_Source','None'),leaf('Cropping',0,0,0,0));
+  link(5n,2n);link(6n,7n);connections.push(leaf('C','OP',7n,5n,'DiffuseColor'));
+ }
  add('Geometry',1n,name,'Mesh',leaf('GeometryVersion',124),
   leaf('Vertices',Float64Array.from(pos,cm)),leaf('PolygonVertexIndex',Int32Array.from(idx,(x,i)=>i%3===2?~x:x)),
   layer(normal,'','Normals',Float64Array.from(norm)),
   layer(color,'Color','Colors',Float64Array.from(paint,v=>v/255)),
-  ['Layer',[0],[leaf('Version',100),...[normal,color].map(k=>group('LayerElement',leaf('Type',k),leaf('TypedIndex',0)))]]);
+  ...extra,['Layer',[0],[leaf('Version',100),...layers.map(k=>group('LayerElement',leaf('Type',k),leaf('TypedIndex',0)))]]);
  model(2n,name,'Mesh',[0,0,0]);link(1n,2n);link(2n,0n);
  add('Deformer',3n,'Skin','Skin',leaf('Version',101),leaf('Link_DeformAcuracy',double(50)));link(3n,1n);
  const matrix=([x,y,z])=>Float64Array.of(1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1);
@@ -91,8 +108,24 @@ export function fbx({pos,norm,paint,idx,joints,weights,rig,name='Character'}){
  add('Pose',4n,'BindPose','BindPose',leaf('Type','BindPose'),leaf('Version',100),leaf('NbPoseNodes',poses.length),...poses);
  const counts=new Map();
  for(const [kind] of objects)counts.set(kind,(counts.get(kind)||0)+1);
- return binary([group('FBXHeaderExtension',leaf('FBXHeaderVersion',1003),leaf('FBXVersion',7400),leaf('Creator','Fuse Wardrobe')),
-  globals,group('Definitions',leaf('Version',100),leaf('Count',objects.length),
+ // Use the deterministic timestamp, file ID and matching footer convention
+ // of Blender's binary 7.4 writer. Strict readers require a scene document.
+ const creator=leaf('Creator','Fuse Wardrobe');
+ const scene=['SceneInfo',['GlobalInfo\0\x01SceneInfo','UserData'],[
+  leaf('Type','UserData'),leaf('Version',100),
+  group('MetaData',leaf('Version',100),leaf('Title',name),leaf('Subject','Fuse Quest'),leaf('Author','AceMedia'),
+   leaf('Keywords',''),leaf('Revision',''),leaf('Comment','')),group('Properties70')]];
+ const document=['Document',[1000000n,'Scene','Scene'],[
+  group('Properties70',leaf('P','SourceObject','object','',''),leaf('P','ActiveAnimStackName','KString','','','')),
+  leaf('RootNode',0n)]];
+ return binary([group('FBXHeaderExtension',leaf('FBXHeaderVersion',1003),leaf('FBXVersion',7400),leaf('EncryptionType',0),
+   group('CreationTimeStamp',leaf('Version',1000),leaf('Year',1970),leaf('Month',1),leaf('Day',1),leaf('Hour',10),
+    leaf('Minute',0),leaf('Second',0),leaf('Millisecond',0)),creator,scene),
+  leaf('FileId',Uint8Array.of(40,179,42,235,182,36,204,194,191,200,176,42,169,43,252,241)),
+  leaf('CreationTime','1970-01-01 10:00:00:000'),creator,globals,
+  group('Documents',leaf('Count',1),document),group('References'),
+  group('Definitions',leaf('Version',100),leaf('Count',objects.length+1),
+   ['ObjectType',['GlobalSettings'],[leaf('Count',1)]],
    ...Array.from(counts,([k,count])=>['ObjectType',[k],[leaf('Count',count)]])),
   group('Objects',...objects),group('Connections',...connections)]);
 }

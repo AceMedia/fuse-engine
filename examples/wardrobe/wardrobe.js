@@ -65,7 +65,9 @@ export function createWardrobe(lib,data){
   const p=validate(input),dog=!!p.parts.dog,rig=fitRig(lib.rigs[dog?'Terrier':'People'],p),keys=dog?lib.dog:lib.people;
   const dye=p.palette.map(linear),peak=lib.dyes.map(s=>Math.max(...linear(s)));
   const denimPeak=p.parts.legs==="denim"?Math.max(...dye[4]):0;
-  const parts=Object.entries(p.parts).filter(([,v])=>v!=='none').map(([k,v])=>lib.parts[k+'/'+v]);
+  const selected=Object.entries(p.parts).filter(([,v])=>v!=='none');
+  const parts=selected.map(([k,v])=>lib.parts[k+'/'+v]);
+  const sections=selected.map(([slot,item],i)=>({slot,item,indices:parts[i].index[1]/2,vertices:parts[i].bone[1]}));
   const n=parts.reduce((s,a)=>s+a.bone[1],0),m=parts.reduce((s,a)=>s+a.index[1]/2,0);
   const pos=new Float32Array(3*n),norm=new Float32Array(3*n),paint=new Uint8Array(4*n),joints=new Uint8Array(4*n),weights=new Uint8Array(4*n),idx=n<65535?new Uint16Array(m):new Uint32Array(m);
   const targets=keys.map(()=>new Float32Array(3*n));
@@ -90,7 +92,7 @@ export function createWardrobe(lib,data){
    keys.forEach((k,j)=>{if(a[k]){const d=read(k,Int16Array);for(let h=0;h<d.length;h++)targets[j][3*off+h]=d[h]/100000;}});
    off+=bone.length;
   }
-  return {p,keys,rig,pos,norm,paint,joints,weights,idx,targets};
+  return {p,keys,rig,pos,norm,paint,joints,weights,idx,targets,sections};
  }
  return {choices,validate,assemble,lib,glb:p=>encode(assemble(p))};
 }

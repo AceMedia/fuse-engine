@@ -3,8 +3,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,"><title>Character wardrobe · Fuse Engine</title>
 <meta name="description" content="Build a Fuse Quest character and download FBX, GLB, glTF, OBJ, USDZ, wardrobe preset and editable Blender library.">
-<link rel="stylesheet" href="./studio.css?v=2">
-<script defer src="./fuse-engine.js"></script><script type="module" src="./studio.js?v=2"></script>
+<link rel="stylesheet" href="./studio.css?v=3">
+<script defer src="./fuse-engine.js"></script><script type="module" src="./studio.js?v=3"></script>
 </head><body>
 <header><a href="/" id="home"><span class="mark" aria-hidden="true">F</span> FUSE <b>ENGINE</b></a><span id="edition">QUEST COLLECTION &nbsp; / &nbsp; 01</span></header>
 <main>
@@ -35,16 +35,16 @@
 <label><input type="checkbox" value="glb" checked>GLB <small>Blender, Godot, web</small></label>
 <label><input type="checkbox" value="gltf">glTF <small>Embedded buffers</small></label>
 <h3>Rigged · fitted body, no clips</h3>
-<label><input type="checkbox" value="fbx">FBX <small>Unreal, Unity, Maya, Marmoset</small></label>
+<label><input type="checkbox" value="fbx">FBX <small>Textured · Unreal, Unity, Maya</small></label>
 <h3>Static · fitted mesh</h3>
-<label><input type="checkbox" value="obj">OBJ <small>Modelling &amp; sculpting</small></label>
+<label><input type="checkbox" value="obj">OBJ <small>Separate parts · MTL + PNG</small></label>
 <label><input type="checkbox" value="dae">DAE <small>COLLADA</small></label>
 <label><input type="checkbox" value="usda">USDA <small>OpenUSD</small></label>
 <label><input type="checkbox" value="usdz">USDZ <small>Apple &amp; AR</small></label>
 <label><input type="checkbox" value="ply">PLY <small>Vertex colours</small></label>
 <label><input type="checkbox" value="stl">STL <small>Geometry only · mm</small></label>
 <label><input type="checkbox" value="3mf">3MF <small>Print workflow · mm</small></label>
-<p>Colours need vertex colour support. Check meshes for gaps before printing. For a custom .blend, import GLB in Blender and save.</p>
+<p>OBJ and FBX include a base colour texture. Check meshes for gaps before printing. For a custom .blend, import GLB in Blender and save.</p>
 </div>
 <div id="exportNote" role="status"></div><button id="saveModels" class="main"></button>
 </dialog></body></html>

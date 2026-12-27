@@ -1,5 +1,5 @@
 const ART_CREDIT="Fuse Quest wardrobe artwork \u00a9 AceMedia\nYou may use the models and your customised variations in games with the following credit.\nFuse Quest by AceMedia \u00b7 https://fuse.acemedia.ninja/wardrobe/\nAceMedia retains ownership of the character artwork and original character names.\nNo endorsement by any artist or brand is implied.\nThe engine and editor code are distributed separately under the MIT licence in ENGINE-LICENCE.txt.\n";
-import {openWardrobe,presets,colours} from './wardrobe.js';
+import {openWardrobe,presets,colours} from './wardrobe.js?v=3';
 const $=id=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
 const list=presets;
@@ -120,9 +120,9 @@ function setupExports(){
  function update(){
   const names=selected();
   $('all').textContent=names.length===boxes.length?'Clear all':'Select all';
-  save.textContent=names.length>1?'↓ Download ZIP · '+names.length+' formats':names.length?'↓ Download '+names[0].toUpperCase():'Select a format';
+  save.textContent=names.length>1?'↓ Download ZIP · '+names.length+' formats':names[0]==='obj'?'↓ Download OBJ package (.zip)':names.length?'↓ Download '+names[0].toUpperCase():'Select a format';
   save.disabled=!names.length||!!worker;
-  note.textContent=names.length>1?'Includes the preset and artwork terms.':'';
+  note.textContent=names.includes('obj')?'Unzip first. Keep OBJ, MTL and PNG together.':names.length>1?'Includes the preset and artwork terms.':'';
  }
  function position(){
   const r=trigger.getBoundingClientRect();
@@ -161,7 +161,7 @@ function setupExports(){
   }
   try{
    busy(true);note.textContent='Preparing model…';
-   worker=new Worker(new URL('./export-worker.js',import.meta.url),{type:'module'});
+   worker=new Worker(new URL('./export-worker.js?v=3',import.meta.url),{type:'module'});
    worker.onerror=fail;
    worker.onmessage=({data})=>{
     if(data.error)return fail(data.error);

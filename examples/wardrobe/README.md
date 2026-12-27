@@ -32,8 +32,8 @@ Use the artwork in games with credit to Fuse Quest by AceMedia. See ART.txt. The
 Choose Model, tick one or more formats, then download. Select all bundles all ten in one ZIP. Multi-format archives also contain the editable JSON preset and artwork terms. Conversion runs in a local browser worker.
 
 - GLB and embedded glTF preserve the skeleton, animations and editable fit.
-- Binary FBX 7.4 uses centimetres and preserves the skeleton and skin weights with the fitted shape baked in. It does not carry the clips or morph sliders. Use vertex colours in the destination material.
-- OBJ, PLY, COLLADA, USDA and USDZ are static. OBJ colour support depends on the importer.
+- Binary FBX 7.4 uses centimetres and preserves the skeleton and skin weights with the fitted shape baked in. It does not carry the clips or morph sliders. The FBX embeds a base colour PNG, UVs and vertex colours. Use the base colour texture alone to avoid double tinting.
+- OBJ, PLY, COLLADA, USDA and USDZ are static. OBJ downloads as a ZIP. Extract it before importing, keep the OBJ, MTL and base colour PNG together and enable splitting by object. The export uses a distinct object, group and material for each selected part. The UV atlas is baked for this look, so keep its matching PNG when swapping parts.
 - STL and 3MF use millimetres and Z up. Inspect and repair the separate clothing shells before printing. STL omits colours.
 
 The Blender library is the full editable collection. To save a single look as a .blend, import its GLB and use Save As.

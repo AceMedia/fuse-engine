@@ -4,6 +4,10 @@ A small 3D engine for web pages. It opens a model (GLB, glTF, OBJ, STL, or a pla
 
 Fuse Engine grew out of quest.js, the WebGL2 engine of [Fuse Quest](https://talkfuse.com/quest/), the game on TalkFuse. It is made by [AceMedia](https://acemedia.ninja). Site, live demo and embed builder: **https://fuse.acemedia.ninja**
 
+## Character wardrobe
+
+[Make a character](https://fuse.acemedia.ninja/wardrobe/) or download the [optional wardrobe pack](https://fuse.acemedia.ninja/wardrobe/fuse-wardrobe-1.zip) with editable Blender parts. The [example](examples/wardrobe/) shows how to build a rigged GLB from a preset. The character artwork has its own [game credit terms](examples/wardrobe/ART.txt).
+
 ## Put a model on your page
 
     <script defer src="dist/fuse-viewer.js"></script>

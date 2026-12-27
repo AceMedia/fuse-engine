@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-GB"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Character wardrobe · Fuse Engine</title>
+<meta name="description" content="Build a Fuse Quest character and download a rigged GLB, wardrobe preset and editable Blender library.">
+<link rel="stylesheet" href="./studio.css">
+<script defer src="./fuse-engine.js"></script><script type="module" src="./studio.js"></script>
+</head><body>
+<header><a href="/" id="home"><span class="mark" aria-hidden="true">F</span> FUSE <b>ENGINE</b></a><span id="edition">QUEST COLLECTION &nbsp; / &nbsp; 01</span></header>
+<main>
+<section id="stage" aria-label="Model preview">
+<canvas aria-label="Character preview. Drag to turn, or use the buttons." id="view"></canvas>
+<div id="caption"><span id="count"></span><h1 id="name">Wardrobe</h1></div>
+<div class="tools"><button id="left" aria-label="Turn left">↶</button><button id="zoom">Portrait</button><button id="right" aria-label="Turn right">↷</button><button id="motion">Play idle</button></div>
+<div id="status" role="status">Opening wardrobe…</div>
+</section>
+<section id="desk" aria-label="Character editor">
+<div class="body">
+<h2>Character wardrobe</h2>
+<div class="pick"><button id="prev" aria-label="Previous character">‹</button><select aria-label="Character" id="person"></select><button id="next" aria-label="Next character">›</button></div>
+<nav id="tabs" aria-label="Wardrobe sections"></nav>
+<div id="inputs"></div>
+<div id="actions"><button id="undo">Undo</button><button id="reset">Reset</button><button id="random">Shuffle</button><button id="open">Load preset</button><input type="file" accept=".json" id="file" hidden></div>
+</div>
+<footer>
+<div class="files"><button id="model" class="main">↓ GLB</button><button id="preset">↓ Preset</button><a download href="./Fuse-Wardrobe.blend">↓ Blender library</a></div>
+<p>Use in games with credit to Fuse Quest by AceMedia. <a href="./ART.txt" target="_blank" rel="noopener">Terms</a> <a id="bundle" hidden href="./fuse-wardrobe-1.zip" download>Engine pack</a></p>
+</footer></section>
+</main></body></html>

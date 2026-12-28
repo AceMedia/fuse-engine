@@ -43,7 +43,15 @@ function cloudPicture(w) {
 }
 const WORLDS = ['studio', 'sky', 'sunset', 'kitchen', 'colour', 'equirect', 'clouds'];
 // what makes one world picture different from another
-const worldId = w => w.type === 'equirect' ? w.data : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
+const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a name is known by it, so another copy of its dots is not worked through again
+const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
+const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
+function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (!WORLDS.includes(w.type)) throw new FuseError('unsupported', `There is no world called ${w.type}.`); if (w.type === 'equirect' && !dotsIn(w)) throw new FuseError('unsupported', 'An equirect world needs width, height and data, with three or four numbers for each dot.');
+  if (w.backgroundStrength != null && !(w.backgroundStrength >= 0 && w.backgroundStrength < 1e9)) throw new FuseError('unsupported', 'backgroundStrength is a number, 0 or above.'); if (w.backgroundBlur != null && !(w.backgroundBlur >= 0 && w.backgroundBlur <= 1)) throw new FuseError('unsupported', 'backgroundBlur goes from 0 to 1.'); return w;
+}
+const worldColour = w => w.type === 'colour' ? w.colour || [.05, .05, .05] : w.colour || [1, 1, 1];
+const skyOf = w => [...V.mul(worldColour(w), w.backgroundStrength ?? w.strength ?? 1).slice(0, 3), (w.backgroundBlur || 0) * .5];
 function worldPicture(w) {
   if (w.type === 'clouds') return cloudPicture(w);
   if (w.type === 'equirect') { const n = w.width * w.height, k = w.data.length / n, a = new Float32Array(n * 4); for (let i = 0; i < n; i++) { for (let j = 0; j < 3; j++) a[i * 4 + j] = clamp(w.data[i * k + j] || 0, 0, 60000); a[i * 4 + 3] = 1; } return { w: w.width, h: w.height, a }; }
@@ -61,16 +69,18 @@ function worldTables(p) {
 }
 // lamps become five rows each: kind, chance, size | place or direction | colour | two axes. They shine along their own -Z.
 const KINDS = { sun: 0, point: 1, spot: 2, area: 3 };
+const checkLight = l => { if (l.range != null && !(l.range > 0)) throw new FuseError('unsupported', 'The range of a light is in metres, above 0.'); return l; };
 function plainLight(l) {
-  let m = l.matrix; const at = l.position || (m ? [m[12], m[13], m[14]] : [0, 0, 0]); if (!m) { const d = l.direction || (l.target ? V.sub(l.target, at) : [0, -1, 0]); m = M.look([0, 0, 0], d); } const x = V.norm([m[0], m[1], m[2]]), y = V.norm([m[4], m[5], m[6]]); let z = V.norm([m[8], m[9], m[10]]); if (V.dot(V.cross(x, y), z) < 0) for (let i = 0; i < 3; i++) x[i] = -x[i];
-  const c = l.colour || [1, 1, 1], ty = KINDS[l.type]; if (ty == null) throw new FuseError('unsupported', `There is no light called ${l.type}.`); const o = { type: ty, at, x, y, z, shadow: l.shadow !== false, a: 0, b: 0, disc: 0, outer: -1, inner: -1, rgb: c };
+  checkLight(l); let m = l.matrix; const at = l.position || (m ? [m[12], m[13], m[14]] : [0, 0, 0]); if (!m) { const d = l.direction || (l.target ? V.sub(l.target, at) : [0, -1, 0]); m = M.look([0, 0, 0], d); } const x = V.norm([m[0], m[1], m[2]]), y = V.norm([m[4], m[5], m[6]]); let z = V.norm([m[8], m[9], m[10]]); if (V.dot(V.cross(x, y), z) < 0) for (let i = 0; i < 3; i++) x[i] = -x[i];
+  const c = l.colour || [1, 1, 1], ty = KINDS[l.type]; if (ty == null) throw new FuseError('unsupported', `There is no light called ${l.type}.`); const o = { type: ty, at, x, y, z, shadow: l.shadow !== false, range: l.type === 'sun' ? 1e30 : Math.min(l.range ?? 1e30, 1e30), a: 0, b: 0, disc: 0, outer: -1, inner: -1, rgb: c };
   if (ty === 0) { const w = l.angle ?? .009; o.a = 0; o.b = w > 1e-4 ? Math.cos(Math.min(w, 3.1) / 2) : 1; o.rgb = V.mul(c, l.strength ?? 1); }
   else if (ty === 3) { const w = Math.max(1e-5, l.width ?? l.size ?? 1), h = Math.max(1e-5, l.height ?? w); o.a = w / 2; o.b = h / 2; o.disc = l.shape === 'disc' ? 1 : 0; const A = w * h * (o.disc ? Math.PI / 4 : 1); o.rgb = V.mul(c, l.radiance ?? (l.power ?? 10) / (Math.PI * A)); o.size = Math.sqrt(A / Math.PI); }
   else { o.a = l.radius || 0; o.rgb = V.mul(c, l.intensity ?? (l.power ?? 10) / (4 * Math.PI)); if (ty === 2) { const k = Math.cos(Math.min(3.1, l.angle ?? .8) / 2); o.outer = k; o.inner = k + (1 - k) * clamp(l.blend ?? .15, 0, 1); } } return o;
 }
+// The last number of the two axes is the range, below zero where there is no shadow.
 // one row a lamp, six texels; the last is a ball round it, for a quick miss. mark: a sun's chance, or the way to a lamp through the light tree
 const lampPower = l => lum(l.rgb) * (l.type === 3 ? l.a * l.b * (l.disc ? Math.PI : 4) : 1), lampReach = l => l.type === 3 ? l.a * l.a + l.b * l.b : l.a * l.a;
-function lightTable(list, mark) { const T = new Float32Array(Math.max(1, list.length) * 24); list.forEach((l, i) => T.set([l.type, mark[i] || 0, l.a, l.b, ...(l.type === 0 ? l.z : l.at), l.disc, ...l.rgb, l.outer, ...l.x, l.inner, ...l.y, l.shadow ? 1 : 0, ...l.at, l.type === 0 ? 0 : lampReach(l)], i * 24)); return T; }
+function lightTable(list, mark) { const T = new Float32Array(Math.max(1, list.length) * 24); list.forEach((l, i) => T.set([l.type, mark[i] || 0, l.a, l.b, ...(l.type === 0 ? l.z : l.at), l.disc, ...l.rgb, l.outer, ...l.x, l.inner, ...l.y, l.shadow ? l.range : -l.range, ...l.at, l.type === 0 ? 0 : lampReach(l)], i * 24)); return T; }
 // a tree over glowing things, so a surface mostly feels for the ones that are strong and near.
 // Three texels a branch: middle and squared reach of each side, then both powers and both next steps (below zero: -1 - thing). way: the turnings that lead to each thing, lowest bit first.
 function lightTree(C, R, W) {

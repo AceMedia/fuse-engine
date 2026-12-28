@@ -5,7 +5,7 @@ const numbers = (a, what, each, many) => {
   let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 0; if (s !== 0) throw unsure(`${what} holds something that is not a number, at ${Array.from(a).findIndex(v => !Number.isFinite(v))}.`); return a;
 };
 // a node or a mesh by its place in the file, or by the first with that name
-const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x.name === target); if (!list[i]) throw unsure(`There is no ${what} called ${target}.`); return i; };
+const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x && x.name === target); if (!list[i]) throw unsure(`There is no ${what} called ${target}.`); return i; };
 
 // What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
 function checkMesh(p, d) {

@@ -3,7 +3,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'self' https: data: blob:">
 <style>:root{color-scheme:dark}html,body{margin:0;height:100%;background:#2b2d31;color:#eeeae4;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}canvas:focus-visible,button:focus-visible{outline:2px solid #62c4c9;outline-offset:-3px}#bar{position:absolute;left:10px;bottom:10px;display:flex;border-radius:8px;overflow:hidden;background:#1e2125}#bar[hidden]{display:none}button{font:inherit;min-height:40px;padding:0 12px;border:0;background:none;color:#a9a69f;cursor:pointer}button[aria-pressed=true]{background:#62c4c9;color:#0d2224}#say{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;pointer-events:none}#say:empty{display:none}</style></head>
 <body><canvas tabindex="0" aria-label="3D model. Drag or use the arrow keys to turn it."></canvas><div id="bar" hidden></div><div id="say" role="status">Opening the model</div>
-<script>// Fuse Engine 0.8.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+<script>// Fuse Engine 0.9.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // ---- small maths. Matrices are 16 numbers, column-major. Y is up, metres, right-handed, as in glTF.
@@ -83,7 +83,7 @@ async function loadGltf(data, opt) {
   }
   // pictures
   const wrapOf = w => w === 33071 ? 1 : w === 33648 ? 2 : 0;
-  out.pictures = await Promise.all(G('images').map(async (im, i) => { const given = opt.images && opt.images[i]; if (given) { if (!(given.width > 0 && given.height > 0) || given.data.length !== given.width * given.height * 4) throw bad(`Picture ${i} was given with the wrong number of dots.`); return { bitmap: { width: given.width, height: given.height, data: bytes(given.data) } }; } try { const b = im.bufferView != null ? views[im.bufferView].data : await fetchUri(im.uri); return { bitmap: await openPicture(new Blob([b], { type: im.mimeType || '' })) }; } catch (e) { out.warnings.push(`Picture ${im.name || i + 1} could not be opened`); return null; } }));
+  out.pictures = await Promise.all(G('images').map(async (im, i) => { const given = opt.images && opt.images[i]; if (given) { if (!(given.width > 0 && given.height > 0) || given.data.length !== given.width * given.height * 4) throw bad(`Picture ${i} was given with the wrong number of dots.`); return { name: im.name || '', bitmap: { width: given.width, height: given.height, data: bytes(given.data) } }; } try { const b = im.bufferView != null ? views[im.bufferView].data : await fetchUri(im.uri); return { name: im.name || '', bitmap: await openPicture(new Blob([b], { type: im.mimeType || '' })) }; } catch (e) { out.warnings.push(`Picture ${im.name || i + 1} could not be opened`); return null; } }));
   const texOf = t => { const x = t && G('textures')[t.index]; if (!x) return null; const web = x.extensions && x.extensions.EXT_texture_webp, src = web ? web.source : x.source; if (src == null || !out.pictures[src]) return null; const s = G('samplers')[x.sampler] || {}, tr = t.extensions && t.extensions.KHR_texture_transform || {}; return { picture: src, wrapS: wrapOf(s.wrapS), wrapT: wrapOf(s.wrapT), nearest: s.magFilter === 9728, uv: tr.texCoord ?? t.texCoord ?? 0, offset: tr.offset || [0, 0], scale: tr.scale || [1, 1], rotation: tr.rotation || 0 }; };
   out.materials = G('materials').map((m, i) => {
     const o = MATERIAL(), own = m.extras && m.extras.fuse || {}, p = m.pbrMetallicRoughness || {}, x = m.extensions || {}, e = k => x['KHR_materials_' + k] || {}, vol = x.KHR_materials_volume, sg = x.KHR_materials_pbrSpecularGlossiness;
@@ -171,7 +171,7 @@ async function loadObj(data, opt) {
   }
   const pictures = [], picIx = {}, pic = async s => { // map lines may start with settings such as "-bm 0.5"
     const f = s.trim().split(/\s+/); let i = 0; while (i < f.length - 1 && f[i][0] === '-') { i++; while (i < f.length - 1 && (!isNaN(+f[i]) || /^(on|off)$/.test(f[i]))) i++; } const n = f.slice(i).join(' '); if (picIx[n] != null) return PLAIN(picIx[n]);
-    const b = findFile(files, n); if (!b) { warnings.push(`Picture ${n} was not opened with the model`); return null; } try { pictures.push({ bitmap: await openPicture(b instanceof Blob ? b : new Blob([b])) }); } catch { warnings.push(`Picture ${n} could not be opened`); return null; } return PLAIN(picIx[n] = pictures.length - 1);
+    const b = findFile(files, n); if (!b) { warnings.push(`Picture ${n} was not opened with the model`); return null; } try { pictures.push({ name: n, bitmap: await openPicture(b instanceof Blob ? b : new Blob([b])) }); } catch { warnings.push(`Picture ${n} could not be opened`); return null; } return PLAIN(picIx[n] = pictures.length - 1);
   };
   for (const lib of libs) {
     const f = findFile(files, lib); if (!f) { warnings.push(`${lib} was not opened with the model, so its colours are missing`); continue; } let m = null, pr = false;
@@ -768,7 +768,7 @@ precision highp float; precision highp int; precision highp sampler2D; precision
 #define PI 3.14159265359
 `;
 // What a scene uses. The path tracer is built with only that, because Windows takes many seconds over the whole of it.
-const PARTS = ['ENV', 'SUN', 'AREA', 'BALL', 'TRI', 'TREE', 'PICS', 'BUMP', 'SEE', 'GLASS', 'COAT', 'SKIN', 'BARE', 'FLOOR', 'LENS', 'PANO', 'FOG', 'SMOKE', 'HOLD', 'CATCH', 'SHEEN', 'SEEN', 'PASS'];
+const PARTS = ['ENV', 'SUN', 'AREA', 'BALL', 'TRI', 'TREE', 'PICS', 'BUMP', 'SEE', 'GLASS', 'COAT', 'SKIN', 'BARE', 'FLOOR', 'LENS', 'PANO', 'FOG', 'SMOKE', 'HOLD', 'CATCH', 'SHEEN', 'SEEN', 'PASS', 'BLUR'];
 const HEAVY = ['FOG', 'SMOKE', 'SHEEN', 'GLASS', 'COAT', 'SKIN', 'BUMP', 'LENS', 'TRI'], GUESS = ['ENV', 'AREA', 'PICS', 'FLOOR'], STEER = ['PICS', 'BUMP', 'SEE', 'GLASS', 'BARE', 'FLOOR', 'LENS', 'PANO', 'PASS', 'HOLD']; // slow to compile, likely wanted, wanted by the guide
 const RARE = PARTS.slice(PARTS.indexOf('FOG')); // fog and the like are only ever built for a picture that has them, and never lent to one that has not
 const made = (kind, on) => kind + ':' + PARTS.filter(p => on.includes(p) && (kind === 'trace' || STEER.includes(p))).join(',');
@@ -815,6 +815,12 @@ uniform sampler2D uEnv; uniform vec3 uEnvK; uniform vec2 uEnvT;
 vec3 envTurn(vec3 d){ return vec3(uEnvT.x*d.x-uEnvT.y*d.z,d.y,uEnvT.y*d.x+uEnvT.x*d.z); }
 vec3 envBack(vec3 d){ return vec3(uEnvT.x*d.x+uEnvT.y*d.z,d.y,-uEnvT.y*d.x+uEnvT.x*d.z); }
 vec2 envUv(vec3 d){ return vec2(atan(d.x,-d.z)/(2.*PI)+.5,acos(clamp(d.y,-1.,1.))/PI); }
+float tail(float d,float r){ d/=abs(r); d*=d; return max(1.-d*d,0.); } // how much of a lamp is left near the end of its range, as in glTF
+`;
+// the world as the backdrop, which may be brighter, dimmer or softer than the light it gives. uSky: colour, and how far each dot is spread, in radians
+const BEHIND = `
+vec3 behind(vec3 d){ if(uSky.w<=0.)return textureLod(uEnv,envUv(d),0.).rgb*uSky.rgb; float l=max(0.,log2(uSky.w*.63*float(textureSize(uEnv,0).y)/PI)); vec3 x=normalize(vec3(-d.z,0.,d.x)+vec3(1e-6,0.,0.)),y=cross(x,d),s=vec3(0.);
+ for(int i=0;i<32;i++){ float r=uSky.w*sqrt(-2.*log(1.-(float(i)+.5)/32.)),a=float(i)*2.39996; s+=textureLod(uEnv,envUv(normalize(d+(x*cos(a)+y*sin(a))*r)),l).rgb; } return s/32.*uSky.rgb; }
 `;
 const GGX = `
 float ggxD(float nh,float a){ float a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(PI*d*d); }
@@ -853,7 +859,7 @@ void main(){
  N=m.ns; float nv=clamp(abs(dot(N,V)),1e-3,1.); vec2 ab=envBrdf(nv,rough); vec3 Fe=f0*ab.x+ab.y*clamp(50.*f0.g,0.,1.),ms=1.+f0*(1./(ab.x+ab.y)-1.); vec3 R=reflect(-V,N),kd=dif*(1.-Fe);
  float horizon=clamp(1.+dot(R,Ng),0.,1.); vec3 df=kd*shIrr(envTurn(N))*uEnvK*m.occ,sp=Fe*ms*envSpec(R,rough)*horizon*mix(1.,m.occ,.7); float cf=0.; vec3 cs=vec3(0.); if(m.coat>0.){ cf=m.coat*(.04+.96*pow(1.-nv,5.)); cs=envSpec(R,m.coatR)*cf; }
  float soft=mt(vM,13).z>0.?.4:0.; df*=1.+soft; // light creeps round things it can soak into
- for(int i=0;i<uLightN;i++){ vec4 a=lt(i,0),b=lt(i,1),c=lt(i,2),u=lt(i,3),v=lt(i,4); int ty=int(a.x); vec3 L,E; float w=0.; if(ty==0){ L=b.xyz; E=c.rgb; w=a.w<1.?acos(a.w):0.; } else { vec3 q=b.xyz-vP; float d2=max(dot(q,q),1e-8),d=sqrt(d2); L=q/d; float cl=dot(L,cross(u.xyz,v.xyz)); if(ty==3){ float A=a.z*a.w*(b.w>.5?PI:4.); E=c.rgb*A*max(cl,0.)/max(d2,A*.3); w=sqrt(A/PI)/d; } else { E=c.rgb/max(d2,a.z*a.z); w=a.z/d; if(ty==2)E*=smoothstep(c.a,max(u.a,c.a+1e-4),cl); } }
+ for(int i=0;i<uLightN;i++){ vec4 a=lt(i,0),b=lt(i,1),c=lt(i,2),u=lt(i,3),v=lt(i,4); int ty=int(a.x); vec3 L,E; float w=0.; if(ty==0){ L=b.xyz; E=c.rgb; w=a.w<1.?acos(a.w):0.; } else { vec3 q=b.xyz-vP; float d2=max(dot(q,q),1e-8),d=sqrt(d2); L=q/d; float cl=dot(L,cross(u.xyz,v.xyz)); if(ty==3){ float A=a.z*a.w*(b.w>.5?PI:4.); E=c.rgb*A*max(cl,0.)/max(d2,A*.3); w=sqrt(A/PI)/d; } else { E=c.rgb/max(d2,a.z*a.z); w=a.z/d; if(ty==2)E*=smoothstep(c.a,max(u.a,c.a+1e-4),cl); } E*=tail(d,v.a); }
   float nl=dot(N,L),nd=(nl+soft)/(1.+soft); if(nd<=0.||lum(E)<=0.)continue; nl=max(nl,1e-4); float sh=1.; for(int s=0;s<4;s++)if(int(uSlot[s].x)==i)sh=shadow(s,vP,Ng,clamp(dot(Ng,L),0.,1.)); if(uStand)sp*=mix(.3,1.,sh); if(sh<=0.&&soft<=0.)continue; // the lamp stands in for a bright window, so its shadow hides the reflection too
   vec3 H=normalize(L+V); float nh=clamp(dot(N,H),0.,1.),vh=clamp(dot(V,H),0.,1.),a2=clamp(al+w*.35,0.,1.); vec3 F=fres(f0,vh);
   df+=kd/PI*E*nd*mix(sh,1.,soft*.5); sp+=F*ms*min(ggxD(nh,a2)*al*al/(a2*a2),200.)*ggxV(nv,nl,al)*E*nl*sh; if(m.coat>0.){ float k0=m.coatR*m.coatR,ca=clamp(k0+w*.35,0.,1.); cs+=m.coat*(.04+.96*pow(1.-vh,5.))*min(ggxD(nh,ca)*k0*k0/(ca*ca),200.)*ggxV(nv,nl,k0)*E*nl*sh; } }
@@ -875,7 +881,7 @@ vec3 look(vec3 c){ if(uView==4)return c; c=max(c,vec3(0.))*uExp; if(uView==3)ret
  return toS(c); }
 `;
 // joins the triangle picture to its corners, outlines, grid and backdrop
-const JOIN_FS = FULLFRAG(WORLD + VIEW + `
+const JOIN_FS = FULLFRAG(WORLD + 'uniform vec4 uSky;' + BEHIND + VIEW + `
 uniform sampler2D uC,uG; uniform vec2 uRes; uniform vec4 uLens; uniform float uFlat,uRad,uSeed; uniform mat4 uCam; uniform vec4 uBack,uGrid,uFx,uCrush;
 vec3 at(vec2 uv,float d){ vec2 q=uLens.zw+(uv*2.-1.)*uLens.xy; return uFlat>.5?vec3(q,-d):vec3(q*d,-d); }
 float hash(vec2 p){ return fract(52.9829189*fract(dot(p+5.588238*uSeed,vec2(.06711056,.00583715)))); }
@@ -885,7 +891,7 @@ void main(){
  if(g.w>0.&&uFx.x>0.){ vec3 P=at(vUv,g.w),N=normalize(g.xyz); float R=uRad*uFx.y,occ=0.,a=hash(gl_FragCoord.xy)*6.2832,pr=min((uFlat>.5?R/uLens.y:R/(g.w*uLens.y))*.5,.2); for(int i=0;i<14;i++){ float r=(float(i)+.6)/14.,t=a+float(i)*2.39996; vec2 uv=vUv+vec2(cos(t)*uRes.y/uRes.x,sin(t))*r*pr; float d=abs(texture(uG,uv).w); if(d<=0.)continue; vec3 v=at(uv,d)-P; float l=length(v)+1e-6; occ+=max(0.,dot(v/l,N)-.08)*(1.-smoothstep(R*.4,R*1.2,l)); } c.rgb*=1.-uFx.x*min(1.,occ/14.*2.2); }
  if(uFx.z>0.&&g.w>0.&&!base){ vec4 l=texture(uG,vUv-vec2(e.x,0)),r=texture(uG,vUv+vec2(e.x,0)),d=texture(uG,vUv-vec2(0,e.y)),u=texture(uG,vUv+vec2(0,e.y)); float k=(r.x-l.x)+(u.y-d.y),far=max(max(abs(l.w-g.w),abs(r.w-g.w)),max(abs(d.w-g.w),abs(u.w-g.w))); if(far<uRad*.02)c.rgb*=1.+clamp(k,-.5,.5)*uFx.z*(k<0.?.9:.5); }
  float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012)ed=1.; else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
- vec4 bg=vec4(0.); if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(textureLod(uEnv,envUv(envTurn(rd)),0.).rgb*uEnvK,1.);
+ vec4 bg=vec4(0.); if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
  if(uGrid.w>0.){ float t=(uGrid.x-ro.y)/(abs(rd.y)<1e-5?1e-5:rd.y); vec3 p=ro+rd*t; float z=dot(p-uCam[3].xyz,-uCam[2].xyz); vec2 s=p.xz/uGrid.y,w=fwidth(s)+1e-6,a=abs(fract(s-.5)-.5)/w,s2=s*.1,w2=fwidth(s2)+1e-6,b=abs(fract(s2-.5)-.5)/w2; if(t>0.){ float f=(1.-min(1.,min(a.x,a.y)))*.35*(1.-smoothstep(.1,.5,max(w.x,w.y))); f=max(f,(1.-min(1.,min(b.x,b.y)))*.6*(1.-smoothstep(.1,.5,max(w2.x,w2.y)))); vec3 col=vec3(.5); vec2 ax=abs(s)/w; if(ax.y<1.2){ f=.9*(1.-smoothstep(.5,1.2,ax.y)); col=vec3(.75,.16,.18); } if(ax.x<1.2){ f=.9*(1.-smoothstep(.5,1.2,ax.x)); col=vec3(.15,.32,.75); } f*=(1.-smoothstep(uGrid.z*.3,uGrid.z,length(p-uCam[3].xyz)))*uGrid.w; vec4 li=vec4(col*.55*f,f); c=g.w<=0.||z<g.w?c*(1.-f)+li:c+(1.-c.a)*li; } }
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
@@ -905,7 +911,7 @@ void main(){ float p=(vUv.x-.5)*2.*PI,t=vUv.y*PI; vec3 N=vec3(sin(p)*sin(t),cos(
 
 // ---- the path tracer: real light, a ray at a time. One loop, one place that searches and one that shades, so Windows can compile it in reasonable time.
 // One output only: Windows gets a program ready for one output ahead of time, and would start again at the first draw for more.
-const TRACE_FS = HEAD + UNPACK + MATERIALS + WORLD + GGX + `
+const TRACE_FS = HEAD + UNPACK + MATERIALS + WORLD + 'uniform vec4 uSky;/*BLUR*/' + BEHIND + '/*-*/' + GGX + `
 out vec4 o; uniform int uThree,uWhat; uniform sampler2D uVols; uniform sampler3D uGrid; uniform vec3 uGridN; uniform int uVolN,uTrack,uFogB,uCatch,uPart; uniform sampler2D uSeen,uSheen; uniform uint uBits;
 vec4 vo(int j,int k){ return texelFetch(uVols,ivec2(k,j),0); }
 uniform sampler2D uNodes,uTris,uLights,uEmit,uCdf; uniform usampler2D uVerts,uIdx;
@@ -942,7 +948,7 @@ int under=0; bool on(int b){ return !PASS/*PASS*/||uPart==0||(b==0?uPart==7:uPar
 // every kind of light follows the very same paths; only its share is kept, so the kinds add up exactly
 vec3 part=vec3(1.),share=vec3(1.),fell=vec3(1.); vec3 pt(vec3 c){ return c/*PASS*/*part/*-*/; }
 // the sky as the camera sees it, which may be a picture of its own
-vec3 sky(vec3 d){ vec2 u=envUv(envTurn(d)); return SEEN?textureLod(uSeen,u,0.).rgb:textureLod(uEnv,u,0.).rgb*uEnvK; }
+vec3 sky(vec3 d){ vec2 u=envUv(envTurn(d)); if(SEEN)return textureLod(uSeen,u,0.).rgb; /*BLUR*/if(BLUR)return behind(envTurn(d)); /*-*/return textureLod(uEnv,u,0.).rgb*uSky.rgb; }
 float mis(float a,float b){ float x=a*a; return x/(x+b*b); }
 vec3 cap(vec3 c){ return uOpt.z>0.?c*min(1.,uOpt.z/max(lum(c),1e-6)):c; }
 // all the ordinary (not see-through) light a surface sends from wi to wo, times the cosine; and the chance of choosing wi
@@ -960,7 +966,7 @@ void main(){
   /*FOG PASS*/if(FOG||PASS)age++;/*-*/ /*FOG*/if(FOG){ if(!wall){ tn=0.; ti=-1; } wall=false; }/*-*/ hT=tmax; if(SKIN&&wk>0)hT=-log(1.-rnd().x)*wm+(0./*FOG*/+tn/*-*/); bool fl=false; /*CATCH*/if(CATCH)alone=uCatch==2&&bn>0;/*-*/ find(ro,rd,sh); if(FLOOR&&!alone&&(!SKIN||wk==0)&&uFloor.z>.5&&rd.y<0.&&hI!=-9){ float t=(uFloor.x-ro.y)/rd.y; if(t>(0./*FOG*/+tn/*-*/)&&t<hT&&length((ro+rd*t).xz-uCentre.xz)<uFloor.y&&(SEE||float(uh(pix+ind*31u+uint(PASS?age:it)))*2.3283064e-10>smoothstep(.3,1.,length((ro+rd*t).xz-uCentre.xz)/uFloor.y))){ hT=t; fl=true; hI=-2; } }
   bool miss=hI==-1,done=false; float hg=0.;
 /*lamps*/  vec3 lk=vec3(0.); float lz=0.; // light met directly along a path
-  if((SUN||AREA||BALL)&&!sh&&(!SKIN||wk==0)&&bn>0&&nee<2){ float gone=distance(ro,fr),hn=0.,hp=0.,hw=-1.; vec3 hE=vec3(0.); for(int i=0;i<uLightN;i++){ if(i>=uSuns){ vec4 h=lt(i,5); vec3 q=h.xyz-ro; float t=dot(q,rd); q-=rd*t; if(h.w<=0.||t<-sqrt(h.w)||dot(q,q)>h.w)continue; } else if(!miss)continue; vec4 a=lt(i,0),b=lt(i,1),c=lt(i,2); int ty=int(a.x); vec3 E=vec3(0.); float pl=0.,hz=1e30; if(SUN&&ty==0){ if(miss&&a.w<1.&&dot(rd,b.xyz)>a.w){ pl=1./(2.*PI*(1.-a.w)); E=c.rgb*pl; } } else if(a.z>0.){ vec3 q=b.xyz-ro; vec4 u=lt(i,3),v=lt(i,4); vec3 n=cross(u.xyz,v.xyz); if(AREA&&ty==3){ float cs=dot(rd,n); if(cs>0.){ float t=dot(q,n)/cs; vec3 p=rd*t-q; float x=dot(p,u.xyz)/a.z,y=dot(p,v.xyz)/a.w; if(t>(0./*FOG*/+tn/*-*/)&&t<hT&&(b.w>.5?x*x+y*y<1.:max(abs(x),abs(y))<1.)){ E=c.rgb; /*FOG*/if(FOG)hz=t; /*-*/t+=gone; pl=t*t/(cs*a.z*a.w*(b.w>.5?PI:4.)); } } } else if(BALL){ float t=dot(q,rd),d2=dot(q,q); vec3 k=q-rd*t; if(t>0.&&dot(k,k)<a.z*a.z&&t<hT&&d2>a.z*a.z&&(!FOG||t-sqrt(a.z*a.z-dot(k,k))>tn)){ /*FOG*/if(FOG)hz=t-sqrt(a.z*a.z-dot(k,k)); /*-*/q=b.xyz-fr; float s2=min(a.z*a.z/dot(q,q),.9999); pl=(1.+sqrt(1.-s2))/(2.*PI*s2); E=c.rgb/(PI*a.z*a.z); if(ty==2)E*=smoothstep(c.a,max(u.a,c.a+1e-4),dot(rd,n)); } } }
+  if((SUN||AREA||BALL)&&!sh&&(!SKIN||wk==0)&&bn>0&&nee<2){ float gone=distance(ro,fr),hn=0.,hp=0.,hw=-1.; vec3 hE=vec3(0.); for(int i=0;i<uLightN;i++){ if(i>=uSuns){ vec4 h=lt(i,5); vec3 q=h.xyz-ro; float t=dot(q,rd); q-=rd*t; if(h.w<=0.||t<-sqrt(h.w)||dot(q,q)>h.w)continue; } else if(!miss)continue; vec4 a=lt(i,0),b=lt(i,1),c=lt(i,2); int ty=int(a.x); vec3 E=vec3(0.); float pl=0.,hz=1e30; if(SUN&&ty==0){ if(miss&&a.w<1.&&dot(rd,b.xyz)>a.w){ pl=1./(2.*PI*(1.-a.w)); E=c.rgb*pl; } } else if(a.z>0.){ vec3 q=b.xyz-ro; vec4 u=lt(i,3),v=lt(i,4); vec3 n=cross(u.xyz,v.xyz); if(AREA&&ty==3){ float cs=dot(rd,n); if(cs>0.){ float t=dot(q,n)/cs; vec3 p=rd*t-q; float x=dot(p,u.xyz)/a.z,y=dot(p,v.xyz)/a.w; if(t>(0./*FOG*/+tn/*-*/)&&t<hT&&(b.w>.5?x*x+y*y<1.:max(abs(x),abs(y))<1.)){ E=c.rgb*tail(distance(b.xyz,fr),v.a); /*FOG*/if(FOG)hz=t; /*-*/t+=gone; pl=t*t/(cs*a.z*a.w*(b.w>.5?PI:4.)); } } } else if(BALL){ float t=dot(q,rd),d2=dot(q,q); vec3 k=q-rd*t; if(t>0.&&dot(k,k)<a.z*a.z&&t<hT&&d2>a.z*a.z&&(!FOG||t-sqrt(a.z*a.z-dot(k,k))>tn)){ /*FOG*/if(FOG)hz=t-sqrt(a.z*a.z-dot(k,k)); /*-*/q=b.xyz-fr; float s2=min(a.z*a.z/dot(q,q),.9999); pl=(1.+sqrt(1.-s2))/(2.*PI*s2); E=c.rgb/(PI*a.z*a.z)*tail(distance(b.xyz,fr),v.a); if(ty==2)E*=smoothstep(c.a,max(u.a,c.a+1e-4),dot(rd,n)); } } }
      if(pl>0.&&float(uh(pix+ind*97u+uint(i*7+(PASS?age:it))))*2.3283064e-10*++hn<1.){ hE=E;/*FOG*/ if(FOG)lz=hz;/*-*/ hp=pl; hw=i<uSuns?-a.y:a.y; } }
     if(hn>0.){ float w=nee==0?1.:mis(lp,hp*(hw<0.?-hw:uPick.y*chance(fr,hw))); /*FOG*/if(FOG)lk=hE*hn*w; else /*-*/if(on(bn))L+=pt(cap(thr*hE*hn*w)); } } // where lamps overlap, one is taken by lot and counts for all
 /*FOG*/  // through fog and smoke: steps of chance to where the light is next turned aside. Shadows only grow fainter on the way.
@@ -977,7 +983,7 @@ void main(){
    ro+=rd*hT; thr*=wa; vec2 r=rnd(); float z=1.-2.*r.x,q=sqrt(max(0.,1.-z*z)); rd=vec3(q*cos(2.*PI*r.y),q*sin(2.*PI*r.y),z); if(wk>6){ float k=min(1.,max(thr.r,max(thr.g,thr.b))); if(rnd().x>k)done=true; else thr/=k; } if(++wk>90)done=true; if(!done)continue; }
   else if(sh&&(miss||hI==-9)){ if(miss&&on(bn))L+=pend/*PASS*/*fell/*-*/; sh=false; if(dot(nt,nt)<=0.)done=true; else { ro=no; rd=nd; thr=nt; lp=np; nee=nn; wk=nw; tmax=1e30; if(FOG)bits=nb; continue; } }
   else if(!sh&&(!SKIN||wk==0)){ // light met directly along a path
-   if(miss){ vec3 e=envTurn(rd); if(bn==0){ if(uOpt.w>.5&&(thr.r>0.||FOG&&tmax>0.)){ if(!PASS||uPart==0||uPart==8)L+=thr*(SEEN?sky(rd):textureLod(uEnv,envUv(e),0.).rgb*uEnvK); A=1.; } else if(FOG&&tmax>0.)A=1.-dot(thr,vec3(1./3.)); } else if(nee<2&&on(bn))L+=pt(cap(thr*textureLod(uEnv,envUv(e),0.).rgb*uEnvK*(ENV&&nee==1&&uPick.x>0.?mis(lp,cdfPdf(e)*uPick.x):1.))); done=true; }
+   if(miss){ vec3 e=envTurn(rd); if(bn==0){ if(uOpt.w>.5&&(thr.r>0.||FOG&&tmax>0.)){ if(!PASS||uPart==0||uPart==8)L+=thr*sky(rd); A=1.; } else if(FOG&&tmax>0.)A=1.-dot(thr,vec3(1./3.)); } else if(nee<2&&on(bn))L+=pt(cap(thr*textureLod(uEnv,envUv(e),0.).rgb*uEnvK*(ENV&&nee==1&&uPick.x>0.?mis(lp,cdfPdf(e)*uPick.x):1.))); done=true; }
   }
   if(!done){ // a surface
    vec3 p=ro+rd*hT,ng=vec3(0,1,0),n=ng,T=vec3(0.),lift=vec3(0.); vec2 uv=vec2(0.),uv1=vec2(0.); vec4 col=vec4(1.); int ob=0,kind=0; float ts=1.,gw=0.,eps=max(abs(p.x),max(abs(p.y),abs(p.z)))*2e-6+uFloor.w*4e-6; int id=uFloorM;
@@ -1001,9 +1007,9 @@ void main(){
        if(ENV&&k.x<uPick.x){ int lo=0,hi=int(uCdfN.y)-1; for(;lo<hi;){ int q=(lo+hi)>>1; if(texelFetch(uCdf,ivec2(q,int(uCdfN.y)),0).r<=r.y)lo=q+1; else hi=q; } int y=lo; lo=0; hi=int(uCdfN.x)-1; for(;lo<hi;){ int q=(lo+hi)>>1; if(texelFetch(uCdf,ivec2(q,y),0).r<=r.x)lo=q+1; else hi=q; } vec2 u=(vec2(lo,y)+fract(r*vec2(4099.,8191.)+k.y))/uCdfN; float a=(u.x-.5)*2.*PI,t=u.y*PI; wl=envBack(vec3(sin(a)*sin(t),cos(t),-cos(a)*sin(t))); E=textureLod(uEnv,u,0.).rgb*uEnvK; pl=texelFetch(uCdf,ivec2(lo,y),0).g/(2.*PI*PI*max(sin(t),1e-4))*uPick.x; }
        else { float q=0.; bool tri=false; int t=0; if(k.x<uPick.x+uPick.y){ t=choose(org,k.y,q,tri); q*=uPick.y; } else if(SUN){ float c=uPick.x+uPick.y; for(int j=0;j<uSuns;j++){ float w=lt(j,0).y; if(w<=0.)continue; t=j; q=w; c+=w; if(k.x<c)break; } } pl=q;
         if(TRI&&tri){ vec4 a=texelFetch(uTris,at(t*3),0),b=texelFetch(uTris,at(t*3+1),0),c=texelFetch(uTris,at(t*3+2),0); float sr=sqrt(r.x); vec2 w=vec2(sr*(1.-r.y),r.y*sr); vec3 z=a.xyz+b.xyz*w.x+c.xyz*w.y-org; float d=length(z); wl=z/d; dl=d*.9999-eps*2.; uvec4 ix=texelFetch(uIdx,at(int(a.w)),0); vec2 tu=vec2(0.); int mi=0; for(int j=0;j<uThree;j++){ int v=int(j==0?ix.x:j==1?ix.y:ix.z)*3; tu+=(j==0?1.-w.x-w.y:j==1?w.x:w.y)*uintBitsToFloat(texelFetch(uVerts,at(v+1),0).xy); mi=int(texelFetch(uVerts,at(v+2),0).z); } E=mt(mi,1).rgb; vec4 tx=mt(mi,10); if(tx.x>=0.)E*=textureLod(uTexC,vec3(uvFix(tx,uvMove(mi,tu),uTexN.x),tx.x),0.).rgb; pl*=d*d*2./max(abs(dot(cross(b.xyz,c.xyz),wl)),1e-12); }
-        else if((SUN||AREA||BALL)&&q>0.){ int i=t; vec4 a=lt(i,0),b=lt(i,1),e=lt(i,2),u=lt(i,3),v=lt(i,4); int ty=int(a.x); E=e.rgb; vec3 z=b.xyz-org,ln=cross(u.xyz,v.xyz); if(AREA&&ty==3){ vec2 q=r*2.-1.; if(b.w>.5){ float h=sqrt(r.x),t=r.y*2.*PI; q=h*vec2(cos(t),sin(t)); } z+=u.xyz*q.x*a.z+v.xyz*q.y*a.w; float d=length(z); wl=z/d; dl=d-eps*2.; float cs=dot(wl,ln); pl=cs>0.?pl*d*d/(cs*a.z*a.w*(b.w>.5?PI:4.)):0.; }
+        else if((SUN||AREA||BALL)&&q>0.){ int i=t; vec4 a=lt(i,0),b=lt(i,1),e=lt(i,2),u=lt(i,3),v=lt(i,4); int ty=int(a.x); vec3 z=b.xyz-org,ln=cross(u.xyz,v.xyz); E=e.rgb*tail(length(z),v.a); if(AREA&&ty==3){ vec2 q=r*2.-1.; if(b.w>.5){ float h=sqrt(r.x),t=r.y*2.*PI; q=h*vec2(cos(t),sin(t)); } z+=u.xyz*q.x*a.z+v.xyz*q.y*a.w; float d=length(z); wl=z/d; dl=d-eps*2.; float cs=dot(wl,ln); pl=cs>0.?pl*d*d/(cs*a.z*a.w*(b.w>.5?PI:4.)):0.; }
          else if(SUN||BALL){ float cm,s2; vec3 ax; if(SUN&&(!BALL||ty==0)){ ax=b.xyz; cm=a.w; delta=cm>=1.; s2=1.-cm*cm; if(!delta)E/=2.*PI*(1.-cm); } else { float d=max(length(z),a.z*1.001+1e-9); ax=z/d; dl=max(0.,d-a.z-eps*2.); delta=a.z<=0.; E/=delta?d*d:PI*a.z*a.z; s2=min(a.z*a.z/(d*d),.9999); cm=sqrt(1.-s2); } wl=ax; if(!delta){ float om=s2/(1.+cm),ct=1.-r.x*om,sn=sqrt(max(0.,1.-ct*ct)),t=r.y*2.*PI; vec3 x,y; frame(ax,x,y); wl=normalize(x*cos(t)*sn+y*sin(t)*sn+ax*ct); pl/=2.*PI*om; } }
-         if(BALL&&ty==2)E*=smoothstep(e.a,max(u.a,e.a+1e-4),dot(wl,ln)); if(v.a<.5)dl=0.; } }
+         if(BALL&&ty==2)E*=smoothstep(e.a,max(u.a,e.a+1e-4),dot(wl,ln)); if(v.a<0.)dl=0.; } }
        }
       // where the path goes next
       r=r1; nt=vec3(0.); np=0.; nn=1; nw=0; no=org; if(FOG)nb=bits; fr=org; bool gl=GLASS&&c.x<g,ct1=false; float al2=f.al,cy=c.y; if(!gl&&COAT){ if(cy<f.pc){ al2=f.ca; ct1=true; } else cy=(cy-f.pc)/(1.-f.pc); } vec3 X,Y,h,wi; frame(f.n,X,Y); { vec3 q=normalize(vec3(al2*dot(f.wo,X),al2*dot(f.wo,Y),f.nv)); float t=2.*PI*r.x,z=(1.-r.y)*(1.+q.z)-q.z,sn=sqrt(clamp(1.-z*z,0.,1.)); vec3 e=vec3(sn*cos(t),sn*sin(t),z)+q; e=normalize(vec3(al2*e.xy,max(e.z,1e-6))); h=X*e.x+Y*e.y+f.n*e.z; } // visible facets (after Dupuy and Benyoub 2023)
@@ -1128,7 +1134,15 @@ function cloudPicture(w) {
 }
 const WORLDS = ['studio', 'sky', 'sunset', 'kitchen', 'colour', 'equirect', 'clouds'];
 // what makes one world picture different from another
-const worldId = w => w.type === 'equirect' ? w.data : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
+const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a name is known by it, so another copy of its dots is not worked through again
+const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
+const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
+function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (!WORLDS.includes(w.type)) throw new FuseError('unsupported', `There is no world called ${w.type}.`); if (w.type === 'equirect' && !dotsIn(w)) throw new FuseError('unsupported', 'An equirect world needs width, height and data, with three or four numbers for each dot.');
+  if (w.backgroundStrength != null && !(w.backgroundStrength >= 0 && w.backgroundStrength < 1e9)) throw new FuseError('unsupported', 'backgroundStrength is a number, 0 or above.'); if (w.backgroundBlur != null && !(w.backgroundBlur >= 0 && w.backgroundBlur <= 1)) throw new FuseError('unsupported', 'backgroundBlur goes from 0 to 1.'); return w;
+}
+const worldColour = w => w.type === 'colour' ? w.colour || [.05, .05, .05] : w.colour || [1, 1, 1];
+const skyOf = w => [...V.mul(worldColour(w), w.backgroundStrength ?? w.strength ?? 1).slice(0, 3), (w.backgroundBlur || 0) * .5];
 function worldPicture(w) {
   if (w.type === 'clouds') return cloudPicture(w);
   if (w.type === 'equirect') { const n = w.width * w.height, k = w.data.length / n, a = new Float32Array(n * 4); for (let i = 0; i < n; i++) { for (let j = 0; j < 3; j++) a[i * 4 + j] = clamp(w.data[i * k + j] || 0, 0, 60000); a[i * 4 + 3] = 1; } return { w: w.width, h: w.height, a }; }
@@ -1146,16 +1160,18 @@ function worldTables(p) {
 }
 // lamps become five rows each: kind, chance, size | place or direction | colour | two axes. They shine along their own -Z.
 const KINDS = { sun: 0, point: 1, spot: 2, area: 3 };
+const checkLight = l => { if (l.range != null && !(l.range > 0)) throw new FuseError('unsupported', 'The range of a light is in metres, above 0.'); return l; };
 function plainLight(l) {
-  let m = l.matrix; const at = l.position || (m ? [m[12], m[13], m[14]] : [0, 0, 0]); if (!m) { const d = l.direction || (l.target ? V.sub(l.target, at) : [0, -1, 0]); m = M.look([0, 0, 0], d); } const x = V.norm([m[0], m[1], m[2]]), y = V.norm([m[4], m[5], m[6]]); let z = V.norm([m[8], m[9], m[10]]); if (V.dot(V.cross(x, y), z) < 0) for (let i = 0; i < 3; i++) x[i] = -x[i];
-  const c = l.colour || [1, 1, 1], ty = KINDS[l.type]; if (ty == null) throw new FuseError('unsupported', `There is no light called ${l.type}.`); const o = { type: ty, at, x, y, z, shadow: l.shadow !== false, a: 0, b: 0, disc: 0, outer: -1, inner: -1, rgb: c };
+  checkLight(l); let m = l.matrix; const at = l.position || (m ? [m[12], m[13], m[14]] : [0, 0, 0]); if (!m) { const d = l.direction || (l.target ? V.sub(l.target, at) : [0, -1, 0]); m = M.look([0, 0, 0], d); } const x = V.norm([m[0], m[1], m[2]]), y = V.norm([m[4], m[5], m[6]]); let z = V.norm([m[8], m[9], m[10]]); if (V.dot(V.cross(x, y), z) < 0) for (let i = 0; i < 3; i++) x[i] = -x[i];
+  const c = l.colour || [1, 1, 1], ty = KINDS[l.type]; if (ty == null) throw new FuseError('unsupported', `There is no light called ${l.type}.`); const o = { type: ty, at, x, y, z, shadow: l.shadow !== false, range: l.type === 'sun' ? 1e30 : Math.min(l.range ?? 1e30, 1e30), a: 0, b: 0, disc: 0, outer: -1, inner: -1, rgb: c };
   if (ty === 0) { const w = l.angle ?? .009; o.a = 0; o.b = w > 1e-4 ? Math.cos(Math.min(w, 3.1) / 2) : 1; o.rgb = V.mul(c, l.strength ?? 1); }
   else if (ty === 3) { const w = Math.max(1e-5, l.width ?? l.size ?? 1), h = Math.max(1e-5, l.height ?? w); o.a = w / 2; o.b = h / 2; o.disc = l.shape === 'disc' ? 1 : 0; const A = w * h * (o.disc ? Math.PI / 4 : 1); o.rgb = V.mul(c, l.radiance ?? (l.power ?? 10) / (Math.PI * A)); o.size = Math.sqrt(A / Math.PI); }
   else { o.a = l.radius || 0; o.rgb = V.mul(c, l.intensity ?? (l.power ?? 10) / (4 * Math.PI)); if (ty === 2) { const k = Math.cos(Math.min(3.1, l.angle ?? .8) / 2); o.outer = k; o.inner = k + (1 - k) * clamp(l.blend ?? .15, 0, 1); } } return o;
 }
+// The last number of the two axes is the range, below zero where there is no shadow.
 // one row a lamp, six texels; the last is a ball round it, for a quick miss. mark: a sun's chance, or the way to a lamp through the light tree
 const lampPower = l => lum(l.rgb) * (l.type === 3 ? l.a * l.b * (l.disc ? Math.PI : 4) : 1), lampReach = l => l.type === 3 ? l.a * l.a + l.b * l.b : l.a * l.a;
-function lightTable(list, mark) { const T = new Float32Array(Math.max(1, list.length) * 24); list.forEach((l, i) => T.set([l.type, mark[i] || 0, l.a, l.b, ...(l.type === 0 ? l.z : l.at), l.disc, ...l.rgb, l.outer, ...l.x, l.inner, ...l.y, l.shadow ? 1 : 0, ...l.at, l.type === 0 ? 0 : lampReach(l)], i * 24)); return T; }
+function lightTable(list, mark) { const T = new Float32Array(Math.max(1, list.length) * 24); list.forEach((l, i) => T.set([l.type, mark[i] || 0, l.a, l.b, ...(l.type === 0 ? l.z : l.at), l.disc, ...l.rgb, l.outer, ...l.x, l.inner, ...l.y, l.shadow ? l.range : -l.range, ...l.at, l.type === 0 ? 0 : lampReach(l)], i * 24)); return T; }
 // a tree over glowing things, so a surface mostly feels for the ones that are strong and near.
 // Three texels a branch: middle and squared reach of each side, then both powers and both next steps (below zero: -1 - thing). way: the turnings that lead to each thing, lowest bit first.
 function lightTree(C, R, W) {
@@ -1178,6 +1194,32 @@ function lightTree(C, R, W) {
 function joinTrees(A, B) { const a = Math.max(0, A.n > 1 ? A.n - 1 : A.n), b = Math.max(0, B.n > 1 ? B.n - 1 : B.n), T = new Float32Array((1 + a + b) * 12); T.set([...A.c, A.r, ...B.c, B.r, A.w, B.w, 1, 1 + a]); const add = (t, n, o) => { T.set(t.nodes.subarray(0, n * 12), o * 12); for (let i = o; i < o + n; i++) for (const k of [10, 11]) if (T[i * 12 + k] >= 0) T[i * 12 + k] += o; }; add(A, a, 1); add(B, b, 1 + a); return T; }
 const strengthAt = (l, c, R) => { const k = lum(l.rgb); if (l.type === 0) return k; const d2 = Math.max(V.dot(V.sub(l.at, c), V.sub(l.at, c)), R * R * .25); return l.type === 3 ? k * l.a * l.b * (l.disc ? Math.PI : 4) / d2 : k / d2; };
 function rig(world, b) { const C = b.centre, R = b.radius; if (world.type === 'studio') { const d = V.norm([-.62, .95, .72]), p = V.add(C, V.mul(d, R * 3.2)); return [{ type: 'area', position: p, target: C, width: R * 2.2, height: R * 2.2, radiance: 2.9 * (world.strength ?? 1), colour: [1, .97, .93] }]; } if (world.type === 'kitchen') return [{ type: 'sun', direction: [104, -67, 58], strength: 4.5 * (world.strength ?? 1), colour: [.94, .97, 1], angle: .03, stand: true }]; if (world.type === 'sky') return [{ type: 'sun', direction: [-.5, -.8, -.42], strength: 3.4 * (world.strength ?? 1), colour: [1, .95, .86], angle: .02 }]; if (world.type === 'sunset') return [{ type: 'sun', direction: [-.6, -.32, .8], strength: 3 * (world.strength ?? 1), colour: [1, .58, .30], angle: .035 }]; if (world.type === 'clouds') { const k = cloudsOf(world), up = k.sun[1] > 0 ? smooth(0, .12, k.sun[1]) : 0; return [{ type: 'sun', direction: V.mul(k.sun, -1), strength: 3.4 * (world.strength ?? 1) * up * (1 - .97 * k.night) * (1 - .85 * k.storm), colour: mix3([1, .95, .86], [1, .62, .36], k.warm), angle: .02 }]; } return []; }
+
+// ---- Radiance .hdr pictures, for lighting a scene with a photograph of a real place
+// Read a row at a time and made smaller on the way by averaging, so a small bright sun keeps all its light and a big file never fills the memory.
+async function readHdr(b, most = Infinity) {
+  let at = 0; const line = () => { let s = ''; while (at < b.length && b[at] !== 10) s += String.fromCharCode(b[at++]); at++; return s.trim(); }, short = () => { throw bad('This HDR picture is cut short.'); };
+  if (b[0] !== 35 || b[1] !== 63) throw bad('This is not a Radiance .hdr picture.'); line(); let exposure = 1, size = null;
+  for (let n = 0; n < 200 && !size; n++) {
+    const s = line(); if (/^FORMAT=/.test(s) && !/32-bit_rle_rgbe/.test(s)) throw bad('Only RGB HDR pictures can be opened.'); if (/^EXPOSURE=/.test(s)) exposure *= +s.slice(9) || 1; size = /^-Y (\d+) \+X (\d+)$/.exec(s);
+    if (!size && /^[+-][XY] \d+ [+-][XY] \d+$/.test(s)) throw bad('This HDR picture is stored sideways or upside down. Save it again the usual way up.');
+  }
+  const H = size ? +size[1] : 0, W = size ? +size[2] : 0; if (!W || !H) throw bad('This HDR picture does not say how big it is.'); if (W * H > 1.4e8) throw new FuseError('too-big', 'This HDR picture is too big to open.'); if (b.length - at < H * 4) short();
+  const width = Math.min(W, most), height = width === W ? H : Math.max(1, Math.round(H * width / W)), data = new Float32Array(width * height * 3), row = new Uint8Array(W * 4), sum = new Float64Array(width * 3), wide = new Uint32Array(width), to = new Uint32Array(W);
+  for (let x = 0; x < width; x++) { const a = Math.floor(x * W / width), z = Math.floor((x + 1) * W / width); wide[x] = z - a; to.fill(x * 3, a, z); }
+  for (let y = 0, out = 0, rows = 0, t = performance.now(); y < H; y++) {
+    if (at + 4 > b.length) short();
+    if (W >= 8 && W < 32768 && b[at] === 2 && b[at + 1] === 2 && (b[at + 2] << 8 | b[at + 3]) === W) { // each of the four numbers by itself, in runs
+      at += 4; for (let c = 0; c < 4; c++) for (let x = 0; x < W;) { if (at >= b.length) short(); let n = b[at++]; if (n > 128) { n -= 128; if (x + n > W || at >= b.length) short(); const v = b[at++]; while (n--) row[x++ * 4 + c] = v; } else { if (!n || x + n > W || at + n > b.length) short(); while (n--) row[x++ * 4 + c] = b[at++]; } }
+    } else for (let x = 0, shift = 0; x < W;) { // plain dots, or the older kind of run
+      if (at + 4 > b.length) short(); if (x && b[at] === 1 && b[at + 1] === 1 && b[at + 2] === 1) { for (let n = b[at + 3] * 2 ** shift; n > 0 && x < W; n--, x++) row.copyWithin(x * 4, x * 4 - 4, x * 4); shift += 8; } else { for (let c = 0; c < 4; c++) row[x * 4 + c] = b[at + c]; x++; shift = 0; } at += 4;
+    }
+    for (let x = 0; x < W; x++) { const e = row[x * 4 + 3]; if (!e) continue; const k = 2 ** (e - 136) / exposure, o = to[x]; sum[o] += row[x * 4] * k; sum[o + 1] += row[x * 4 + 1] * k; sum[o + 2] += row[x * 4 + 2] * k; } rows++;
+    if (y + 1 === Math.floor((out + 1) * H / height)) { for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) data[(out * width + x) * 3 + c] = sum[x * 3 + c] / (wide[x] * rows); sum.fill(0); rows = 0; out++; }
+    if (performance.now() - t > 12) { await soon(); t = performance.now(); } // a big one takes a while: let the page breathe
+  }
+  return { width, height, data };
+}
 
 // ---- fog, and volumes inside closed meshes or boxes of dots. Row 0 of the table is the world's fog; each material with a volume has a row of its own.
 const three = (v, d = 0) => Array.isArray(v) && v.length === 3 ? v.map(x => Number.isFinite(+x) ? Math.max(0, +x) : d) : [d, d, d];
@@ -1246,7 +1288,7 @@ class Engine {
     const mt = this.flat.materials, w = s.world, c = s.camera, on = new Set, lamps = (s.lights || (this.ownLights.length ? this.ownLights : rig(w, this.flat.bounds))).filter(l => !l.stand), put = (v, ...n) => { if (v) n.forEach(k => on.add(k)); }, glow = mt.some(m => lum(m.emission) > 0), kinds = { sun: 'SUN', area: 'AREA', point: 'BALL', spot: 'BALL' };
     for (const l of lamps) put(kinds[l.type], kinds[l.type]); put((w.strength ?? 1) > 0 && !(w.type === 'colour' && w.colour && !w.colour.some(v => v > 0)), 'ENV'); put(glow, 'TRI', 'TREE'); this.nearLamps = lamps.filter(l => l.type !== 'sun').length; put(this.nearLamps > 1, 'TREE');
     for (const m of mt) { put(Object.values(m.tex).some(Boolean), 'PICS'); put(m.tex.normal, 'BUMP'); put(m.alphaMode !== 'OPAQUE', 'SEE'); put(m.transmission > 0, 'SEE', 'GLASS'); put(m.clearcoat > 0, 'COAT'); put(m.subsurface > 0, 'SKIN'); put(m.unlit, 'BARE'); }
-    put(mt.some(m => m.volume), 'SEE', 'FOG'); put(thick(volumeOf(w.fog)), 'FOG'); put(mt.some(m => m.grid), 'SMOKE'); put(mt.some(m => lum(m.sheen) > 0), 'SHEEN'); put(w.seen, 'SEEN'); put(s.split, 'PASS'); put(this.flat.parts.includes(1), 'HOLD'); put(this.flat.parts.includes(2), 'CATCH'); put(s.options.floor, 'FLOOR', 'SEE'); put(c.aperture > 0 || c.fStop && c.lens, 'LENS'); put(['equirect', 'fisheye'].includes(c.projection), 'PANO'); return [...on];
+    put(mt.some(m => m.volume), 'SEE', 'FOG'); put(thick(volumeOf(w.fog)), 'FOG'); put(mt.some(m => m.grid), 'SMOKE'); put(mt.some(m => lum(m.sheen) > 0), 'SHEEN'); put(w.seen, 'SEEN'); put(w.backgroundBlur > 0 && !w.seen, 'BLUR'); put(s.split, 'PASS'); put(this.flat.parts.includes(1), 'HOLD'); put(this.flat.parts.includes(2), 'CATCH'); put(s.options.floor, 'FLOOR', 'SEE'); put(c.aperture > 0 || c.fStop && c.lens, 'LENS'); put(['equirect', 'fisheye'].includes(c.projection), 'PANO'); return [...on];
   }
   // the same without what is slow to compile and can wait a moment
   lean(need) { const clear = this.flat.materials.some(m => m.alphaMode !== 'OPAQUE' || m.transmission > 0), many = this.nearLamps > 1; return need.filter(p => !HEAVY.includes(p) && (p !== 'SEE' || clear) && (p !== 'TREE' || many)); }
@@ -1265,7 +1307,7 @@ class Engine {
     const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); say('Preparing the model'); await soon(true); const flat = new Flat(model);
     return this.lock(async () => { stale(); this.check(); this.drop(); this.flat = flat; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
-  drop() { const m = this.m; if (m) this.g.free(m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
+  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
   upload() {
     const { g, gl, flat } = this, m = this.m = {}; m.vbo = g.hold('Buffer', gl.createBuffer(), flat.buf.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferData(gl.ARRAY_BUFFER, flat.buf, flat.model.animations.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     m.vao = this.layout(m.vbo); m.ibo = g.hold('Buffer', gl.createBuffer(), flat.idx.byteLength); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, flat.idx, gl.STATIC_DRAW); gl.bindVertexArray(null); flat.indexChanged = false;
@@ -1274,13 +1316,13 @@ class Engine {
   layout(vbo) { const { g, gl } = this, a = g.hold('VertexArray', gl.createVertexArray(), 0), S = STRIDE * 4; gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); const f = (i, n, o) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, S, o); }, u = (i, o) => { gl.enableVertexAttribArray(i); gl.vertexAttribIPointer(i, 1, gl.UNSIGNED_INT, S, o); }; f(0, 3, 0); u(1, 12); f(2, 2, 16); u(3, 24); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, S, 28); f(5, 2, 32); u(6, 40); u(7, 44); return a; }
   // all colour pictures go in one stack and all data pictures in another, so a whole model is one draw
   pictures() {
-    const { g, gl, flat, m } = this, kinds = { colours: { ifmt: gl.SRGB8_ALPHA8, keys: ['colour', 'emission'], list: [] }, data: { ifmt: gl.RGBA8, keys: ['rough', 'normal', 'occlusion'], list: [] } }; this.layers = new Map; this.dots = new Map; m.sizes = [1, 1];
+    const { g, gl, flat, m } = this, kinds = { colours: { ifmt: gl.SRGB8_ALPHA8, keys: ['colour', 'emission'], list: [] }, data: { ifmt: gl.RGBA8, keys: ['rough', 'normal', 'occlusion'], list: [] } }; this.layers = new Map; this.dots = new Map; m.sizes = [1, 1]; m.places = [];
     for (const k in kinds) { const q = kinds[k]; for (const mt of flat.materials) for (const s of q.keys) { const t = mt.tex[s]; if (!t || !flat.pictures[t.picture]) continue; const id = t.picture + (t.nearest ? 'n' : '') + (mt.atlas ? 'a' : ''); let i = q.list.findIndex(x => x.id === id); if (i < 0 && q.list.length < 256) i = q.list.push({ id, t, atlas: mt.atlas }) - 1; this.layers.set(t, i); } }
     const total = kinds.colours.list.length + kinds.data.list.length; Object.keys(kinds).forEach((k, ki) => {
       const q = kinds[k]; if (!q.list.length) return; let big = 1; for (const x of q.list) { const b = flat.pictures[x.t.picture].bitmap; big = Math.max(big, b.width, b.height); } let size = Math.min(this.opt.maxTextureSize, g.max, 1 << Math.ceil(Math.log2(big))); while (size > 64 && size * size * 4 * 4 / 3 * total > this.opt.textureBudgetMB * 1048576) size /= 2; if (size < big) flat.model.warnings.push(`${ki ? 'Data' : 'Colour'} pictures were shrunk from ${big} to ${size} dots to fit the limits set`);
       const levels = Math.log2(size) + 1, arr = m[k] = g.arr(size, size, q.list.length, q.ifmt, levels, gl.LINEAR), fb = g.hold('Framebuffer', gl.createFramebuffer(), 0); m.sizes[ki] = size; if (g.aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(g.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
       q.list.forEach((x, i) => { const b = flat.pictures[x.t.picture].bitmap, w = b.width, h = b.height, lv = Math.floor(Math.log2(Math.max(w, h))) + 1, t = g.tex2(w, h, q.ifmt, gl.RGBA, gl.UNSIGNED_BYTE, null, x.t.nearest ? gl.NEAREST : gl.LINEAR, lv); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); if (b.data && !b.close) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b.data); else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, b); if (lv > 1) gl.generateMipmap(gl.TEXTURE_2D);
-        const as = !x.atlas ? null : w <= size && h <= size ? [w, h] : [Math.max(1, Math.round(w * size / Math.max(w, h))), Math.max(1, Math.round(h * size / Math.max(w, h)))]; if (as) this.dots.set(k + i, as); g.flat(fb, ...(as || [size, size])); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, arr, 0, i); /* an atlas keeps its own dots, in the corner */ const p = g.use('resize'); g.set(p, { uC: t, uLod: as && as[0] === w ? 0 : Math.max(0, Math.log2(Math.max(w, h) / size)) }); g.tri(); g.free(t); });
+        const as = !x.atlas ? null : w <= size && h <= size ? [w, h] : [Math.max(1, Math.round(w * size / Math.max(w, h))), Math.max(1, Math.round(h * size / Math.max(w, h)))]; if (as) this.dots.set(k + i, as); m.places.push({ kind: k, layer: i, picture: x.t.picture, nearest: x.t.nearest, as, ifmt: q.ifmt, tex: null }); g.flat(fb, ...(as || [size, size])); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, arr, 0, i); /* an atlas keeps its own dots, in the corner */ const p = g.use('resize'); g.set(p, { uC: t, uLod: as && as[0] === w ? 0 : Math.max(0, Math.log2(Math.max(w, h) / size)) }); g.tri(); g.free(t); });
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, arr); if (levels > 1) gl.generateMipmap(gl.TEXTURE_2D_ARRAY); g.free(fb);
     });
   }
@@ -1304,8 +1346,13 @@ class Engine {
   setMode(mode) { if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); if (this.mode === mode) return; this.mode = mode; this.touch(); this.emit('mode', { mode }); }
   setCamera(c) { const next = { ...c }; if (!next.matrix && !next.position) { Object.assign(next, { ...this.camera, ...c }); } else if (next.fovY == null && next.lens == null && !next.projectionMatrix) next.fovY = this.camera.fovY || .69; this.camera = next; this.moved = performance.now(); this.touch(); this.emit('camera', next); }
   getCamera() { return { ...this.camera }; }
-  setLights(l) { this.lights = l && l.map(x => ({ ...x })); this.touch(); }
-  setWorld(w) { this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null, ...w }; if (!WORLDS.includes(this.world.type)) throw new FuseError('unsupported', `There is no world called ${this.world.type}.`); this.touch(); }
+  setLights(l) { this.lights = l && l.map(x => ({ ...checkLight(x) })); this.touch(); }
+  setWorld(w) { this.world = checkWorld({ type: 'studio', strength: 1, rotation: 0, visible: false, background: null, ...w }); this.touch(); }
+  // a Radiance .hdr picture, ready to go into setWorld. source: an address, a File or Blob, or the bytes
+  async loadWorld(source, { maxWidth } = {}) {
+    if (maxWidth != null && !(maxWidth >= 1)) throw new FuseError('unsupported', 'maxWidth is a number of dots, 1 or more.'); let d = source; if (typeof d === 'string' || typeof URL !== 'undefined' && d instanceof URL) { const r = await fetch(d); if (!r.ok) throw bad(`The picture could not be fetched (${r.status}).`); d = await r.arrayBuffer(); }
+    if (typeof Blob !== 'undefined' && d instanceof Blob) d = await d.arrayBuffer(); if (!(d instanceof ArrayBuffer || ArrayBuffer.isView(d))) throw bad('There is no picture to open.'); return readHdr(bytes(d), Math.min(Math.floor(maxWidth ?? Infinity), this.g.max));
+  }
   setOptions(o) { if (o && 'steady' in o) this.pace.reset(); this.options = mergeOptions(this.options, o); this.touch(); }
   frame() { if (!this.flat) return; const own = this.flat.model.view && this.flat.model.view.camera; if (own) { const a = this.canvas.width / Math.max(1, this.canvas.height); this.camera = { ...own, fovY: 2 * Math.atan(Math.tan((own.fovY || .69) / 2) * Math.max(1, 1.25 / a)) }; this.touch(); this.emit('camera', this.camera); return; } const { centre: C, radius: R } = this.flat.bounds, a = this.canvas.width / Math.max(1, this.canvas.height), f = this.camera.fovY || .69, t = Math.tan(f / 2), dir = V.norm([.62, .42, 1]), X = V.norm(V.cross([0, 1, 0], dir)), Y = V.cross(dir, X), { min, max } = this.flat.bounds; let d = R * .5; for (let i = 0; i < 8; i++) { const p = V.sub([i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]], C), z = V.dot(p, dir); d = Math.max(d, z + Math.abs(V.dot(p, X)) / (t * a) * 1.08, z + Math.abs(V.dot(p, Y)) / t * 1.14); } this.camera = { position: V.add(C, V.mul(dir, d)), target: C, fovY: f }; this.touch(); this.emit('camera', this.camera); }
   play(i = this.anim.index) { if (!this.info || !this.info.animations[i]) return; this.anim = { index: i, time: this.anim.index === i ? this.anim.time : 0, playing: true, last: performance.now() }; this.touch(); } pause() { this.anim.playing = false; this.touch(); }
@@ -1336,12 +1383,12 @@ class Engine {
     const traced = s.mode === 'rendered', from = s.lights || (this.ownLights.length ? this.ownLights : null), quick = from && this.lightKey && this.lightWas; if (!(quick && quick[0] === from && quick[1] === traced && quick[2] === w.strength && quick[3] === String(w.colour) && quick[4] === this.treeAt && quick[5] === this.geometry)) {
       const all0 = from || rig(w, b), raw = traced ? all0.filter(l => !l.stand) : all0; this.soft = raw.some(l => l.stand) ? .6 : 1; const key = JSON.stringify([traced, raw, w.strength, w.colour, b.centre, b.radius, this.treeAt]); if (key !== this.lightKey) {
         this.lightKey = key; let list = raw.slice(0, 4096).map(plainLight); if (traced) list = [...list.filter(l => l.type === 0), ...list.filter(l => l.type !== 0)]; else if (list.length > 16) list = list.map(l => [l, strengthAt(l, b.centre, b.radius)]).sort((x, y) => y[1] - x[1]).slice(0, 16).map(x => x[0]); this.lamps = list;
-        const col = w.type === 'colour' ? w.colour || [.05, .05, .05] : w.colour || [1, 1, 1], k = this.envK = V.mul(col, w.strength ?? 1); this.suns = list.filter(l => l.type === 0).length; let mark = [];
+        const k = this.envK = V.mul(worldColour(w), w.strength ?? 1); this.suns = list.filter(l => l.type === 0).length; let mark = [];
         if (traced) { const near = list.slice(this.suns), glow = this.m.glow && this.treeAt === this.geometry ? this.m.glow : lightTree([], [], []), pw = lum(this.sky.mean.map((v, i) => v * k[i])) * Math.PI, ps = list.slice(0, this.suns).map(l => lum(l.rgb)), pt = near.reduce((a, l) => a + strengthAt(l, b.centre, b.radius), 0) + glow.w / (b.radius * b.radius) * 1.5, all = pw + pt + ps.reduce((a, x) => a + x, 0), part = x => x > 0 ? Math.max(.06, x / all) : 0, W = part(pw), N = part(pt), S = ps.map(part), sum = W + N + S.reduce((p, x) => p + x, 0) || 1;
           const tree = lightTree(near.flatMap(l => l.at), near.map(lampReach), near.map(lampPower)); for (let i = 0, n = Math.max(0, near.length > 1 ? near.length - 1 : near.length); i < n; i++) for (const j of [10, 11]) if (tree.nodes[i * 12 + j] < 0) tree.nodes[i * 12 + j] -= this.suns; mark = [...S.map(x => x / sum), ...Array.from(tree.way, v => v * 2)]; this.share = [W / sum, N / sum, 0, 0]; g.free(this.m.emit); this.m.emit = g.table(joinTrees(tree, glow)); }
         const T = lightTable(list, mark); g.free(this.lightTex); this.lightTex = g.tex2(6, Math.max(1, list.length), gl.RGBA32F, gl.RGBA, gl.FLOAT, T); this.shadowKey = null; }
       this.lightWas = [from, traced, w.strength, String(w.colour), this.treeAt, this.geometry]; }
-    const r = w.rotation || 0; return { uEnv: this.sky.env, uEnvK: this.envK, uEnvT: [Math.cos(r), Math.sin(r)], uLights: this.lightTex, uLightN: this.lamps.length, uSuns: this.suns };
+    const r = w.rotation || 0; return { uEnv: this.sky.env, uEnvK: this.envK, uSky: skyOf(w), uEnvT: [Math.cos(r), Math.sin(r)], uLights: this.lightTex, uLightN: this.lamps.length, uSuns: this.suns };
   }
   // the parts of the model this view can see, as runs of corners: [from, count, from, count ...]
   inParts(VP) { const { m, flat } = this; if (flat.idx.length < CULL_FROM) return null; const q = m.parts ||= partsIn(flat), see = edgesOf(VP), out = [], lo = [0, 0, 0], hi = [0, 0, 0], B = q.box; for (let p = 0; p < q.n; p++) { for (let k = 0; k < 3; k++) { lo[k] = B[p * 6 + k]; hi[k] = B[p * 6 + 3 + k]; } if (!q.moves[p] && !see(lo, hi)) continue; const at = p * RUN, n = Math.min(RUN, flat.idx.length - at), e = out.length; if (e && out[e - 2] + out[e - 1] === at) out[e - 1] += n; else out.push(at, n); } return out; }
@@ -1408,7 +1455,7 @@ class Engine {
   clearTrace(T) { const gl = this.gl; gl.disable(gl.SCISSOR_TEST); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); for (const f of [...T.fb, ...(T.xf || [])]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); } T.k = [0, 0]; T.side = 0; T.gn = 0; T.n = 0; T.row = 0; }
   // the camera's own sky, and how much a cloth surface sends back (nought to one across, roughness up)
   extras(s) {
-    const { g, gl } = this, v = s.world.seen, out = { uSeen: null, uSheen: null, uVols: null, uGrid: null }; if (v) { if (this.seenOf !== v.data) { if (!(v.width > 0 && v.height > 0) || ![3, 4].includes(v.data.length / v.width / v.height)) throw new FuseError('unsupported', 'The sky picture for the camera has the wrong number of dots.'); const p = worldPicture({ type: 'equirect', ...v }); g.free(this.seenT); this.seenT = g.tex2(p.w, p.h, gl.RGBA16F, gl.RGBA, gl.FLOAT, p.a, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); this.seenOf = v.data; } out.uSeen = this.seenT; }
+    const { g, gl } = this, v = s.world.seen, out = { uSeen: null, uSheen: null, uVols: null, uGrid: null }; if (v) { if (this.seenOf !== picId(v)) { if (!dotsIn(v)) throw new FuseError('unsupported', 'The sky picture for the camera has the wrong number of dots.'); const p = worldPicture({ type: 'equirect', ...v }); g.free(this.seenT); this.seenT = g.tex2(p.w, p.h, gl.RGBA16F, gl.RGBA, gl.FLOAT, p.a, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); this.seenOf = picId(v); } out.uSeen = this.seenT; }
     if (this.flat.materials.some(m => lum(m.sheen) > 0)) { if (!this.sheenT) { const N = 32, T = new Float32Array(N * N * 4); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) T[(y * N + x) * 4] = clothBack(((x + .5) / N) ** 2, (y + .5) / N); this.sheenT = g.tex2(N, N, gl.RGBA16F, gl.RGBA, gl.FLOAT, T, gl.LINEAR); } out.uSheen = this.sheenT; } return out;
   }
   // fog and smoke: their table, their dots, and which of them the camera is inside
@@ -1470,7 +1517,7 @@ class Engine {
   render(set = {}) { return this.lock(async () => { this.busy = true; try { this.settle(); return await this.renderNow(set); } finally { this.busy = false; this.catchUp(); } }); }
   async renderNow(set) {
     this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); const w = Math.round(set.width || this.canvas.width), h = Math.round(set.height || this.canvas.height), mode = set.mode || this.mode, t0 = performance.now(), float = set.output === 'float'; if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); if (!(w > 0 && h > 0) || w > 16384 || h > 16384) throw new FuseError('too-big', 'Choose a size between 1 and 16384 dots.'); if (mode !== 'rendered' && Math.max(w, h) > this.g.maxRb) throw new FuseError('too-big', `This graphics card can only draw this mode up to ${this.g.maxRb} dots.`);
-    const world = set.world ? { type: 'studio', strength: 1, rotation: 0, ...set.world } : { ...this.world, visible: this.world.visible }; if (!WORLDS.includes(world.type)) throw new FuseError('unsupported', `There is no world called ${world.type}.`); const options = mergeOptions(this.options, { grid: false, ...set }), raw = float && (mode === 'preview' || mode === 'rendered'); if (float && !raw) options.view = 'standard';
+    const world = set.world ? { type: 'studio', strength: 1, rotation: 0, ...set.world } : { ...this.world, visible: this.world.visible }; checkWorld(world); const options = mergeOptions(this.options, { grid: false, ...set }), raw = float && (mode === 'preview' || mode === 'rendered'); if (float && !raw) options.view = 'standard';
     const s = { mode, options, camera: { ...(set.camera || this.camera) }, lights: set.lights !== undefined ? set.lights && set.lights.map(x => ({ ...x })) : this.lights, world, back: this.backOf(world, set.transparent, mode), seed: set.seed || 1, linear: raw, split: (set.passes || []).some(n => LIGHT[n] || / *Colour$/.test(n)) }, want = Math.max(1, Math.round(set.samples ?? (mode === 'rendered' ? options.samples : 16))), stop = () => { if (set.signal && set.signal.aborted) throw new FuseError('abort', 'The picture was stopped.'); this.check(); };
     const before = this.poseAt, anim = this.anim; if (set.time != null) this.pose(set.animation || 0, set.time); let last = performance.now(); const every = set.pictureEvery || 1000, say = (n, frac) => { if (set.onProgress) set.onProgress({ samples: n, of: want, fraction: frac, ms: performance.now() - t0 }); };
     const finish = (px, n) => ({ width: w, height: h, data: this.tidy(px, w, h, float, raw, !!set.flip), samples: n, ms: performance.now() - t0, mode, stats: { card: this.g.card, triangles: this.flat.triangles, gpuBytes: this.g.bytes, shaderMs: (s.prog && this.g.progs[s.prog.trace] || {}).ms } }), done = async r => { if (set.passes && set.passes.length) { r.passes = await this.passes(set.passes, s, w, h, !!set.flip, stop, mode === 'rendered' ? want : 64); r.ms = performance.now() - t0; } return r; }; try {
@@ -1526,7 +1573,7 @@ class Engine {
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.8.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.9.0', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }
@@ -1542,7 +1589,7 @@ const numbers = (a, what, each, many) => {
   let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 0; if (s !== 0) throw unsure(`${what} holds something that is not a number, at ${Array.from(a).findIndex(v => !Number.isFinite(v))}.`); return a;
 };
 // a node or a mesh by its place in the file, or by the first with that name
-const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x.name === target); if (!list[i]) throw unsure(`There is no ${what} called ${target}.`); return i; };
+const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x && x.name === target); if (!list[i]) throw unsure(`There is no ${what} called ${target}.`); return i; };
 
 // What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
 function checkMesh(p, d) {
@@ -1724,6 +1771,42 @@ Object.assign(Flat.prototype, {
   relay(p) {
     const { f, idx, items } = this, was = items.map(it => [it.v, it.i]); let nv = 0, ni = 0; for (const it of items) { it.v = nv; it.i = ni; it.n = it.prim.pos.length / 3; it.count = it.prim.idx.length; nv += it.n; ni += it.count; } this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); const U = this.u = new Uint32Array(this.buf), u = new Uint32Array(f.buffer), I = this.idx = new Uint32Array(ni);
     items.forEach((it, k) => { if (it.prim === p) { this.join(it); this.dress(it); return; } const [v, i] = was[k], by = it.v - v; U.set(u.subarray(v * STRIDE, (v + it.n) * STRIDE), it.v * STRIDE); for (let j = 0; j < it.count; j++) I[it.i + j] = idx[i + j] + by; }); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
+  }
+});
+
+// ---- for editors: paint on a picture of the loaded model
+// The part of a copy that a patch of the picture can show in. The copy is w by h dots; lod is how far down the picture it reads, and each step down reads twice as far to the sides.
+function reachOf(r, W, H, w, h, lod) { const m = 2 ** (Math.ceil(lod) + 1) + 1, x = clamp(Math.floor((r.x - m) * w / W) - 1, 0, w), y = clamp(Math.floor((r.y - m) * h / H) - 1, 0, h); return [x, y, clamp(Math.ceil((r.x + r.width + m) * w / W) + 1, 0, w) - x, clamp(Math.ceil((r.y + r.height + m) * h / H) + 1, 0, h) - y]; }
+function checkPatch({ width: W, height: H }, pixels, rect) {
+  const own = pixels && pixels.data && pixels.width > 0 ? pixels : null, data = own ? own.data : pixels, q = rect || {}, x = q.x ?? 0, y = q.y ?? 0, width = q.width ?? (own ? own.width : W - x), height = q.height ?? (own ? own.height : H - y);
+  if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) throw unsure('pixels must be a Uint8Array or Uint8ClampedArray with four numbers for each dot, or an ImageData.');
+  if (![x, y, width, height].every(Number.isInteger) || x < 0 || y < 0 || width < 1 || height < 1 || x + width > W || y + height > H) throw unsure(`That patch is outside the picture, which is ${W} by ${H} dots.`);
+  if (own && (own.width !== width || own.height !== height)) throw unsure(`The pixels are ${own.width} by ${own.height} dots, and the patch is ${width} by ${height}.`); if (data.length !== width * height * 4) throw unsure(`A patch of ${width} by ${height} dots needs ${width * height * 4} numbers, not ${data.length}.`); return { x, y, width, height, data };
+}
+Object.assign(Engine.prototype, {
+  updateTexture(target, pixels, rect) {
+    if (this.dead || !this.flat) return this.edit(() => { }); const all = this.flat.pictures, i = findIn(all, target, 'picture'), p = checkPatch(all[i].bitmap, pixels, rect); this.edit(() => this.paint(i, p), () => { p.data = p.data.slice(); });
+  },
+  paint(i, r) {
+    const { flat, m } = this; if (!flat.pictures[i].own) { // the first edit takes a copy, kept in plain memory: the card may lose its own, and the list may be shared
+      const was = flat.pictures[i], b = was.bitmap, data = this.dotsOf(b); flat.pictures = flat.pictures.slice(); flat.pictures[i] = { ...was, bitmap: { width: b.width, height: b.height, data }, own: true }; if (b.close) b.close(); }
+    const b = flat.pictures[i].bitmap; for (let y = 0, w = r.width * 4; y < r.height; y++) b.data.set(r.data.subarray(y * w, (y + 1) * w), ((r.y + y) * b.width + r.x) * 4);
+    if (this.onCard) for (const q of m.places) if (q.picture === i) this.repaint(q, b, r); this.shadowKey = null; /* a cut-out may have changed shape */ this.touch();
+  },
+  dotsOf(b) {
+    const { width: w, height: h } = b; if (b.data && !b.close) return new Uint8ClampedArray(b.data); const { g, gl } = this;
+    if (this.onCard) { this.plainDots(); const t = g.tex2(w, h, gl.RGBA8, 0, 0, null), out = new Uint8Array(w * h * 4); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, b); const fb = g.fbo([t]); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out); g.free(fb, t); return new Uint8ClampedArray(out.buffer); }
+    const c = blankCanvas(); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(b, 0, 0); return x.getImageData(0, 0, w, h).data; // no card just now
+  },
+  plainDots() { const { gl } = this; gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); },
+  // Send the patch, make the same square and the same smaller sizes that opening the model does, and put only what changed into the picture's place in the stack. The first time, the whole picture.
+  repaint(q, { width: W, height: H, data }, r) {
+    const { g, gl, m } = this, stack = m[q.kind], size = m.sizes[q.kind === 'colours' ? 0 : 1], big = Math.max(W, H), lod = q.as && q.as[0] === W ? 0 : Math.max(0, Math.log2(big / size)), exact = !q.as && W === size && H === size, steps = Math.floor(Math.log2(size)) + 1;
+    if (!q.tex) { q.tex = g.tex2(W, H, q.ifmt, 0, 0, null, q.nearest ? gl.NEAREST : gl.LINEAR, Math.floor(Math.log2(big)) + 1); q.square = q.as ? null : exact ? q.tex : g.tex2(size, size, q.ifmt, 0, 0, null, gl.LINEAR, steps); r = { x: 0, y: 0, width: W, height: H }; }
+    this.plainDots(); gl.bindTexture(gl.TEXTURE_2D, q.tex); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, W); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, r.x); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, r.y); gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, r.width, r.height, gl.RGBA, gl.UNSIGNED_BYTE, data); for (const k of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_ROWS]) gl.pixelStorei(k, 0); if (lod > 0 || exact) gl.generateMipmap(gl.TEXTURE_2D);
+    const fb = g.hold('Framebuffer', gl.createFramebuffer(), 0), [w, h] = q.as || [size, size], at = reachOf(r, W, H, w, h, lod);
+    if (!exact) { const p = g.use('resize'); g.flat(fb, w, h); if (q.as) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, stack, 0, q.layer); else gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, q.square, 0); g.set(p, { uC: q.tex, uLod: lod }); gl.enable(gl.SCISSOR_TEST); gl.scissor(...at); g.tri(); gl.disable(gl.SCISSOR_TEST); if (!q.as) { gl.bindTexture(gl.TEXTURE_2D, q.square); gl.generateMipmap(gl.TEXTURE_2D); } }
+    if (!q.as) { const c = { x: at[0], y: at[1], width: at[2], height: at[3] }; gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stack); for (let k = 0; k < steps; k++) { const n = Math.max(1, size >> k), [x, y, a, b] = k ? reachOf(c, size, size, n, n, k) : at; gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, q.square, k); gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, k, x, y, q.layer, x, y, a, b); } } g.free(fb);
   }
 });
 

@@ -1,4 +1,4 @@
-# Fuse Engine API, version 0.8.0
+# Fuse Engine API, version 0.9.0
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
@@ -84,6 +84,8 @@ the picture, so it is an ellipse unless the picture is square, as in Cycles, and
 - `point`, `spot`: `power` in watts (intensity = power / 4π, as Blender) or `intensity` (per steradian); `radius`. Spot: `angle` (full cone), `blend` (0 to 1).
 - `sun`: `strength` (W/m²), `angle` (full width).
 - `area`: `power` in watts (radiance = power / (π × area)) or `radiance`; `width`, `height`, `shape: 'rect' | 'disc'`.
+- `range` in metres (point, spot and area, 0.9.0 and newer) makes the light fade away to nothing at that distance, by the glTF rule. It is measured from the middle of the lamp. Without it the light goes on for ever, getting weaker. A range written in a glTF file is not used.
+- `visible: false` may be given and changes nothing. No lamp is in the picture by itself in any mode, only the light it gives, though in Rendered a lamp with a size still shows in a mirror and through glass.
 - `shadow: false` turns its shadow off. Up to 4,096 lights. Rendered uses them all, choosing by power and distance; the other modes draw the 16 strongest.
 Glowing triangles are sampled in the same way, so a room lit only by panels settles as fast as one lit by lamps.
 
@@ -98,8 +100,22 @@ Add `visible: true` to see it behind the model in the live view. The same settin
 
     engine.setWorld({ type: 'clouds', visible: true, cover: 0.6, sun: [0.8, 0.15, -0.5] });
 
-`seen: { data, width, height }` is a second sky picture, in the same form as `equirect`, that only the camera sees (straight on or through clear glass), while the world above gives the light. Finished as it is: `strength` is not applied to it, `rotation` is.
+An `equirect` picture is worked through once, when it is first drawn, which takes a moment for a big one. The engine knows it again by its `data`, the very same list. Give it an `id` as well (0.9.0 and newer), such as `id: 'hall'`, and it is known by that, so a new copy of the same dots is not worked through again. Change the `id` when the picture changes. Only the picture in use is kept, not the ones before it.
+`backgroundStrength` and `backgroundBlur` (0.9.0 and newer) change how the world looks behind the model, and leave the light it gives alone. `backgroundStrength` takes the place of `strength` there, so 0 is black, and without it the two are the same. `backgroundBlur` goes from 0 (sharp) to 1 (only broad patches of colour).
+They work in every mode. Reflections, and what is seen through glass, still show the world as it lights the model. They do nothing to a flat `background` or to `seen`.
+
+    engine.setWorld({ type: 'sky', visible: true, strength: 1, backgroundStrength: 0.4, backgroundBlur: 0.3 });
+
+`seen: { data, width, height }` is a second sky picture, in the same form as `equirect`, that only the camera sees (straight on or through clear glass), while the world above gives the light. Finished as it is: `strength` is not applied to it, `rotation` is. It may have an `id` too.
 `fog: { scatter: [r,g,b], absorb: [r,g,b], anisotropy, emission: [r,g,b] }` fills the whole world with fog. See "Fog and smoke".
+
+### `await engine.loadWorld(source, { maxWidth }?)` -> `{ width, height, data }`
+
+New in 0.9.0. Reads a Radiance `.hdr` picture, the usual kind for photographs that light a scene. `source` is an address, a File or Blob, or the bytes. What comes back goes straight into `setWorld`; it is not used until you do that.
+`maxWidth` makes a wider picture smaller by averaging, so a small bright sun keeps all its light. It is never made wider than the graphics card can take. 2048 is plenty for lighting; a sharp backdrop wants more. OpenEXR files, and pictures stored sideways or upside down, are refused with a `FuseError`.
+
+    const picture = await engine.loadWorld('hall.hdr', { maxWidth: 2048 });
+    engine.setWorld({ type: 'equirect', ...picture, id: 'hall.hdr', visible: true });
 
 ### Fog and smoke
 One form everywhere, in linear light per metre: `{ scatter, absorb, anisotropy, emission }`. `scatter` is light turned aside, `absorb` is light lost, `anisotropy` runs from -1 (back) to 1 (onwards), `emission` is light given off. Only Rendered draws it; the other styles leave it out.
@@ -181,7 +197,17 @@ A mesh or a node is named by its number in the file, from 0, or by its name (the
 
 **`engine.setVisible(target, on)`** hides or shows a node and everything under it, in every mode. A hidden model still counts in `facts().bounds`, so the light and the floor do not jump. A hidden lamp gives no light.
 
-Rendered needs its search tree after an edit. It is built once the edits have stopped for a quarter of a second, and Preview is shown until then. `render()` does not wait for that. In Wireframe, edges are looked for again when the edits stop. The bounds follow an edit, but the camera does not: call `frame()`.
+**`engine.updateTexture(target, pixels, rect?)`** (0.9.0 and newer) paints on a picture of the model, for every material that uses it. `target` is the picture's number in the file, from 0, or its name. In a glTF that is a place in `images`, not in `textures`.
+
+- `rect` is `{ x, y, width, height }` in the picture's own dots, from its top left corner. Without it the whole picture is replaced. The picture cannot change size.
+- `pixels` is a Uint8Array or Uint8ClampedArray, four numbers for each dot, top row first and not multiplied by alpha. It may also be an ImageData, which brings its own width and height, so `rect` can be just `{ x, y }`. They are copied.
+- Colours are as in the picture file (sRGB). For a normal or roughness picture they are the plain numbers.
+- The first touch on a picture takes longer, as the engine makes a copy to work on, in memory and on the card. After that only the patch is sent. It does not need the search tree again, so Rendered starts over at once.
+
+    const ink = paint.getContext('2d').getImageData(x, y, 64, 64);
+    engine.updateTexture('Skin', ink, { x, y });
+
+Rendered needs its search tree after an edit of the shape. It is built once the edits have stopped for a quarter of a second, and Preview is shown until then. `render()` does not wait for that. In Wireframe, edges are looked for again when the edits stop. The bounds follow an edit, but the camera does not: call `frame()`.
 
 ### Finding things: `pick`, `project`, `unproject`
 `x` and `y` are CSS pixels from the top left corner of the canvas, so `event.offsetX` and `offsetY` will do.

@@ -47,4 +47,4 @@ class GL {
 // a posted message comes round far sooner than Windows' 15 ms timer
 let chan = null; const waiting = [];
 const soon = slow => new Promise(k => { if (slow || typeof MessageChannel === 'undefined') { setTimeout(k, 1); return; } if (!chan) { chan = new MessageChannel; chan.port1.onmessage = () => { const f = waiting.shift(); if (f) f(); }; } waiting.push(k); chan.port2.postMessage(0); });
-const PROGRAMS = { shade: [DRAW_VS, SHADE_FS], geo: [DRAW_VS, GEO_FS], shadow: [DRAW_VS, SHADOW_FS], line: [DRAW_VS, LINE_FS], join: [FULL, JOIN_FS], copy: [FULL, COPY_FS], resize: [FULL, RESIZE_FS], spec: [FULL, SPEC_FS], trace: [FULL, TRACE_FS], guide: [FULL, GUIDE_FS], clean0: [FULL, CLEAN0_FS], clean: [FULL, CLEAN_FS], show: [FULL, SHOW_FS] };
+const PROGRAMS = { shade: [DRAW_VS, SHADE_FS], geo: [DRAW_VS, GEO_FS], shadow: [DRAW_VS, SHADOW_FS], line: [DRAW_VS, LINE_FS], join: [FULL, JOIN_FS], copy: [FULL, COPY_FS], resize: [FULL, RESIZE_FS], spec: [FULL, SPEC_FS], trace: [FULL, TRACE_FS], guide: [FULL, GUIDE_FS], clean0: [FULL, CLEAN0_FS], clean: [FULL, CLEAN_FS], show: [FULL, SHOW_FS], over: [OVER_VS, OVER_FS] };

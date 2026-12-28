@@ -1,4 +1,4 @@
-// Fuse Engine 0.7.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Engine 0.8.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // ---- small maths. Matrices are 16 numbers, column-major. Y is up, metres, right-handed, as in glTF.
@@ -669,41 +669,51 @@ class Flat {
   constructor(model) {
     this.model = model; const mats = this.materials = model.materials.slice(), items = this.items = []; let nv = 0, ni = 0, fallback = -1;
     const visit = i => { const n = model.nodes[i]; if (!n || n.seen) return; n.seen = true; if (n.mesh >= 0 && model.meshes[n.mesh]) for (let p of model.meshes[n.mesh].prims) {
-      if (!p.nrm) { const f = p.joints || p.targets.length ? { ...p, nrm: normalsFor(p.pos, p.idx) } : facet(p); Object.assign(p, f); } if (p.material < 0 || !mats[p.material]) { if (fallback < 0) { fallback = mats.length; mats.push({ ...MATERIAL(), name: 'Plain', colour: [.8, .8, .8, 1] }); } p.material = fallback; }
+      if (!p.nrm) { const f = p.joints || p.targets.length ? { ...p, nrm: normalsFor(p.pos, p.idx) } : { ...facet(p), from: p.idx, given: p.pos.length / 3 }; Object.assign(p, f); } if (p.material < 0 || !mats[p.material]) { if (fallback < 0) { fallback = mats.length; mats.push({ ...MATERIAL(), name: 'Plain', colour: [.8, .8, .8, 1] }); } p.material = fallback; }
       if (p.uv && !p.tan && mats[p.material].tex.normal && !mats[p.material].objectNormals) p.tan = tangentsFor(p); const q = mats[p.material]; items.push({ node: i, prim: p, count: p.idx.length, material: p.material, object: items.length, name: n.name, clear: q.alphaMode === 'BLEND' || q.transmission > 0 }); } n.children.forEach(visit); };
     // each volume used gets a row in the volume table, and so a bit that says a ray is inside it
-    model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); items.sort((a, b) => a.clear - b.clear); for (const it of items) { it.v = nv; it.i = ni; nv += it.prim.pos.length / 3; ni += it.count; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
+    model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); items.sort((a, b) => a.clear - b.clear); for (const it of items) { it.v = nv; it.i = ni; nv += it.n = it.prim.pos.length / 3; ni += it.count; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
     if (!ni) throw bad('There are no surfaces in this file to show.');
     this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); this.u = new Uint32Array(this.buf); this.idx = new Uint32Array(ni);
-    for (const it of items) { const { prim: p, v } = it, n = p.pos.length / 3, { f, u } = this; for (let k = 0; k < it.count; k++) this.idx[it.i + k] = p.idx[k] + v; for (let k = 0; k < n; k++) { const o = (v + k) * STRIDE; if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; } if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; } let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; } u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object; } }
+    for (const it of items) { this.join(it); this.dress(it); }
     this.parts = []; for (const it of items) this.parts[it.object] = model.nodes[it.node].part || 0;
     // which nodes can move
     const mv = new Set; for (const a of model.animations) for (const t of a.tracks) mv.add(t.node); const moves = i => { for (let k = i; k >= 0; k = model.nodes[k].parent) if (mv.has(k)) return true; return false; };
     for (const it of items) { const s = model.nodes[it.node].skin; it.moves = moves(it.node) || s >= 0 && model.skins[s] && model.skins[s].joints.some(moves); }
     this.pose(null); this.pictures = model.pictures;
   }
-  // put every node where it belongs at one moment, then work out world places. Returns what changed, in corners.
-  pose(anim, time = 0) {
-    const N = this.model.nodes, L = N.map(n => ({ t: n.t, r: n.r, s: n.s, m: n.m, w: n.w })); if (anim) for (const tr of anim.tracks) { const l = L[tr.node]; if (!l) continue; const v = sample(tr, time); if (tr.path === 'translation') l.t = v; else if (tr.path === 'rotation') l.r = v; else if (tr.path === 'scale') l.s = v; else l.w = v; if (tr.path !== 'weights') l.m = null; }
-    const W = this.world = new Array(N.length), get = i => W[i] || (W[i] = (l => N[i].parent >= 0 ? M.mul(get(N[i].parent), l) : l)(L[i].m || M.trs(L[i].t, L[i].r, L[i].s))); N.forEach((_, i) => get(i));
-    const all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (all || it.moves) { this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true;
-    const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
-    return { from, to };
+  // the corner numbers of one object; a hidden one keeps its room in the list, with every triangle shrunk to nothing, so no mode has to know about it
+  join(it) { const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
+  // everything about an object's corners that does not move; only: a list of them, or all
+  dress(it, only) {
+    const p = it.prim, { f, u } = this, n = only ? only.length : p.pos.length / 3; for (let q = 0; q < n; q++) { const k = only ? only[q] : q, o = (it.v + k) * STRIDE; if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; } if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; } let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; } u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object; }
   }
-  place(it, W, weights) {
+  // put every node where it belongs at one moment. Returns each node's own settings.
+  stand(anim, time) {
+    const N = this.model.nodes, L = N.map(n => ({ t: n.t, r: n.r, s: n.s, m: n.m, w: n.w })); if (anim) for (const tr of anim.tracks) { const l = L[tr.node]; if (!l) continue; const v = sample(tr, time); if (tr.path === 'translation') l.t = v; else if (tr.path === 'rotation') l.r = v; else if (tr.path === 'scale') l.s = v; else l.w = v; if (tr.path !== 'weights') l.m = null; }
+    const W = this.world = new Array(N.length), get = i => W[i] || (W[i] = (l => N[i].parent >= 0 ? M.mul(get(N[i].parent), l) : l)(L[i].m || M.trs(L[i].t, L[i].r, L[i].s))); N.forEach((_, i) => get(i)); this.last = [anim, time]; return L;
+  }
+  // then work out world places. Returns what changed, in corners. only: a set of objects, or whatever the animations can move
+  pose(anim, time = 0, only) {
+    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
+  }
+  measure() {
+    const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
+  }
+  place(it, W, weights, only) {
     const p = it.prim, n = p.pos.length / 3, { f, u } = this, sk = this.model.nodes[it.node].skin >= 0 && p.joints && p.weights ? this.model.skins[this.model.nodes[it.node].skin] : null, mw = p.targets.length ? weights || this.model.meshes[this.model.nodes[it.node].mesh].weights || [] : [], lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; let m = W[it.node], J = null;
     if (sk) { J = sk.joints.map((j, k) => sk.inverse ? M.mul(W[j], sk.inverse.subarray(k * 16, k * 16 + 16)) : W[j]); m = new Array(16).fill(0); } const flip = !sk && M.det3(m) < 0; if (flip !== !!it.flipped) { it.flipped = flip; for (let k = it.i; k < it.i + it.count; k += 3) { const t = this.idx[k + 1]; this.idx[k + 1] = this.idx[k + 2]; this.idx[k + 2] = t; } this.indexChanged = true; }
     // normals go by the cofactors, so uneven scaling stays right
     let c; const cof = () => { c = [m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8], m[2] * m[9] - m[1] * m[10], m[0] * m[10] - m[2] * m[8], m[1] * m[8] - m[0] * m[9], m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4]]; if (flip) c = c.map(x => -x); }; if (!sk) cof(); it.turn = sk ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : c;
-    for (let k = 0; k < n; k++) {
-      let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
+    for (let q = 0, many = only ? only.length : n; q < many; q++) {
+      const k = only ? only[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
       for (let j = 0; j < mw.length; j++) { const w = mw[j], t = p.targets[j]; if (!w || !t) continue; if (t.pos) { x += w * t.pos[k * 3]; y += w * t.pos[k * 3 + 1]; z += w * t.pos[k * 3 + 2]; } if (t.nrm) { a += w * t.nrm[k * 3]; b += w * t.nrm[k * 3 + 1]; d += w * t.nrm[k * 3 + 2]; } }
       if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
       const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
       u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
       if (p.tan) { const e = p.tan[k * 4], g = p.tan[k * 4 + 1], h = p.tan[k * 4 + 2]; u[o + 6] = pack(m[0] * e + m[4] * g + m[8] * h, m[1] * e + m[5] * g + m[9] * h, m[2] * e + m[6] * g + m[10] * h, flip ? -p.tan[k * 4 + 3] : p.tan[k * 4 + 3]); }
     }
-    it.lo = lo; it.hi = hi;
+    if (only) for (let k = 0; k < 3; k++) { let a = 1e30, b = -1e30; for (let o = it.v * STRIDE + k, end = o + n * STRIDE; o < end; o += STRIDE) { const v = f[o]; if (v < a) a = v; if (v > b) b = v; } lo[k] = a; hi[k] = b; } it.lo = lo; it.hi = hi;
   }
 }
 function sample(tr, t) {
@@ -875,6 +885,12 @@ void main(){
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
  o=vec4(r*c.a,c.a); }`);
+// lines, dots and triangles laid over the scene. A line is a strip as wide as asked for, facing the camera, cut where it goes behind it.
+const OVER_VS = HEAD + `layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; uniform mat4 uVP; uniform vec2 uHalf; uniform float uKind,uWide,uNear; out vec2 vP;
+void main(){ vec4 a=uVP*vec4(aA,1.),p=a; vP=vec2(0.); if(uKind>.5){ vec4 b=uVP*vec4(aB,1.); vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; float da=a.z+a.w,db=b.z+b.w; if(da<0.&&db<0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+ if(da<0.)a=mix(a,b,da/(da-db)); else if(db<0.)b=mix(b,a,db/(db-da)); vec2 d=(b.xy/b.w-a.xy/a.w)*uHalf,t=uKind>1.5||length(d)<1e-6?vec2(1.,0.):normalize(d); p=uKind>1.5||c.x<0.?a:b; p.xy+=(uKind>1.5?c:vec2(-t.y,t.x)*c.y)*uWide/uHalf*p.w; vP=c; }
+ p.z-=uNear*(p.w-p.z); gl_Position=p; }`;
+const OVER_FS = HEAD + `in vec2 vP; out vec4 o; uniform vec4 uCol; uniform float uKind; void main(){ float r=length(vP),w=fwidth(r); o=uCol*(uKind>1.5?1.-smoothstep(1.-w,1.,r):1.); }`;
 const COPY_FS = FULLFRAG(`uniform sampler2D uC; uniform vec4 uBox; void main(){ o=texture(uC,uBox.xy+vUv*uBox.zw); }`);
 const RESIZE_FS = FULLFRAG(`uniform sampler2D uC; uniform float uLod; void main(){ o=textureLod(uC,vUv,uLod); }`);
 const SPEC_FS = FULLFRAG(GGX + `uniform sampler2D uEnv; uniform float uRough,uTop; uniform vec2 uN;
@@ -1060,7 +1076,7 @@ class GL {
 // a posted message comes round far sooner than Windows' 15 ms timer
 let chan = null; const waiting = [];
 const soon = slow => new Promise(k => { if (slow || typeof MessageChannel === 'undefined') { setTimeout(k, 1); return; } if (!chan) { chan = new MessageChannel; chan.port1.onmessage = () => { const f = waiting.shift(); if (f) f(); }; } waiting.push(k); chan.port2.postMessage(0); });
-const PROGRAMS = { shade: [DRAW_VS, SHADE_FS], geo: [DRAW_VS, GEO_FS], shadow: [DRAW_VS, SHADOW_FS], line: [DRAW_VS, LINE_FS], join: [FULL, JOIN_FS], copy: [FULL, COPY_FS], resize: [FULL, RESIZE_FS], spec: [FULL, SPEC_FS], trace: [FULL, TRACE_FS], guide: [FULL, GUIDE_FS], clean0: [FULL, CLEAN0_FS], clean: [FULL, CLEAN_FS], show: [FULL, SHOW_FS] };
+const PROGRAMS = { shade: [DRAW_VS, SHADE_FS], geo: [DRAW_VS, GEO_FS], shadow: [DRAW_VS, SHADOW_FS], line: [DRAW_VS, LINE_FS], join: [FULL, JOIN_FS], copy: [FULL, COPY_FS], resize: [FULL, RESIZE_FS], spec: [FULL, SPEC_FS], trace: [FULL, TRACE_FS], guide: [FULL, GUIDE_FS], clean0: [FULL, CLEAN0_FS], clean: [FULL, CLEAN_FS], show: [FULL, SHOW_FS], over: [OVER_VS, OVER_FS] };
 
 // ---- worlds and lamps, made in code
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -1215,7 +1231,7 @@ const STEADY = [1, .8, .65, .5]; // how much of the live view's resolution each 
 
 class Engine {
   constructor(canvas, opt) {
-    this.opt = { maxPixelRatio: 2, textureBudgetMB: 256, maxTextureSize: 2048, warm: true, ...opt }; this.canvas = canvas; this.own = !!opt.own; this.options = mergeOptions(DEFAULTS, {}); this.mode = 'preview'; this.lights = null; this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null }; this.camera = { position: [3, 2, 5], target: [0, 0, 0], fovY: .69 }; this.ears = {}; this.flat = null; this.info = null; this.running = false; this.n = 0; this.queue = Promise.resolve(); this.job = 0; this.cost = 0; this.pace = ladder({ steps: STEADY.length - 1 }); this.anim = { index: 0, time: 0, playing: false, last: 0 };
+    this.opt = { maxPixelRatio: 2, textureBudgetMB: 256, maxTextureSize: 2048, warm: true, ...opt }; this.canvas = canvas; this.own = !!opt.own; this.options = mergeOptions(DEFAULTS, {}); this.mode = 'preview'; this.lights = null; this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null }; this.camera = { position: [3, 2, 5], target: [0, 0, 0], fovY: .69 }; this.ears = {}; this.flat = null; this.info = null; this.running = false; this.n = 0; this.queue = Promise.resolve(); this.job = 0; this.cost = 0; this.pace = ladder({ steps: STEADY.length - 1 }); this.anim = { index: 0, time: 0, playing: false, last: 0 }; this.later = []; this.overlay = new Overlay(() => { this.overDirty = true; this.wake(); });
     this.setup(); this.onLost = e => { e.preventDefault(); this.lost = true; this.emit('lost', { message: 'The graphics card stopped for a moment. Trying to bring the picture back.' }); }; this.onBack = () => { this.lost = false; try { this.setup(); if (this.flat) this.upload(); this.touch(); this.emit('restored', {}); } catch (e) { this.emit('error', e); } };
     canvas.addEventListener('webglcontextlost', this.onLost); canvas.addEventListener('webglcontextrestored', this.onBack);
   }
@@ -1242,7 +1258,7 @@ class Engine {
   // ---- models
   async load(source, opt = {}) {
     const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); say('Preparing the model'); await soon(true); const flat = new Flat(model);
-    return this.lock(async () => { stale(); this.check(); this.drop(); this.flat = flat; this.poseAt = 'rest'; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
+    return this.lock(async () => { stale(); this.check(); this.drop(); this.flat = flat; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
   drop() { const m = this.m; if (m) this.g.free(m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
   upload() {
@@ -1275,7 +1291,7 @@ class Engine {
   makeFacts() { const f = this.flat, M0 = f.model; return { name: M0.name, format: M0.format, triangles: f.triangles, vertices: f.vertices, meshes: f.items.length, nodes: M0.nodes.length, materials: f.materials.length, materialNames: f.materials.map(x => x.name), textures: M0.pictures.filter(Boolean).length, animations: M0.animations.map(a => ({ name: a.name, seconds: a.seconds })), lights: this.ownLights.length, cameras: this.cameras.length, bounds: f.bounds, view: M0.view || null, warnings: M0.warnings, roblox: M0.roblox || null, vox: M0.vox || null, blockbench: M0.blockbench || null }; }
   facts() { return this.info; }
   fileLights() { // lamps and cameras that came in the file
-    const { flat } = this, k = flat.model.lightScale; this.ownLights = []; this.cameras = []; flat.model.nodes.forEach((n, i) => { const m = flat.world[i]; if (n.light) { const l = n.light, c = l.color || [1, 1, 1], v = (l.intensity ?? 1) * k, s = l.spot || {}, o = Math.cos(s.outerConeAngle ?? Math.PI / 4); this.ownLights.push(l.type === 'directional' ? { type: 'sun', matrix: m, colour: c, strength: v } : l.type === 'spot' ? { type: 'spot', matrix: m, colour: c, intensity: v, angle: 2 * (s.outerConeAngle ?? Math.PI / 4), blend: clamp((Math.cos(s.innerConeAngle || 0) - o) / Math.max(1e-6, 1 - o), 0, 1), radius: flat.bounds.radius * .01 } : { type: 'point', matrix: m, colour: c, intensity: v, radius: flat.bounds.radius * .01 }); } if (n.camera) { const c = n.camera, p = c.perspective, q = c.orthographic; this.cameras.push({ name: n.name, matrix: m, ...(p ? { fovY: p.yfov, near: p.znear } : { projection: 'orthographic', orthoHeight: 2 * q.ymag, near: q.znear }) }); } });
+    const { flat } = this, k = flat.model.lightScale; this.ownLights = []; this.cameras = []; flat.model.nodes.forEach((n, i) => { const m = flat.world[i]; if (n.light) { const l = n.light, c = l.color || [1, 1, 1], v = (l.intensity ?? 1) * k, s = l.spot || {}, o = Math.cos(s.outerConeAngle ?? Math.PI / 4); this.ownLights.push(flat.hides(i) ? { type: 'point', matrix: m, colour: c, intensity: 0, shadow: false } : l.type === 'directional' ? { type: 'sun', matrix: m, colour: c, strength: v } : l.type === 'spot' ? { type: 'spot', matrix: m, colour: c, intensity: v, angle: 2 * (s.outerConeAngle ?? Math.PI / 4), blend: clamp((Math.cos(s.innerConeAngle || 0) - o) / Math.max(1e-6, 1 - o), 0, 1), radius: flat.bounds.radius * .01 } : { type: 'point', matrix: m, colour: c, intensity: v, radius: flat.bounds.radius * .01 }); } if (n.camera) { const c = n.camera, p = c.perspective, q = c.orthographic; this.cameras.push({ name: n.name, matrix: m, ...(p ? { fovY: p.yfov, near: p.znear } : { projection: 'orthographic', orthoHeight: 2 * q.ymag, near: q.znear }) }); } });
   }
 
   // ---- settings
@@ -1317,7 +1333,7 @@ class Engine {
         this.lightKey = key; let list = raw.slice(0, 4096).map(plainLight); if (traced) list = [...list.filter(l => l.type === 0), ...list.filter(l => l.type !== 0)]; else if (list.length > 16) list = list.map(l => [l, strengthAt(l, b.centre, b.radius)]).sort((x, y) => y[1] - x[1]).slice(0, 16).map(x => x[0]); this.lamps = list;
         const col = w.type === 'colour' ? w.colour || [.05, .05, .05] : w.colour || [1, 1, 1], k = this.envK = V.mul(col, w.strength ?? 1); this.suns = list.filter(l => l.type === 0).length; let mark = [];
         if (traced) { const near = list.slice(this.suns), glow = this.m.glow && this.treeAt === this.geometry ? this.m.glow : lightTree([], [], []), pw = lum(this.sky.mean.map((v, i) => v * k[i])) * Math.PI, ps = list.slice(0, this.suns).map(l => lum(l.rgb)), pt = near.reduce((a, l) => a + strengthAt(l, b.centre, b.radius), 0) + glow.w / (b.radius * b.radius) * 1.5, all = pw + pt + ps.reduce((a, x) => a + x, 0), part = x => x > 0 ? Math.max(.06, x / all) : 0, W = part(pw), N = part(pt), S = ps.map(part), sum = W + N + S.reduce((p, x) => p + x, 0) || 1;
-          const tree = lightTree(near.flatMap(l => l.at), near.map(lampReach), near.map(lampPower)); for (let i = 0, n = Math.max(0, near.length > 1 ? near.length - 1 : near.length); i < n; i++) for (const j of [10, 11]) if (tree.nodes[i * 12 + j] < 0) tree.nodes[i * 12 + j] -= this.suns; mark = [...S.map(x => x / sum), ...Array.from(tree.way, v => v * 2)]; this.pick = [W / sum, N / sum, 0, 0]; g.free(this.m.emit); this.m.emit = g.table(joinTrees(tree, glow)); }
+          const tree = lightTree(near.flatMap(l => l.at), near.map(lampReach), near.map(lampPower)); for (let i = 0, n = Math.max(0, near.length > 1 ? near.length - 1 : near.length); i < n; i++) for (const j of [10, 11]) if (tree.nodes[i * 12 + j] < 0) tree.nodes[i * 12 + j] -= this.suns; mark = [...S.map(x => x / sum), ...Array.from(tree.way, v => v * 2)]; this.share = [W / sum, N / sum, 0, 0]; g.free(this.m.emit); this.m.emit = g.table(joinTrees(tree, glow)); }
         const T = lightTable(list, mark); g.free(this.lightTex); this.lightTex = g.tex2(6, Math.max(1, list.length), gl.RGBA32F, gl.RGBA, gl.FLOAT, T); this.shadowKey = null; }
       this.lightWas = [from, traced, w.strength, String(w.colour), this.treeAt, this.geometry]; }
     const r = w.rotation || 0; return { uEnv: this.sky.env, uEnvK: this.envK, uEnvT: [Math.cos(r), Math.sin(r)], uLights: this.lightTex, uLightN: this.lamps.length, uSuns: this.suns };
@@ -1341,7 +1357,7 @@ class Engine {
     const m = c.matrix ? [...c.matrix] : M.look(c.position || [0, 0, 5], c.target || [0, 0, 0], c.up), a = w / h; for (let k = 0; k < 3; k++) { const l = Math.hypot(m[k * 4], m[k * 4 + 1], m[k * 4 + 2]) || 1; for (let j = 0; j < 3; j++) m[k * 4 + j] /= l; m[k * 4 + 3] = 0; } m[15] = 1; let hw, hh, ox, oy, flat, near = c.near; const P = c.projectionMatrix, round = traced ? { equirect: 2, fisheye: 3 }[c.projection] || 0 : 0;
     if (P) { flat = Math.abs(P[11]) < 1e-9; hw = 1 / P[0]; hh = 1 / P[5]; ox = flat ? -P[12] / P[0] : P[8] / P[0]; oy = flat ? -P[13] / P[5] : P[9] / P[5]; if (near == null) near = flat ? (P[14] + 1) / P[10] : P[14] / (P[10] - 1); }
     else { flat = c.projection === 'orthographic'; if (round) { const f = c.fov || Math.PI, lo = c.longitude || [-Math.PI, Math.PI], la = c.latitude || [-Math.PI / 2, Math.PI / 2]; if (round === 2) { hw = (lo[1] - lo[0]) / 2; hh = (la[1] - la[0]) / 2; } else { hw = hh = f / 2; } } else if (flat) { hh = (c.orthoHeight || 2) / 2; hw = hh * a; } else if (c.lens) { const t = (c.sensor || 36) / 2 / c.lens, fit = c.sensorFit && c.sensorFit !== 'auto' ? c.sensorFit : a >= 1 ? 'horizontal' : 'vertical'; if (fit === 'horizontal') { hw = t; hh = t / a; } else { hh = t; hw = t * a; } } else { hh = Math.tan((c.fovY || .69) / 2); hw = hh * a; } const big = 2 * Math.max(hw, hh); ox = (c.shiftX || 0) * big; oy = (c.shiftY || 0) * big; if (round) { const lo = c.longitude || [-Math.PI, Math.PI], la = c.latitude || [-Math.PI / 2, Math.PI / 2]; ox = round === 2 ? (lo[0] + lo[1]) / 2 : 0; oy = round === 2 ? (la[0] + la[1]) / 2 : 0; } }
-    const V0 = M.inv(m), b = this.flat.bounds, d = -M.point(V0, b.centre)[2], r = b.radius * 7.2; let n = Math.max(d - b.radius * 1.05, (d + r) * 5e-4, 1e-6), f = Math.max(d + r, n * 2); if (flat) n = d - r; else if (low != null) n = Math.max(Math.min(n, Math.abs(m[13] - low) * .5), (d + r) * 2e-4); if (near != null) n = flat ? Math.max(n, near) : Math.max(n, near); if (c.far) f = Math.max(n * 1.001 + 1e-6, Math.min(f, c.far)); if (f <= n) f = n + r; let ap = c.aperture || 0; if (c.fStop && c.lens) ap = c.lens / 1000 / c.fStop / 2;
+    const V0 = M.inv(m), b = this.flat ? this.flat.bounds : { centre: [0, 0, 0], radius: 1 }, d = -M.point(V0, b.centre)[2], r = b.radius * 7.2; let n = Math.max(d - b.radius * 1.05, (d + r) * 5e-4, 1e-6), f = Math.max(d + r, n * 2); if (flat) n = d - r; else if (low != null) n = Math.max(Math.min(n, Math.abs(m[13] - low) * .5), (d + r) * 2e-4); if (near != null) n = flat ? Math.max(n, near) : Math.max(n, near); if (c.far) f = Math.max(n * 1.001 + 1e-6, Math.min(f, c.far)); if (f <= n) f = n + r; let ap = c.aperture || 0; if (c.fStop && c.lens) ap = c.lens / 1000 / c.fStop / 2;
     return { m, V: V0, hw, hh, ox, oy, flat, kind: round || (flat ? 1 : 0), near: n, far: f, clip: near ?? (flat ? n : 0), eye: [m[12], m[13], m[14]], fwd: [-m[8], -m[9], -m[10]], dof: [ap, c.focus || d], P: (jx = 0, jy = 0) => M.proj(hw, hh, ox + jx * hw, oy + jy * hh, n, f, flat) };
   }
 
@@ -1400,7 +1416,7 @@ class Engine {
   // some rows of one or more samples. vw, vh: the part of the target in use; full, off: where this part sits in the whole picture
   traceSetup(s, spp, full, off) {
     const { m } = this, o = s.options, L = this.light(s), cam = this.view(s.camera, full[0], full[1], null, true), b = this.flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const fl = this.floorAt(o);
-    return { ...L, ...this.extras(s), ...this.volumes(s, cam), uPart: 0, uThree: 3, uNodes: m.nodes, uTris: m.tris, uVerts: m.verts, uIdx: m.idx, uEmit: m.emit, uCdf: this.sky.cdf, uCdfN: this.sky.n, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uCam: cam.m, uLens: [cam.hw, cam.hh, cam.ox, cam.oy], uOpt: [cam.kind, cam.kind === 1 && s.camera.near == null && (thick(volumeOf(s.world.fog)) || this.flat.volumes.length) ? 0 : cam.clip, o.clamp || 0, s.back[3] === .4 ? 1 : 0], uRes: full, uOff: off, uDof: cam.dof, uFloor: fl, uCentre: b.centre, uFloorM: this.flat.materials.length, uFirst: 0, uSpp: spp, uSeed: s.seed || 1, uBounces: o.bounces, uClearG: o.clearGlassShadows, uMax: spp * ((o.bounces * 2 + 3) * ((this.seeThrough ? 2 : 1) + (this.flat.volumes.length ? 2 : 0)) + (this.skin ? 90 : 0)) + 8, uPick: this.pick, uStill: false };
+    return { ...L, ...this.extras(s), ...this.volumes(s, cam), uPart: 0, uThree: 3, uNodes: m.nodes, uTris: m.tris, uVerts: m.verts, uIdx: m.idx, uEmit: m.emit, uCdf: this.sky.cdf, uCdfN: this.sky.n, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uCam: cam.m, uLens: [cam.hw, cam.hh, cam.ox, cam.oy], uOpt: [cam.kind, cam.kind === 1 && s.camera.near == null && (thick(volumeOf(s.world.fog)) || this.flat.volumes.length) ? 0 : cam.clip, o.clamp || 0, s.back[3] === .4 ? 1 : 0], uRes: full, uOff: off, uDof: cam.dof, uFloor: fl, uCentre: b.centre, uFloorM: this.flat.materials.length, uFirst: 0, uSpp: spp, uSeed: s.seed || 1, uBounces: o.bounces, uClearG: o.clearGlassShadows, uMax: spp * ((o.bounces * 2 + 3) * ((this.seeThrough ? 2 : 1) + (this.flat.volumes.length ? 2 : 0)) + (this.skin ? 90 : 0)) + 8, uPick: this.share, uStill: false };
   }
   traceRows(T, s, spp, rows, vw, vh, full, off) {
     const { g, gl } = this, vals = { ...this.traceSetup(s, spp, full, off), uFirst: T.n }; gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb[T.side]); gl.viewport(0, 0, vw, vh); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.colorMask(true, true, true, true); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE); gl.enable(gl.SCISSOR_TEST); const n = Math.min(rows, vh - T.row); gl.scissor(0, T.row, vw, n);
@@ -1446,7 +1462,7 @@ class Engine {
   }
   // is a box in the live view? For a list of your own; pad .25 widens the sides by a quarter
   inView(pad = 0) { if (!this.flat) return () => true; const c = this.canvas, cam = this.view(this.camera, c.width || 1, c.height || 1, null); return edgesOf(M.mul(cam.P(), cam.V), pad); }
-  render(set = {}) { return this.lock(() => this.renderNow(set)); }
+  render(set = {}) { return this.lock(async () => { this.busy = true; try { this.settle(); return await this.renderNow(set); } finally { this.busy = false; this.catchUp(); } }); }
   async renderNow(set) {
     this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); const w = Math.round(set.width || this.canvas.width), h = Math.round(set.height || this.canvas.height), mode = set.mode || this.mode, t0 = performance.now(), float = set.output === 'float'; if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); if (!(w > 0 && h > 0) || w > 16384 || h > 16384) throw new FuseError('too-big', 'Choose a size between 1 and 16384 dots.'); if (mode !== 'rendered' && Math.max(w, h) > this.g.maxRb) throw new FuseError('too-big', `This graphics card can only draw this mode up to ${this.g.maxRb} dots.`);
     const world = set.world ? { type: 'studio', strength: 1, rotation: 0, ...set.world } : { ...this.world, visible: this.world.visible }; if (!WORLDS.includes(world.type)) throw new FuseError('unsupported', `There is no world called ${world.type}.`); const options = mergeOptions(this.options, { grid: false, ...set }), raw = float && (mode === 'preview' || mode === 'rendered'); if (float && !raw) options.view = 'standard';
@@ -1482,30 +1498,30 @@ class Engine {
   now() { return { mode: this.mode, options: this.options, camera: this.camera, lights: this.lights, world: this.world, back: this.backOf(this.world, !!this.options.transparent, this.mode), seed: 1 }; }
   tick(t) {
     this.raf = 0; if (!this.running || hidden() || this.seen === false) return; if (this.lost || !this.flat || this.dead) return; if (this.drawing) { this.raf = requestAnimationFrame(q => this.tick(q)); return; }
-    this.drawing = true; this.lock(async () => { if (this.lost || !this.flat || !this.running) return; let more = false; try { more = await this.step(t); } catch (e) { if (this.lost || this.gl.isContextLost()) return; this.running = false; this.emit('error', e); } finally { this.drawing = false; } if (more) this.wake(); }).finally(() => { this.drawing = false; });
+    this.drawing = true; this.lock(async () => { if (this.lost || !this.flat || !this.running) return; let more = false; try { more = await this.step(t); if (this.overDirty) { const l = this.shown; if (l && this.g.held.has(l[0])) this.present(...l); more = more || this.overDirty; } } catch (e) { if (this.lost || this.gl.isContextLost()) return; this.running = false; this.emit('error', e); } finally { this.drawing = false; } if (more) this.wake(); }).finally(() => { this.drawing = false; });
   }
   async step() {
     const a = this.anim, now = performance.now(), info = this.info; if (this.onTick) this.onTick(now); if (a.playing && info.animations[a.index]) { a.time = (a.time + Math.min(.1, (now - a.last) / 1000)) % Math.max(.001, info.animations[a.index].seconds); a.last = now; this.n = 0; } if ((a.playing || a.time > 0) && info.animations[a.index]) { const k = this.poseAt; this.pose(a.index, a.time); if (k !== this.poseAt) { this.n = 0; if (this.m.lines) { this.g.free(this.m.lines, this.m.lineVao); this.m.lines = null; } } }
-    const s = this.now(), glide = this.options.steady && this.mode !== 'rendered' && this.mode !== 'stylised' && (a.playing || now - (this.moved || 0) < 180), cut = glide ? STEADY[this.pace.step] : 1, W = Math.max(8, Math.round(this.canvas.width * this.options.resolution * cut)), H = Math.max(8, Math.round(this.canvas.height * this.options.resolution * cut)); if (this.mode === 'rendered' && !a.playing) { s.live = true; s.prog = this.plan(s); if (s.prog && this.treeAt === this.geometry && this.g.ready('show')) return this.stepTrace(s, W, H, now); if (this.treeAt !== this.geometry) this.tree(); this.emit('progress', { state: 'preparing', samples: 0, of: this.options.samples }); this.waitingTrace = true; }
+    const s = this.now(), glide = this.options.steady && this.mode !== 'rendered' && this.mode !== 'stylised' && (a.playing || now - (this.moved || 0) < 180), cut = glide ? STEADY[this.pace.step] : 1, W = Math.max(8, Math.round(this.canvas.width * this.options.resolution * cut)), H = Math.max(8, Math.round(this.canvas.height * this.options.resolution * cut)); if (this.mode === 'rendered' && !a.playing) { s.live = true; s.prog = this.plan(s); if (s.prog && this.treeAt === this.geometry && this.g.ready('show')) return this.stepTrace(s, W, H, now); if (this.treeAt !== this.geometry && now - (this.editedAt || 0) > 250) this.tree(); /* not between the strokes of an edit */ this.emit('progress', { state: 'preparing', samples: 0, of: this.options.samples }); this.waitingTrace = true; }
     const pre = this.mode === 'rendered'; if (pre) s.mode = 'preview'; const styl = s.mode === 'stylised', cell = styl ? Math.max(1, Math.round(this.canvas.height / this.options.stylised.rows)) : 1, w = styl ? Math.ceil(this.canvas.width / cell) : W, h = styl ? Math.ceil(this.canvas.height / cell) : H, most = styl ? 1 : 24; this.live = this.live || {}; if (this.key !== s.mode + w + 'x' + h) { this.n = 0; this.key = s.mode + w + 'x' + h; }
     if (!['shade', 'join', 'copy', 'geo', 'shadow', 'spec'].every(k => this.g.ready(k))) return true; // the page stays free while these compile
     if (this.n < most) { const F = this.live.F = this.frameSet(w, h, this.live.F, styl ? 0 : this.g.ms), t0 = performance.now(); if (!this.n) this.seedN = 0; this.drawTriangles(F, s, this.n); this.present(F.accT, styl ? [this.canvas.width / cell / w, this.canvas.height / cell / h] : [1, 1], styl); this.n++; await this.g.done(); this.frameMs = performance.now() - t0; if (glide) this.pace.frame(this.frameMs); if (!pre) this.emit('progress', { state: this.n >= most ? 'done' : 'drawing', samples: this.n, of: most, ms: this.frameMs }); return true; } return a.playing || pre || glide;
   }
   async stepTrace(s, W, H, now) {
-    this.live = this.live || {}; const L = this.live; this.waitingTrace = false; if (this.tracing !== s.prog.trace) { if (this.n && this.tracing && s.prog.full) this.keep = Math.min(16, s.options.samples); this.tracing = s.prog.trace; this.n = 0; } const moving = now - (this.moved || 0) < 180, t0 = performance.now(); if (!this.cost) this.cost = 14 / 30000; let k = 1; if (moving) k = clamp(Math.ceil(Math.sqrt(16 / this.cost / (W * H)) * 8) / 8, .125, 1); const vw = Math.max(8, Math.round(W * k)), vh = Math.max(8, Math.round(H * k)), T = L.T = this.traceSet(W, H, L.T); if (this.n === 0 || T.vw !== vw) { if (this.n === 0 || !moving) { this.clearTrace(T); T.vw = vw; T.vh = vh; this.began = now; this.n = 1; } }
+    this.live = this.live || {}; const L = this.live; if (this.waitingTrace) this.n = 0; /* Preview was up meanwhile: what was traced before it is of another model or shape */ this.waitingTrace = false; if (this.tracing !== s.prog.trace) { if (this.n && this.tracing && s.prog.full) this.keep = Math.min(16, s.options.samples); this.tracing = s.prog.trace; this.n = 0; } const moving = now - (this.moved || 0) < 180, t0 = performance.now(); if (!this.cost) this.cost = 14 / 30000; let k = 1; if (moving) k = clamp(Math.ceil(Math.sqrt(16 / this.cost / (W * H)) * 8) / 8, .125, 1); const vw = Math.max(8, Math.round(W * k)), vh = Math.max(8, Math.round(H * k)), T = L.T = this.traceSet(W, H, L.T); if (this.n === 0 || T.vw !== vw) { if (this.n === 0 || !moving) { this.clearTrace(T); T.vw = vw; T.vh = vh; this.began = now; this.n = 1; } }
     if (T.n >= s.options.samples && !s.prog.full) return true; if (T.n >= s.options.samples) { if (!T.told) { T.told = true; this.emit('progress', { state: 'done', samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return moving; } T.told = false;
     const goal = moving ? 14 : 22, area = T.vw * T.vh, spp = Math.max(1, Math.min(s.options.samples - T.n, T.row ? T.spp : Math.floor(goal / (this.cost * area)), 8)), rows = Math.max(1, Math.min(T.vh, Math.floor(goal / (this.cost * T.vw * spp)))), r0 = T.row; T.spp = spp; const whole = this.traceRows(T, s, spp, rows, T.vw, T.vh, [T.vw, T.vh], [0, 0]); await this.g.done(); const ms = performance.now() - t0; this.cost = clamp(ms / (Math.min(rows, T.vh - r0) * T.vw * spp), this.cost * .5, this.cost * 4); if (this.n === 0) return true;
     if (moving || T.n >= (this.keep || 0)) this.keep = 0; // the quick picture stays up until the full one has caught up
     if (whole && !this.keep && (T.n <= 16 || now - (T.shown || 0) > 220 || T.n >= s.options.samples)) { T.shown = now; this.develop(T, s, T.vw, T.vh); this.present(T.outT, [T.vw / T.w, T.vh / T.h], false); this.emit('progress', { state: T.n >= s.options.samples && s.prog.full ? 'done' : 'rendering', quick: !s.prog.full, samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return true;
   }
-  present(tex, box, hard) { const { g, gl, canvas: c } = this; g.flat(null, c.width, c.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindTexture(gl.TEXTURE_2D, tex); const f = hard ? gl.NEAREST : gl.LINEAR; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); const q = g.use('copy'); g.set(q, { uC: tex, uBox: [0, 0, ...box] }); g.tri(); }
-  dispose() { if (this.dead) return; this.stop(); this.dead = true; this.job++; this.canvas.removeEventListener('webglcontextlost', this.onLost); this.canvas.removeEventListener('webglcontextrestored', this.onBack); this.queue.then(() => { this.drop(); this.g.freeAll(); if (this.own) { const x = this.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } }); }
+  present(tex, box, hard) { const { g, gl, canvas: c } = this; g.flat(null, c.width, c.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindTexture(gl.TEXTURE_2D, tex); const f = hard ? gl.NEAREST : gl.LINEAR; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); const q = g.use('copy'); g.set(q, { uC: tex, uBox: [0, 0, ...box] }); g.tri(); this.shown = [tex, box, hard]; this.drawOverlay(); }
+  dispose() { if (this.dead) return; this.stop(); this.dead = true; clearTimeout(this.settling); this.job++; this.canvas.removeEventListener('webglcontextlost', this.onLost); this.canvas.removeEventListener('webglcontextrestored', this.onBack); this.queue.then(() => { this.drop(); this.g.freeAll(); if (this.own) { const x = this.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } }); }
 }
 
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
 let known = null;
 const FuseEngine = {
-  VERSION: '0.7.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.8.0', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { const c = blankCanvas(), g = new GL(c, {}); known = { ok: true, reason: '', card: g.card }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { known = { ok: false, reason: e.message, card: '' }; } return known; },
   async create(canvas, options) { if (canvas && !canvas.getContext) { options = canvas; canvas = options.canvas; } return new Engine(canvas || blankCanvas(), { ...options, own: !canvas }); },
   fromBlender: m => { const o = [...m]; for (let c = 0; c < 4; c++) { o[c * 4 + 1] = m[c * 4 + 2]; o[c * 4 + 2] = -m[c * 4 + 1]; } return o; }
@@ -1513,6 +1529,198 @@ const FuseEngine = {
 // the lamps that go with the current surroundings, for a model whose own lamps are turned off
 FuseEngine.programs = PROGRAMS; FuseEngine.partsOf = partsOf; FuseEngine.trim = trim; FuseEngine.order = on => made('trace', on).slice(6); // for tests
 FuseEngine.rig = e => e.flat ? rig(e.world, e.flat.bounds) : null;
+
+// ---- for editors: change a loaded model where it lies, find what is under the pointer, and lay lines and handles over the picture
+const COS35 = Math.cos(35 * Math.PI / 180), unsure = m => new FuseError('unsupported', m);
+const numbers = (a, what, each, many) => {
+  if (!a || typeof a !== 'object' || typeof a.length !== 'number') throw unsure(`${what} must be a list of numbers.`); if (a.length % each || many != null && a.length !== many * each) throw unsure(`${what} must hold ${many === 1 ? each + ' numbers' : `${each} numbers for each ${many != null ? 'corner, ' + many * each + ' in all' : 'one'}`}, not ${a.length}.`);
+  let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 0; if (s !== 0) throw unsure(`${what} holds something that is not a number, at ${Array.from(a).findIndex(v => !Number.isFinite(v))}.`); return a;
+};
+// a node or a mesh by its place in the file, or by the first with that name
+const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x.name === target); if (!list[i]) throw unsure(`There is no ${what} called ${target}.`); return i; };
+
+// What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
+function checkMesh(p, d) {
+  if (!d || typeof d !== 'object') throw unsure('Say what to change: positions, normals, colours, uvs or indices.'); const now = p.from ? p.given : p.pos.length / 3, r = d.range; let start = 0, count, n = now;
+  if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices) throw unsure('A range is for corners only: send indices without one.'); }
+  else { if (d.positions) n = numbers(d.positions, 'positions', 3).length / 3; count = n; }
+  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count);
+  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.colours && !d.indices) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
+  let idx = d.indices || null; if (idx) { if (!idx.length || idx.length % 3) throw unsure('indices must hold three numbers for each triangle.'); for (let i = 0; i < idx.length; i++) if (!(idx[i] >= 0 && idx[i] < n) || idx[i] % 1) throw unsure(`indices points at a corner that is not there, at ${i}.`); const was = p.from || p.idx; if (n === now && idx.length === was.length) { let i = 0; while (i < idx.length && idx[i] === was[i]) i++; if (i === idx.length) idx = null; } }
+  else if (n !== now) { if (n % 3) throw unsure('Send indices when the number of corners changes.'); idx = Uint32Array.from({ length: n }, (_, i) => i); }
+  if (n !== now && (p.joints || p.targets.length)) throw unsure('The number of corners in a skinned or morphing mesh cannot change: open the model again.'); return { start, count, n, idx };
+}
+// Which corners share a place, and so their shading, and which triangles meet there. Taken from the shape before it is changed, so a hard edge in a file with its own normals stays hard.
+function meeting(p) {
+  const N = p.pos.length / 3, T = p.idx.length / 3; let g = weld(p.pos, null).idx; if (!p.from) { const k = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const q = pack(p.nrm[i * 3], p.nrm[i * 3 + 1], p.nrm[i * 3 + 2]); k[i * 3] = g[i]; k[i * 3 + 1] = q & 65535; k[i * 3 + 2] = q >>> 16; } g = weld(k, null).idx; }
+  let G = 0; for (let i = 0; i < N; i++) if (g[i] >= G) G = g[i] + 1; const sort = (n, of) => { const at = new Uint32Array(G + 1), list = new Uint32Array(n); for (let i = 0; i < n; i++) at[of(i) + 1]++; for (let i = 0; i < G; i++) at[i + 1] += at[i]; const put = at.slice(); for (let i = 0; i < n; i++) list[put[of(i)]++] = i; return { at, list }; };
+  return { g, G, tris: sort(T * 3, i => g[p.idx[i]]), all: sort(N, i => g[i]), fn: new Float32Array(T * 3), fresh: false };
+}
+// normals again, for the corners in `moved` and everything that touches them, or for all. Returns the list of corners whose shading changed, or null for all.
+function shadeAgain(p, moved) {
+  const { g, G, tris, all, fn, fresh } = p.near, { pos, nrm, idx } = p, T = idx.length / 3, turn = t => { const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2]; fn[t * 3] = uy * vz - uz * vy; fn[t * 3 + 1] = uz * vx - ux * vz; fn[t * 3 + 2] = ux * vy - uy * vx; };
+  if (!fresh || !moved) for (let t = 0; t < T; t++) turn(t); p.near.fresh = true; let mark = null; const out = moved ? [] : null;
+  if (moved) { mark = new Uint8Array(G); const seen = new Uint8Array(T), met = new Uint8Array(G); for (const v of moved) { const j = g[v]; if (met[j]) continue; met[j] = mark[j] = 1; for (let i = tris.at[j]; i < tris.at[j + 1]; i++) { const t = tris.list[i] / 3 | 0; if (seen[t]) continue; seen[t] = 1; if (fresh) turn(t); for (let k = 0; k < 3; k++) mark[g[idx[t * 3 + k]]] = 1; } } }
+  const put = (v, x, y, z) => { const l = Math.hypot(x, y, z); if (l > 0) { nrm[v * 3] = x / l; nrm[v * 3 + 1] = y / l; nrm[v * 3 + 2] = z / l; } }; // a corner with no surface left keeps the way it faced
+  for (let j = 0; j < G; j++) {
+    if (mark && !mark[j]) continue; const a = tris.at[j], b = tris.at[j + 1]; if (out) for (let i = all.at[j]; i < all.at[j + 1]; i++) out.push(all.list[i]);
+    if (!p.from) { let x = 0, y = 0, z = 0; for (let i = a; i < b; i++) { const f = (tris.list[i] / 3 | 0) * 3; x += fn[f]; y += fn[f + 1]; z += fn[f + 2]; } for (let i = all.at[j]; i < all.at[j + 1]; i++) put(all.list[i], x, y, z); continue; }
+    for (let i = a; i < b; i++) { const c = tris.list[i], f = (c / 3 | 0) * 3, X = fn[f], Y = fn[f + 1], Z = fn[f + 2], L = Math.hypot(X, Y, Z) || 1; let x = 0, y = 0, z = 0; for (let k = a; k < b && k < a + 64; k++) { const h = (tris.list[k] / 3 | 0) * 3, A = fn[h], B = fn[h + 1], C = fn[h + 2]; if ((X * A + Y * B + Z * C) / (L * (Math.hypot(A, B, C) || 1)) > COS35) { x += A; y += B; z += C; } } put(idx[c], x, y, z); }
+  } return out;
+}
+
+// ---- the search tree for the pointer: the path tracer's own, on the page's thread, kept in step rather than built again when corners move
+const treeCost = T => { let s = 0; for (let o = 0; o < T.nodes.length; o += 8) { const N = T.nodes, a = N[o + 4] - N[o], b = N[o + 5] - N[o + 1], c = N[o + 6] - N[o + 2]; if (a >= 0) s += a * b + b * c + c * a; } return s; };
+function refit(T, pos, stride, idx) { // a branch always comes after the one that leads to it, so going backwards does the inside first
+  const N = T.nodes, F = T.order; for (let o = N.length - 8; o >= 0; o -= 8) { const r = N[o + 3], n = N[o + 7]; let a = 1e30, b = 1e30, c = 1e30, d = -1e30, e = -1e30, f = -1e30;
+    if (r >= 0) for (let q = r * 16, k = 0; k < 2; k++, q += 8) { if (N[q] < a) a = N[q]; if (N[q + 1] < b) b = N[q + 1]; if (N[q + 2] < c) c = N[q + 2]; if (N[q + 4] > d) d = N[q + 4]; if (N[q + 5] > e) e = N[q + 5]; if (N[q + 6] > f) f = N[q + 6]; }
+    else for (let i = -r - 1, to = i + n; i < to; i++) for (let k = 0; k < 3; k++) { const v = idx[F[i] * 3 + k] * stride, x = pos[v], y = pos[v + 1], z = pos[v + 2]; if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; if (z < c) c = z; if (z > f) f = z; }
+    N[o] = a; N[o + 1] = b; N[o + 2] = c; N[o + 4] = d; N[o + 5] = e; N[o + 6] = f; } return T;
+}
+const TODO = new Int32Array(128), WHEN = new Float64Array(128);
+// the nearest triangle a ray meets between t0 and t1, from either side: { t, triangle } or null
+function nearest(T, pos, stride, idx, o, d, t0, t1) {
+  const N = T.nodes, F = T.order, [ox, oy, oz] = o, [dx, dy, dz] = d, ix = 1 / (dx || 1e-300), iy = 1 / (dy || 1e-300), iz = 1 / (dz || 1e-300), S = 1 + 1e-7; let best = t1, tri = -1, sp = 0; TODO[sp] = 0; WHEN[sp++] = t0;
+  const enter = q => { const a = (N[q] - ox) * ix, b = (N[q + 4] - ox) * ix, c = (N[q + 1] - oy) * iy, e = (N[q + 5] - oy) * iy, f = (N[q + 2] - oz) * iz, g = (N[q + 6] - oz) * iz, lo = Math.max(Math.min(a, b), Math.min(c, e), Math.min(f, g), t0), hi = Math.min(Math.max(a, b), Math.max(c, e), Math.max(f, g), best); return lo <= hi + Math.abs(hi) * 1e-6 ? lo : Infinity; };
+  while (sp) {
+    if (WHEN[--sp] > best) continue; const n = TODO[sp] * 16; let far = -1, farAt = 0; const A = enter(n), B = enter(n + 8);
+    for (const [q, at] of A <= B ? [[n, A], [n + 8, B]] : [[n + 8, B], [n, A]]) {
+      if (at === Infinity || at > best) continue; const r = N[q + 3]; if (r >= 0) { if (far < 0) { far = r; farAt = at; } else { TODO[sp] = r; WHEN[sp++] = at; } continue; }
+      for (let i = -r - 1, to = i + N[q + 7]; i < to; i++) { const t = F[i], a = idx[t * 3] * stride, b = idx[t * 3 + 1] * stride, c = idx[t * 3 + 2] * stride, ax = pos[a], ay = pos[a + 1], az = pos[a + 2], ex = pos[b] - ax, ey = pos[b + 1] - ay, ez = pos[b + 2] - az, fx = pos[c] - ax, fy = pos[c + 1] - ay, fz = pos[c + 2] - az, hx = dy * fz - dz * fy, hy = dz * fx - dx * fz, hz = dx * fy - dy * fx, g = ex * hx + ey * hy + ez * hz; if (!g) continue; const k = 1 / g, qx = ox - ax, qy = oy - ay, qz = oz - az, u = (qx * hx + qy * hy + qz * hz) * k; if (!(u >= -1e-7 && u <= S)) continue; const rx = qy * ez - qz * ey, ry = qz * ex - qx * ez, rz = qx * ey - qy * ex, v = (dx * rx + dy * ry + dz * rz) * k; if (!(v >= -1e-7 && u + v <= S)) continue; const x = (fx * rx + fy * ry + fz * rz) * k; if (x >= t0 && x < best) { best = x; tri = t; } }
+    }
+    if (far >= 0) { TODO[sp] = far; WHEN[sp++] = farAt; } // the nearer one was put away last, so it is looked at first
+  } return tri < 0 ? null : { t: best, triangle: tri };
+}
+
+// ---- places: a matrix as a move, a turn and a size
+function untrs(m) {
+  const s = [0, 4, 8].map(i => Math.hypot(m[i], m[i + 1], m[i + 2])); if (M.det3(m) < 0) s[0] = -s[0]; const R = [0, 1, 2].map(c => [0, 1, 2].map(r => s[c] ? m[c * 4 + r] / s[c] : +(c === r))), [[a, b, c], [d, e, f], [g, h, i]] = R, tr = a + e + i;
+  let q; if (tr > 0) { const k = 2 * Math.sqrt(1 + tr); q = [(f - h) / k, (g - c) / k, (b - d) / k, k / 4]; } else if (a > e && a > i) { const k = 2 * Math.sqrt(1 + a - e - i); q = [k / 4, (d + b) / k, (g + c) / k, (f - h) / k]; } else if (e > i) { const k = 2 * Math.sqrt(1 + e - a - i); q = [(d + b) / k, k / 4, (h + f) / k, (g - c) / k]; } else { const k = 2 * Math.sqrt(1 + i - a - e); q = [(g + c) / k, (h + f) / k, k / 4, (b - d) / k]; }
+  const l = Math.hypot(...q) || 1; return { t: [m[12], m[13], m[14]], r: q.map(v => v / l), s };
+}
+const matrixOf = m => [...numbers(m, 'matrix', 16, 1)];
+function placeOf(n, x) { // what a node becomes
+  if (!x || typeof x !== 'object') throw unsure('Give 16 numbers, or translation, rotation and scale.'); const m = x.length != null ? x : x.matrix; if (m) { const k = matrixOf(m); return { m: k, ...untrs(k) }; }
+  if (!x.translation && !x.rotation && x.scale == null) throw unsure('Give 16 numbers, or translation, rotation and scale.'); const is = n.m ? untrs(n.m) : n, r = x.rotation ? [...numbers(x.rotation, 'rotation', 4, 1)] : [...is.r], l = Math.hypot(...r); if (!l) throw unsure('rotation must be a quaternion: x, y, z, w.');
+  return { m: null, t: x.translation ? [...numbers(x.translation, 'translation', 3, 1)] : [...is.t], r: r.map(v => v / l), s: x.scale == null ? [...is.s] : [...numbers(typeof x.scale === 'number' ? [x.scale, x.scale, x.scale] : x.scale, 'scale', 3, 1)] };
+}
+
+// ---- what is laid over the picture. This part only keeps the list; the engine draws it.
+class Overlay {
+  constructor(changed = () => { }) { this.items = new Map; this.changed = changed; this.version = 0; this.old = []; }
+  get ids() { return [...this.items.keys()]; }
+  set(id, d) {
+    if (!d || typeof d !== 'object') throw unsure('Say what to draw: lines, points or triangles.'); const take = (k, each) => d[k] && d[k].length ? Float32Array.from(numbers(d[k], k, each)) : null, c = numbers(d.colour || [1, 1, 1, 1], 'colour', d.colour && d.colour.length === 3 ? 3 : 4), depth = d.depth || 'test', size = (v, or) => { if (v == null) return or; if (!(v > 0 && v < 1e4)) throw unsure('width and size are in pixels, above 0.'); return v; }; if (depth !== 'test' && depth !== 'always') throw unsure("depth is 'test' or 'always'.");
+    if (c.length < 3) throw unsure('colour is [r, g, b, a].'); const it = { triangles: take('triangles', 9), lines: take('lines', 6), points: take('points', 3), colour: [c[0], c[1], c[2], c[3] ?? 1], width: size(d.width, 1), size: size(d.size, 6), depth, matrix: d.matrix ? matrixOf(d.matrix) : null, card: null }; this.shelve(id); this.items.set(id, it); this.touch(); return this;
+  }
+  remove(id) { if (!this.items.has(id)) return false; this.shelve(id); this.items.delete(id); this.touch(); return true; }
+  clear() { if (!this.items.size) return; for (const id of this.ids) this.shelve(id); this.items.clear(); this.touch(); }
+  shelve(id) { const it = this.items.get(id); if (it && it.card) this.old.push(it.card); }
+  touch() { this.version++; this.changed(); }
+}
+
+const EDIT = {
+  // Edits are taken at once. While a finished picture is being drawn they wait for it, so it is all of one shape.
+  edit(fn, copy) { if (this.dead) this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); if (this.busy) { const flat = this.flat; if (copy) copy(); this.later.push(() => { if (this.flat === flat) fn(); }); } else fn(); },
+  catchUp() { for (const f of this.later.splice(0)) try { if (!this.dead) f(); } catch (e) { this.emit('error', e); } },
+  // the card has the new shape: everything worked out from the old one is out of date, but nothing is worked out again until it is wanted
+  altered(lines) {
+    const { m, flat } = this; this.geometry++; this.editedAt = performance.now(); this.info.bounds = flat.bounds; this.info.triangles = flat.triangles; this.info.vertices = flat.vertices; if (m) { m.parts = null; m.inKey = null; if (lines && m.lines) { m.linesOld = true; if (this.mode !== 'wireframe' || lines === 'now') this.settle(); else { clearTimeout(this.settling); this.settling = setTimeout(() => { if (!this.busy && this.settle()) this.touch(); }, 250); } } } this.touch();
+  },
+  // the list of edges is slow to make, so while a mesh is being shaped the old one is kept until the hand stops
+  settle() { const m = this.m; if (!m || !m.linesOld) return false; m.linesOld = false; this.g.free(m.lines, m.lineVao); m.lines = null; return true; },
+  get onCard() { return !this.lost && !this.gl.isContextLost() && this.m; },
+  sendCorners(from, to) { const { gl, m, flat } = this; gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, from * STRIDE * 4, flat.u, from * STRIDE, (to - from) * STRIDE); },
+  sendOrder(from, count) { const { gl, m, flat } = this; flat.indexChanged = false; gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, from * 4, flat.idx, from, count); },
+  sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
+
+  updateMesh(target, data) {
+    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); return checkMesh(p, data); };
+    if (this.dead || !this.flat) return this.edit(() => { }); find(); this.edit(() => this.reshape(p, data, find()), () => { data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices']) if (data[k]) data[k] = data[k].slice(); });
+  },
+  reshape(p, d, { start, count, n, idx }) {
+    const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals, four = c => { const w = c.length / count; if (w === 4) return c; const o = new Float32Array(count * 4).fill(1); for (let i = 0; i < count; i++) for (let k = 0; k < 3; k++) o[i * 4 + k] = c[i * 3 + k]; return o; };
+    if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
+    if (idx) { // another set of triangles: made afresh, as when it was opened
+      const same = n === (p.from ? p.given : p.pos.length / 3), was = (a, w) => { if (!a || !same) return null; if (!p.from) return a; const o = new Float32Array(n * w); for (let i = 0; i < p.from.length; i++) for (let k = 0; k < w; k++) o[p.from[i] * w + k] = a[i * w + k]; return o; };
+      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: was(p.uv1, 2), col: d.colours ? Float32Array.from(four(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), from: null, near: null, tree: null };
+      if (!q.nrm) q = p.joints || p.targets.length ? { ...q, nrm: normalsFor(q.pos, q.idx) } : { ...facet(q), from: q.idx, given: n }; if (wants(q)) q.tan = tangentsFor(q); let nv = 0, ni = 0; for (const it of flat.items) { const x = it.prim === p ? q : it.prim; nv += x.pos.length / 3; ni += x.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'That would make the model too big: the limit is ten million triangles.');
+      const fits = q.pos.length === p.pos.length && q.idx.length === p.idx.length; Object.assign(p, q); if (p.faced) outward(p); if (fits) for (const it of mine) { flat.u.fill(0, it.v * STRIDE, (it.v + it.n) * STRIDE); flat.join(it); flat.dress(it); } else flat.relay(p); flat.again(mine); for (const it of mine) it.tree = null;
+      if (this.onCard) if (fits) for (const it of mine) { this.sendCorners(it.v, it.v + it.n); this.sendOrder(it.i, it.count); } else this.sendAll(); this.altered('now'); return;
+    }
+    // the same triangles: only the numbers change
+    const N = p.pos.length / 3, F = p.from; let moved = null; if (!whole) { moved = []; if (F) { for (let i = 0; i < N; i++) if (F[i] >= start && F[i] < start + count) moved.push(i); } else for (let i = start; i < start + count; i++) moved.push(i); }
+    if (d.positions && !d.normals && !p.near) p.near = meeting(p); const put = (a, s, w) => { if (!F) { a.set(s, start * w); return; } const go = i => { const j = (F[i] - start) * w; for (let k = 0; k < w; k++) a[i * w + k] = s[j + k]; }; if (moved) moved.forEach(go); else for (let i = 0; i < N; i++) go(i); };
+    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.colours) put(p.col ||= new Float32Array(N * 4).fill(1), four(d.colours), 4);
+    if (d.normals) { put(p.nrm, d.normals, 3); if (p.near) if (p.from) p.near.fresh = false; else p.near = null; } else if (d.positions) moved = shadeAgain(p, moved && moved.length * 2 < N ? moved : null);
+    if (whole && (p.tan || wants(p)) && p.uv && (d.positions || d.normals || d.uvs)) p.tan = tangentsFor(p); if (moved && !moved.length) return; // a corner no triangle uses
+    let lo = 0, hi = N; if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.positions ? 'soon' : null);
+  },
+
+  setTransform(target, to) {
+    if (this.dead || !this.flat) return this.edit(() => { }); const N = this.flat.model.nodes, i = findIn(N, target, 'node'); placeOf(N[i], to); this.edit(() => {
+      const flat = this.flat; Object.assign(N[i], placeOf(N[i], to)); const under = flat.under(i), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); flat.pose(...flat.last, new Set(mine)); this.fileLights(); if (!mine.length) { this.touch(); return; }
+      if (this.onCard) { const { gl, m } = this; if (flat.indexChanged) for (const it of mine) this.sendOrder(it.i, it.count); for (const it of mine) this.sendCorners(it.v, it.v + it.n); const O = this.turns(); if (O.length) { gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } } this.altered(null);
+    }, () => { to = to.length != null ? [...to] : JSON.parse(JSON.stringify(to, (k, v) => ArrayBuffer.isView(v) ? [...v] : v)); });
+  },
+  setVisible(target, on = true) {
+    if (this.dead || !this.flat) return this.edit(() => { }); const i = findIn(this.flat.model.nodes, target, 'node'); this.edit(() => {
+      const flat = this.flat, n = flat.model.nodes[i]; if (!!n.hidden === !on) return; n.hidden = !on; const mine = flat.items.filter(it => !!it.hidden !== flat.hides(it.node)); for (const it of mine) { it.hidden = !it.hidden; flat.join(it); if (this.onCard) this.sendOrder(it.i, it.count); } this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
+    });
+  },
+
+  // ---- between the page and the scene. x and y are CSS pixels from the canvas's top left corner.
+  sight() { // the camera as the live view last had it, and how much of its picture the canvas shows: Stylised is drawn in big dots, and the last row may be cut
+    const c = this.canvas, W = c.width || 1, H = c.height || 1, cell = this.mode === 'stylised' ? Math.max(1, Math.round(H / this.options.stylised.rows)) : 1, w = Math.ceil(W / cell), h = Math.ceil(H / cell), o = this.options; return { cam: this.view(this.camera, w, h, this.flat && o.floor && this.mode !== 'wireframe' ? this.floorAt(o)[0] : null), kx: W / cell / w, ky: H / cell / h, w: c.clientWidth || W, h: c.clientHeight || H };
+  },
+  unproject(x, y) {
+    const { cam, kx, ky, w, h } = this.sight(), a = 2 * x / w * kx - 1, b = 2 * (1 - y / h) * ky - 1, m = cam.m, X = cam.ox + a * cam.hw, Y = cam.oy + b * cam.hh, off = k => m[k] * X + m[4 + k] * Y; if (cam.flat) { const n = cam.near; return { origin: [0, 1, 2].map(k => cam.eye[k] + off(k) + cam.fwd[k] * n), direction: V.norm(cam.fwd) }; } return { origin: [...cam.eye], direction: V.norm([0, 1, 2].map(k => off(k) + cam.fwd[k])) };
+  },
+  project(point) {
+    const { cam, kx, ky, w, h } = this.sight(), v = M.point(cam.V, numbers(point, 'point', 3, 1)), z = -v[2], s = cam.flat ? 1 : z || 1e-12, a = (v[0] / s - cam.ox) / cam.hw, b = (v[1] / s - cam.oy) / cam.hh, x = (a + 1) / 2 / kx * w, y = (1 - (b + 1) / 2 / ky) * h; return { x, y, distance: z, seen: (cam.flat || z > 0) && x >= 0 && y >= 0 && x <= w && y <= h };
+  },
+  pick(x, y) {
+    if (this.dead || !this.flat) return null; const flat = this.flat, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), k = V.dot(D, cam.fwd), t0 = cam.flat ? 0 : cam.near / k, inf = this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30, list = []; let best = null;
+    for (const it of flat.items) { if (it.hidden) continue; let a = t0, b = inf; for (let j = 0; j < 3; j++) { const i = 1 / (D[j] || 1e-300), p = (it.lo[j] - O[j]) * i, q = (it.hi[j] - O[j]) * i; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } if (a <= b + Math.abs(b) * 1e-6) list.push([a, it]); } list.sort((p, q) => p[0] - q[0]);
+    for (const [at, it] of list) { if (best && at > best.t) break; const h = this.pickIn(it, O, D, t0, best ? best.t : inf); if (h) best = { ...h, it }; } if (!best) return null;
+    const { it, t, triangle } = best, c = [0, 1, 2].map(i => { const o = (it.v + it.prim.idx[triangle * 3 + i]) * STRIDE; return [flat.f[o], flat.f[o + 1], flat.f[o + 2]]; }), N = V.norm(V.cross(V.sub(c[1], c[0]), V.sub(c[2], c[0]))), n = flat.model.nodes[it.node]; return { node: it.node, mesh: n.mesh, part: flat.model.meshes[n.mesh].prims.indexOf(it.prim), triangle, position: V.add(O, V.mul(D, t)), normal: it.flipped ? V.mul(N, -1) : N, distance: t };
+  },
+  // Each mesh has one tree in its own space, shared by every node that shows it. A mesh that bends has one for each node, where its corners are now.
+  pickIn(it, O, D, t0, t1) {
+    const flat = this.flat, p = it.prim, n = flat.model.nodes[it.node], bends = p.targets.length || n.skin >= 0 && p.joints, own = bends ? it : p, pos = bends ? flat.f.subarray(it.v * STRIDE, (it.v + it.n) * STRIDE) : p.pos, S = bends ? STRIDE : 3; let q = own.tree; if (bends && q && q.at !== this.geometry) q.old = true;
+    if (q && q.old) { refit(q.T, pos, S, p.idx); q.old = false; if (treeCost(q.T) > q.cost * 2.5) q = null; } if (!q) { const T = buildTree(pos, S, p.idx, STACK); q = own.tree = { T, cost: treeCost(T), old: false }; } q.at = this.geometry;
+    if (bends) return nearest(q.T, pos, S, p.idx, O, D, t0, t1); const W = flat.world[it.node], size = Math.max(Math.abs(W[0]) + Math.abs(W[1]) + Math.abs(W[2]), 1e-30); if (Math.abs(M.det3(W)) < size ** 3 * 1e-18) return null; const I = M.inv(W); return nearest(q.T, pos, S, p.idx, M.point(I, O), [0, 1, 2].map(k => I[k] * D[0] + I[4 + k] * D[1] + I[8 + k] * D[2]), t0, t1);
+  },
+
+  // ---- the overlay, drawn at the canvas's own size on a layer of its own, then laid over whatever mode is showing. The layer is kept while nothing in it changes.
+  drawOverlay() {
+    const { g, gl, m, flat, canvas: c, overlay: all } = this, free = k => { if (k.g === g) g.free(...k.held); }; all.old.splice(0).forEach(free); if (!all.items.size || !m) { this.overDirty = false; return; } if (!g.ready('over') || !g.ready('shadow')) { this.overDirty = true; return; }
+    const w = c.width, h = c.height; let L = this.layer; if (!L || L.g !== g || L.w !== w || L.h !== h) { if (L) free(L); const s = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES), ms = s && s.length ? Math.min(4, s[0]) : 0, t = g.tex2(w, h, gl.RGBA8, 0, 0, null, gl.LINEAR), d = g.rb(w, h, gl.DEPTH_COMPONENT24, ms, 4), r = g.rb(w, h, gl.RGBA8, ms, 4), draw = g.fbo([r], d), out = g.fbo([t]); L = this.layer = { g, w, h, t, draw, out, held: [t, d, r, draw, out], key: '', shape: '' }; }
+    const { cam, kx, ky } = this.sight(), span = cam.far - cam.near, [n, f] = cam.flat ? [cam.near - span * 4, cam.far + span * 4] : [this.camera.near ? cam.near : Math.min(cam.near, cam.far * 2e-4), this.camera.far ? cam.far : cam.far * 20], P = M.proj(cam.hw, cam.hh, cam.ox, cam.oy, n, f, cam.flat); for (let i = 0; i < 4; i++) { const v = i * 4; P[v] = P[v] / kx + P[v + 3] * (1 / kx - 1); P[v + 1] = P[v + 1] / ky + P[v + 3] * (1 / ky - 1); }
+    const VP = M.mul(P, cam.V), shape = this.geometry + ' ' + VP.join(), key = shape + ' ' + all.version; if (key !== L.key) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); const list = [...all.items.values()];
+      if (L.shape !== shape && list.some(i => i.depth === 'test')) { L.shape = shape; gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); g.set(g.use('shadow'), { uVP: VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); if (flat.solidCount) gl.drawElements(gl.TRIANGLES, flat.solidCount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); } // glass hides nothing
+      gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); const q = g.use('over'), dot = w / (c.clientWidth || w), srgb = v => { v = clamp(v, 0, 1); return v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055; };
+      for (const it of list) { if (!it.card || it.card.g !== g) it.card = this.overlayOnCard(it); const a = clamp(it.colour[3], 0, 1), test = it.depth === 'test'; test ? gl.enable(gl.DEPTH_TEST) : gl.disable(gl.DEPTH_TEST); g.set(q, { uVP: it.matrix ? M.mul(VP, it.matrix) : VP, uHalf: [w / 2, h / 2], uNear: !test ? 0 : cam.flat ? 2e-4 : 2e-3, uCol: [...it.colour.slice(0, 3).map(v => srgb(v) * a), a] }); for (const { kind, vao, n } of it.card.sets) { g.set(q, { uKind: kind, uWide: (kind === 2 ? it.size : it.width) * dot / 2 }); gl.bindVertexArray(vao); if (kind) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); else gl.drawArrays(gl.TRIANGLES, 0, n); } }
+      gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, L.draw); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, L.out); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST); L.key = key; }
+    g.flat(null, w, h); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); g.set(g.use('copy'), { uC: L.t, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); this.overDirty = false;
+  },
+  overlayOnCard(it) {
+    const { g, gl } = this, card = { g, held: [], sets: [] }; for (const [kind, d, each] of [[0, it.triangles, 3], [1, it.lines, 6], [2, it.points, 3]]) { if (!d) continue; const vao = g.hold('VertexArray', gl.createVertexArray(), 0), b = g.hold('Buffer', gl.createBuffer(), d.byteLength); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); for (const i of kind ? [0, 1] : [0]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, each * 4, kind === 1 ? i * 12 : 0); gl.vertexAttribDivisor(i, kind ? 1 : 0); } gl.bindVertexArray(null); card.held.push(vao, b); card.sets.push({ kind, vao, n: d.length / each }); } return card;
+  }
+};
+Object.defineProperties(Engine.prototype, Object.getOwnPropertyDescriptors(EDIT));
+Object.assign(Flat.prototype, {
+  hides(i) { const N = this.model.nodes; for (let k = i; k >= 0; k = N[k].parent) if (N[k].hidden) return true; return false; },
+  under(i) { const N = this.model.nodes, s = new Set, go = k => { if (!N[k] || s.has(k)) return; s.add(k); N[k].children.forEach(go); }; go(i); return s; },
+  // some objects again, where they are now; only: the corners that changed
+  again(items, only) { const L = this.stand(...this.last); for (const it of items) this.place(it, this.world, L[it.node].w, only); this.measure(); },
+  // one mesh has grown or shrunk: a new list, with everything else copied across as it is
+  relay(p) {
+    const { f, idx, items } = this, was = items.map(it => [it.v, it.i]); let nv = 0, ni = 0; for (const it of items) { it.v = nv; it.i = ni; it.n = it.prim.pos.length / 3; it.count = it.prim.idx.length; nv += it.n; ni += it.count; } this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); const U = this.u = new Uint32Array(this.buf), u = new Uint32Array(f.buffer), I = this.idx = new Uint32Array(ni);
+    items.forEach((it, k) => { if (it.prim === p) { this.join(it); this.dress(it); return; } const [v, i] = was[k], by = it.v - v; U.set(u.subarray(v * STRIDE, (v + it.n) * STRIDE), it.v * STRIDE); for (let j = 0; j < it.count; j++) I[it.i + j] = idx[i + j] + by; }); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
+  }
+});
 
 // ---- models we made ourselves, worked out by code each time they are asked for
 function dice(seed) { let s = seed | 0; return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }

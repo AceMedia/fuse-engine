@@ -1,4 +1,4 @@
-# Fuse Engine API, version 0.7.0
+# Fuse Engine API, version 0.8.0
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`
@@ -164,6 +164,44 @@ The view pauses itself while the page is hidden or the canvas is out of sight.
 Gets modes ready before anybody asks for them, so the first change to one does not hold up the page. Call it behind a loading screen, after `load()`: `await engine.prepare(['preview', 'stylised'])`. Its shaders are built in the background, then each mode is drawn once at 16 dots across, out of sight. That small draw can still take some tens of milliseconds, which is why it belongs in the loading. With no model open it only builds the shaders.
 
 `engine.inView(pad = 0)` gives a function `(min, max) => boolean` that says whether a box is in the live view. `pad` widens the sides: 0.15 is 15% more.
+
+### Editing a loaded model
+For an editor built on the engine: change the model where it lies, without `load()`. New in 0.8.0. All of it is taken at once and the live view draws again by itself. An edit made while `render()` is drawing waits until that picture is finished; if it then fails, `error` is fired.
+A mesh or a node is named by its number in the file, from 0, or by its name (the first one with it). In a scene description without `nodes`, mesh `i` is on node `i`. A mistake throws a `FuseError` that says what is wrong, and leaves the model as it was.
+
+**`engine.updateMesh(target, { positions, normals?, colours?, uvs?, indices?, range?, part? })`** changes the corners of a mesh, for every node that shows it. Give any one or more of the lists; they are copied.
+- `positions` and `normals` have three numbers for each corner, `uvs` two, `colours` three or four (linear, 0 to 1). They are in the mesh's own space, numbered as in the file, even where the engine split corners to keep edges sharp.
+- `range: { start, count }` says the lists hold only that run of corners. This is the one for sculpting: only what changed, and what it shades, is worked out and sent. It cannot go with `indices`.
+- Without `normals` they are worked out again. A file that came with normals keeps its hard edges hard and its smooth ones smooth; one without is split by angle, as when it was opened. Sending your own is quicker.
+- When the number of corners or triangles changes, the buffers are made again. Send `indices`, or the corners are taken in threes. Send `uvs` and `colours` too, as the old ones no longer fit.
+- `part` is needed when a mesh has more than one, which in a glTF means more than one material.
+- A skinned or morphing mesh can be reshaped but not given more or fewer corners. A mesh cannot be emptied: hide it. Tangents, for normal pictures, are only worked out again when the whole mesh is sent.
+
+**`engine.setTransform(target, matrix)`** places a node, relative to its parent as in glTF, and takes its children, lamps and skins along. Give 16 numbers, or any of `{ translation: [x,y,z], rotation: [x,y,z,w], scale: [x,y,z] or one number }`; what is left out stays. While an animation that moves the node is showing, the animation wins.
+
+**`engine.setVisible(target, on)`** hides or shows a node and everything under it, in every mode. A hidden model still counts in `facts().bounds`, so the light and the floor do not jump. A hidden lamp gives no light.
+
+Rendered needs its search tree after an edit. It is built once the edits have stopped for a quarter of a second, and Preview is shown until then. `render()` does not wait for that. In Wireframe, edges are looked for again when the edits stop. The bounds follow an edit, but the camera does not: call `frame()`.
+
+### Finding things: `pick`, `project`, `unproject`
+`x` and `y` are CSS pixels from the top left corner of the canvas, so `event.offsetX` and `offsetY` will do.
+
+**`engine.pick(x, y)`** gives the nearest surface there, or `null`: `{ node, mesh, part, triangle, position, normal, distance }`. `node`, `mesh`, `part` and `triangle` are numbers, `triangle` in the mesh's own order. `position` and `normal` are in world space. The normal is the triangle's own, and points away from you on a back face.
+It works on the page's own thread from the triangles themselves, as they are posed, moved and hidden now. Glass and cut-outs count as solid, and the floor is not found. The first pick on a mesh builds a search tree (about 0.6 seconds for 200,000 triangles on a Raspberry Pi 5), so call it once behind a loading screen. After that a pick takes a small part of a millisecond, and the first one after an edit brings the tree up to date.
+
+**`engine.unproject(x, y)`** gives the ray: `{ origin, direction }`. For an orthographic camera it starts at the near edge of the view. **`engine.project([x, y, z])`** gives `{ x, y, distance, seen }`: where a place is on the canvas, how far along the view, and whether that is in front of the camera and inside the canvas (it does not look for things in the way).
+
+    canvas.onpointerdown = e => { const hit = engine.pick(e.offsetX, e.offsetY); if (hit) engine.setVisible(hit.node, false); };
+
+### Lines and handles: `engine.overlay`
+A layer over the live view, in any mode, for grids, outlines and gizmos. It is not part of `render()`. A change to it does not start the picture beneath again.
+
+**`overlay.set(id, { lines?, points?, triangles?, colour, width, size, depth, matrix })`** puts something under a name, or replaces all of what was there. `lines` is pairs of places (six numbers a line), `points` three numbers each, `triangles` nine. `colour` is `[r, g, b, a]`, linear like every other colour here (white). `width` (1) and `size` (6) are CSS pixels; lines are true strips of that width, and points are round.
+`depth: 'test'` (usual) hides what is behind the model, though not behind glass; `'always'` shows it regardless. `matrix` places it in the world. Things are drawn in the order their names were first set, and do not hide each other.
+
+**`overlay.remove(id)`** and **`overlay.clear()`** take them away; `overlay.ids` lists them. They stay through `load()`, but nothing is drawn with no model open.
+
+    engine.overlay.set('x axis', { lines: [0, 0, 0, 1, 0, 0], colour: [1, 0.05, 0.05, 1], width: 2, depth: 'always' });
 
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a

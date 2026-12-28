@@ -126,6 +126,12 @@ void main(){
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
  o=vec4(r*c.a,c.a); }`);
+// lines, dots and triangles laid over the scene. A line is a strip as wide as asked for, facing the camera, cut where it goes behind it.
+const OVER_VS = HEAD + `layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; uniform mat4 uVP; uniform vec2 uHalf; uniform float uKind,uWide,uNear; out vec2 vP;
+void main(){ vec4 a=uVP*vec4(aA,1.),p=a; vP=vec2(0.); if(uKind>.5){ vec4 b=uVP*vec4(aB,1.); vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; float da=a.z+a.w,db=b.z+b.w; if(da<0.&&db<0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+ if(da<0.)a=mix(a,b,da/(da-db)); else if(db<0.)b=mix(b,a,db/(db-da)); vec2 d=(b.xy/b.w-a.xy/a.w)*uHalf,t=uKind>1.5||length(d)<1e-6?vec2(1.,0.):normalize(d); p=uKind>1.5||c.x<0.?a:b; p.xy+=(uKind>1.5?c:vec2(-t.y,t.x)*c.y)*uWide/uHalf*p.w; vP=c; }
+ p.z-=uNear*(p.w-p.z); gl_Position=p; }`;
+const OVER_FS = HEAD + `in vec2 vP; out vec4 o; uniform vec4 uCol; uniform float uKind; void main(){ float r=length(vP),w=fwidth(r); o=uCol*(uKind>1.5?1.-smoothstep(1.-w,1.,r):1.); }`;
 const COPY_FS = FULLFRAG(`uniform sampler2D uC; uniform vec4 uBox; void main(){ o=texture(uC,uBox.xy+vUv*uBox.zw); }`);
 const RESIZE_FS = FULLFRAG(`uniform sampler2D uC; uniform float uLod; void main(){ o=textureLod(uC,vUv,uLod); }`);
 const SPEC_FS = FULLFRAG(GGX + `uniform sampler2D uEnv; uniform float uRough,uTop; uniform vec2 uN;

@@ -508,6 +508,78 @@ New in 0.10.0. It is `FuseEngine.physics` with everything held to the X and Y pl
           P.show(world, engine); engine.scene2d.update('hero', { flipX: hero.facing < 0 }); engine.scene2d.step(seconds); camera.step(seconds);
         }
 
+### Sound: `FuseEngine.sound`
+
+    const sound = FuseEngine.sound({ engine });
+    sound.add('song', 'song.webm', { loop: [4.2, 62.5] }).addSheet('effects.webm', sheet);
+    sound.bus('music', { duck: { under: 'voices', level: 0.3 } });
+    sound.music('song'); sound.play('coin', { at: [2, 1, 0] });
+    sound.update();                                              // once a frame
+
+The README has the everyday calls. All of this works, silently, where there is no Web Audio.
+
+`FuseEngine.sound({ engine, groups, volume, most: 48, page, context, limiter: true, background: false, seed, memory: 128, loads: 4 })`. `memory` is how many megabytes of opened sound to keep, letting go of what was used longest ago and never of what is sounding; `loads` is how many files are fetched and opened at once. `context` can be an `OfflineAudioContext`, which draws the sound to a buffer. Sound is held while the page is hidden unless `background` is true.
+
+**`add(name, source, options)`**. `source` is an address, a list of them (the first this browser plays is used, and the next if it will not open), a File or Blob, bytes, an AudioBuffer, `{ notes }`, `{ any: [...] }` for one of several sounds, or `{ all: [...] }` for several together. In a list, `'name'` or `{ cue: 'name', after, volume, rate }`.
+
+| Option | |
+|---|---|
+| `volume`, `rate` | A number, or `[least, most]` for a different one each time |
+| `loop` | `true`, or `[from, to]` in seconds: what comes before `from` is heard once |
+| `stream` | `true` plays it as it arrives, `false` opens it whole. Left out, files over 1 MB are streamed (8 MB for WAV and FLAC) |
+| `group`, `range`, `priority` | What `play` uses unless it is told otherwise. Priority is 0 unless you say, and higher matters more |
+| `most`, `every` | How many of it at once, and the shortest time between two, in seconds |
+| `late` | Leave it out if it would start more than this many seconds late |
+| `pick` | For `any`: `'shuffle'` (never the same twice running, the usual), `'random'` or `'turn'` |
+
+`seed(n)` makes those choices come out the same again.
+
+Streaming takes a few megabytes whatever the length, where a sound opened whole takes about 23 MB for each stereo minute. In exchange it starts and loops to within a few hundredths of a second. A loop that must be seamless needs `stream: false`. Files from another site need that site's permission (CORS), and `problems` says so when it is missing. Say `stream: true` for a long file at an address and it is not asked for twice. `load(...names)` opens sounds ahead of time and gets a stream ready to start. End it with `{ idle: true }` for what can wait. Sounds that are waiting to be heard always go first, and `remove` stops one that is still being fetched.
+
+**`play(name, how)`** also takes `after` (seconds to wait, to the dot for sounds that are open), `fade` (seconds to come in over), `priority`, and `loop` as above. What it returns also has `time`. `music(name, { volume, loop, seconds, fade, rate })`: `seconds` is how long the last piece takes to go, `fade` how long this one takes to come.
+
+When there are too many sounds, the least important makes way, then the quietest, then the oldest. A new one is refused if everything there matters more. A loop too far off to hear stops using a voice, and comes back where it would have been. `stats()` gives `voices`, `asleep`, `streams`, `taken`, `refused`, `late` (began over 50 ms after they were asked for, because they were not open), `skipped`, `released` (let go to save memory), `waiting` (files being fetched or in the queue), `bytes` (what opened sounds take in memory) and `files` (the size of their files).
+
+**`addSheet(source, sheet)`**: many sounds in one file. Version 1 of the sheet:
+
+    { "fuseSounds": 1, "cues": {
+      "coin":  { "start": 0,   "length": 0.35 },
+      "step1": { "start": 0.5, "length": 0.2, "volume": 0.8 },
+      "step2": { "start": 0.8, "length": 0.2, "volume": 0.8 },
+      "engine": { "start": 1.2, "length": 2, "loop": [0.5, 1.5], "group": "ambience" },
+      "step":  { "any": ["step1", "step2"], "rate": [0.95, 1.05], "every": 0.1 } } }
+
+Times are in seconds. `loop` counts from the cue's own start. Every option of `add` can be given to a cue, apart from `stream`: a sheet is always opened whole. `length` should take in the sound's tail, and there should be a tenth of a second of quiet between cues, because squeezing a file smears it a little.
+
+**`bus(name, settings)`** sets up a group. Groups you name are made as they are needed, and nothing is made for what one does not use.
+
+| Setting | |
+|---|---|
+| `volume` | The same as `setVolume` |
+| `to` | The group it leads into, or nothing for the way out |
+| `sends` | `{ hall: 0.3 }`: how much of it also goes to other groups |
+| `most` | How many sounds it can have at once |
+| `duck` | `{ under: 'voices', level: 0.3, attack: 0.1, release: 0.6 }`: turns down to `level` while anything can be heard in `under`, a name or a list |
+| `filter` | `{ type: 'lowpass' or 'highpass', frequency, q }` |
+| `eq` | `{ low, middle, high }` in decibels, at 200, 1200 and 5000 Hz |
+| `compressor` | `{ threshold: -24, ratio: 4, knee: 12, attack: 0.005, release: 0.2 }` |
+| `echo`, `reverb` | `{ time: 0.3, again: 0.4, tone: 4000 }`, `{ seconds: 1.8, tone: 5000 }`. The group gives back only the echo or the room, so give it a group of its own and use `sends` |
+
+`null` takes a setting away. `snapshot(name, { group: settings })` keeps a set of changes and `blend(name, seconds)` goes over to it, or back with `null`. A volume in a snapshot goes on top of the group's own, so it never undoes a volume slider. `mix()` gives the whole mix as plain data and `mix(data)` puts it back. `level(group)` is `{ peak, rms }` at this moment, for meters. `limiter(on)` turns the one at the way out on or off: it only touches sound within 1.5 dB of too loud.
+
+Which files open, from `node test/sound-browser.mjs` on Linux with Chromium 159 and Firefox 151. All of them opened whole and streamed in both. The last columns are what is added to half a second of sound when it is opened whole.
+
+| | Chromium | Firefox | Added in Chromium | Added in Firefox |
+|---|---|---|---|---|
+| WAV, FLAC | yes | yes | nothing | nothing |
+| Opus in WebM | yes | yes | 0.5 ms short | nothing |
+| Opus in Ogg | yes | yes | nothing | nothing |
+| Vorbis in Ogg | yes | yes | 2.7 ms short | nothing |
+| MP3 | yes | yes | nothing | 12 ms before, 5 ms after, so loops have a gap |
+| AAC in MP4 | yes | yes | nothing | nothing |
+
+AAC depends on the system, so it may not open everywhere. Safari has not been tested. A three minute stereo song (2 MB, Opus) took 67 to 68 MB of the browser's memory opened whole, and 0 to 3 MB streamed.
+
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
 second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and

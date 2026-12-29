@@ -1,0 +1,27 @@
+// Sound in real browsers: node test/sound-browser.mjs [chromium] [firefox] [memory=a-long-file.webm]. Each browser is started plainly, opens one page (sound-cases.js) and sends back what it found.
+// It looks for a browser in CHROMIUM or FIREFOX, then with Playwright, then among those Playwright has fetched before. It never fetches one.
+import fs from 'fs'; import http from 'http'; import os from 'os'; import path from 'path'; import { createRequire } from 'module'; import { spawn } from 'child_process';
+const here = path.dirname(new URL(import.meta.url).pathname), up = path.join(here, '..'), args = process.argv.slice(2), memory = (args.find(a => a.startsWith('memory=')) || '').slice(7), wanted = args.filter(a => !a.includes('=')), KINDS = { '.js': 'text/javascript', '.wav': 'audio/wav', '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.webm': 'audio/webm', '.opus': 'audio/ogg', '.ogg': 'audio/ogg' };
+function browser(name) {
+  const env = process.env[name.toUpperCase()]; if (env) return env; try { const p = createRequire(here + '/x.js')('playwright')[name].executablePath(); if (fs.existsSync(p)) return p; } catch { /* no Playwright */ }
+  const kept = path.join(os.homedir(), '.cache/ms-playwright'); for (const d of fs.existsSync(kept) ? fs.readdirSync(kept).filter(d => d.startsWith(name + '-')).sort().reverse() : []) for (const f of name === 'firefox' ? ['firefox/firefox'] : ['chrome-linux64/chrome', 'chrome-linux/chrome']) if (fs.existsSync(path.join(kept, d, f))) return path.join(kept, d, f); return null;
+}
+// what a browser and everything it started have in memory, with what they share counted once
+function weight(pid) { const kids = new Map; for (const p of fs.readdirSync('/proc').filter(p => /^\d+$/.test(p))) try { const up = +fs.readFileSync(`/proc/${p}/stat`, 'utf8').replace(/^.*\) /, '').split(' ')[1]; kids.set(up, [...kids.get(up) || [], +p]); } catch { /* gone */ } let kb = 0; const add = p => { try { kb += +(fs.readFileSync(`/proc/${p}/smaps_rollup`, 'utf8').match(/^Pss:\s+(\d+)/m) || [0, 0])[1]; } catch { /* gone */ } (kids.get(p) || []).forEach(add); }; add(pid); return kb / 1024; }
+let bad = 0;
+async function run(name) {
+  const exe = browser(name); if (!exe) { console.log(`SKIP ${name}: there is none here`); return; } let child = null, end; const over = new Promise(k => { end = k; });
+  const files = allow => http.createServer((q, r) => {
+    const u = new URL(q.url, 'http://x'), f = path.join(up, path.normalize(u.pathname)); if (allow) r.setHeader('access-control-allow-origin', '*');
+    if (q.method === 'POST') { let b = ''; q.on('data', d => { b += d; }); q.on('end', () => { const m = JSON.parse(b); r.setHeader('content-type', 'application/json'); if (m.weigh) { r.end(JSON.stringify(process.platform === 'linux' ? weight(child.pid) : null)); return; } r.end('{}'); if (m.line) { console.log(m.line); if (m.line.startsWith('FAIL')) bad++; } if (m.done) end(); }); return; }
+    if (u.pathname === '/') { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><meta charset=utf-8><script src="/dist/fuse-engine.js"></script><script src="/test/sound-cases.js"></script>'); return; }
+    const file = u.pathname === '/memory' && memory ? path.resolve(memory) : f; if (file === f && !f.startsWith(up) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { r.statusCode = 404; r.end(); return; }
+    const all = fs.readFileSync(file), part = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); r.setHeader('content-type', KINDS[path.extname(file)] || 'application/octet-stream'); r.setHeader('accept-ranges', 'bytes'); if (part) { const a = +part[1], b = part[2] ? +part[2] : all.length - 1; r.statusCode = 206; r.setHeader('content-range', `bytes ${a}-${b}/${all.length}`); r.end(all.subarray(a, b + 1)); } else { r.setHeader('content-length', all.length); r.end(all); }
+  });
+  const main = files(false), away = files(false), open = files(true); for (const s of [main, away, open]) await new Promise(k => s.listen(0, '127.0.0.1', k)); const port = s => s.address().port, url = `http://127.0.0.1:${port(main)}/?away=${port(away)}&open=${port(open)}${memory ? '&memory=1' : ''}`, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuse-sound-'));
+  if (name === 'firefox') fs.writeFileSync(dir + '/user.js', ['media.autoplay.default,0', 'browser.shell.checkDefaultBrowser,false', 'datareporting.policy.dataSubmissionEnabled,false', 'toolkit.telemetry.reportingpolicy.firstRun,false', 'app.update.enabled,false', 'privacy.reduceTimerPrecision,false'].map(l => { const [k, v] = l.split(','); return `user_pref("${k}", ${v});`; }).join('\n'));
+  console.log('==', name); child = spawn(exe, name === 'firefox' ? ['--headless', '--no-remote', '--profile', dir, url] : ['--headless=new', '--no-first-run', '--disable-background-networking', '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${dir}`, url], { stdio: 'ignore' }); child.on('exit', () => end()); const late = setTimeout(() => { bad++; console.log('FAIL', name, 'ran out of time'); end(); }, 120000);
+  await over; clearTimeout(late); child.kill(); await new Promise(k => setTimeout(k, 1500)); for (const s of [main, away, open]) { s.closeAllConnections?.(); s.close(); } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+}
+for (const n of wanted.length ? wanted : ['chromium', 'firefox']) await run(n);
+process.exit(bad ? 1 : 0);

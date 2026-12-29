@@ -153,7 +153,9 @@ Options: `engine` (for `node`, and so the ear follows its camera), `groups` (vol
 - `waiting` is true while the browser wants a tap or a key before it will make a sound, so you can say so. The first tap on the page starts it. Loops and music asked for before then begin at that point; short sounds are let go. If taps do not reach the page, as in another frame, call `unlock()` from one.
 - `playing()` lists what is sounding, and `dispose()` ends it all.
 
-It pans from left to right. It does not tell in front from behind, muffle a sound through a wall, or echo.
+Long files are streamed, so a three minute song takes a few megabytes of memory and not seventy. Groups can lead into each other, dip under speech, echo and change together, many effects can come from one file, and important sounds keep their place when there are too many. [API.md](API.md#sound-fuseenginesound) has all of it.
+
+It pans from left to right. It does not tell in front from behind, or muffle a sound through a wall by itself.
 
 ## What each mode costs
 
@@ -204,7 +206,7 @@ No figures were taken on a phone.
 `node test/scene2d.mjs` checks sprites, layers, maps of tiles, the flat camera and flat physics without a browser. `platformer` plays a level and checks every dot of it, `mixed` puts sprites among models in every mode, `flatfx` checks flashes, dissolves, packed frames and particles between layers, `flattext` checks fonts, `flatrows` walks behind a tree from a Tiled map, `flatlight` checks lamps and shadows and prints what they cost, `lowres` checks that every dot stays square, `flatgames` plays the three examples below, and `manysprites` prints what up to 20,000 cost.
 
 Three small games show flat things at work: `examples/flat-platformer.html`, `examples/flat-rooms.html` (seen from above, with a dark cave) and `examples/flat-in-3d.html` (flat people in a solid street). Their pictures are painted in code, and the engine does all the drawing, moving and following.
-`node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser.
+`node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser. `node test/sound-browser.mjs chromium firefox` measures real sound in real browsers: clicks, loops, levels, streaming and which kinds of file open. Add `memory=FILE` to see what a long file costs. It uses the browsers that are there and never fetches one.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
 

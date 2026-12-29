@@ -13,6 +13,12 @@ Not released yet
 * Characters who walk, climb steps, jump and stay on slopes, seen from behind, through their eyes or from above. The camera comes in front of walls.
 * The physics takes steps of a sixtieth whatever the frame rate, can be put back exactly where it was, and runs without a page.
 * Sound that comes from a place or a node, at FuseEngine.sound. It fades with distance and moves from ear to ear. There are loops, music, volume groups and a pause, and it waits for the first tap where the browser asks for one.
+* Long sounds are streamed instead of being opened whole, which takes far less memory. You can say which way each one goes. A sound can have an intro that is heard once before the part that loops.
+* A mixer for sound. Groups can lead into other groups, turn down under speech, and have a filter, an equaliser, a compressor, an echo or a room. Snapshots of the mix blend from one to another, and the whole mix can be saved. A limiter keeps many sounds at once from tearing.
+* Many sounds in one file, and cues that choose between sounds, change their pitch and volume a little, or play several together.
+* Sounds can have a priority and a limit. When there are too many, the least important makes way, then the quietest, then the oldest. Loops too far off to hear rest until you come back.
+* Sounds load a few at a time with the wanted ones first, and those not used lately are let go when there are too many. A sound can have several files, and the first the browser plays is used.
+* Sound now stops while the page is hidden. background: true keeps it going.
 * Particles, with engine.particles: fire, smoke, sparks, dust, rain and snow, or your own. They come from a place or follow a node, fade where they meet the model, and are in finished pictures. The same seed and time always give the same picture.
 * Bloom and colour, with engine.setLook: bloom, contrast, saturation, warmth, tint and dark corners, beside the exposure and tone curve there were. It works in all five styles. It is all off until you ask, and then pictures are exactly as they were.
 * setPose moves every bone of a character in one call, and the graphics card does the bending. addSkin, and joints and weights in addMesh, give bones to meshes you make yourself.

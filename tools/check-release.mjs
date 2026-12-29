@@ -3,6 +3,7 @@
 // package from npm in an empty folder and draws with it. Reads public addresses only, so it needs no sign-in.
 //   node tools/check-release.mjs                 the whole check (needs Playwright and Chrome, see README)
 //   node tools/check-release.mjs --no-browser    everything but the drawing: not enough to call a release finished
+//   node tools/check-release.mjs --before        only what is in this folder, to run before anything is published
 import fs from 'fs'; import os from 'os'; import path from 'path'; import crypto from 'crypto'; import http from 'http';
 import { execFileSync } from 'child_process'; import { createRequire } from 'module'; import { fileURLToPath } from 'url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), SITE = 'https://fuse.acemedia.ninja', REPO = 'AceMedia/fuse-engine';
@@ -23,12 +24,20 @@ same('src has this version', (read('src/70-engine.js').match(/VERSION: '([^']+)'
 for (const f of manifest.files) same(`dist/${f.name} is the file in the manifest`, sha(fs.readFileSync(path.join(root, 'dist', f.name))), f.sha256);
 same('posts and docs read for this version (RELEASING.md)', (read('RELEASING.md').match(/^Posts and docs read for: (\S+)$/m) || [])[1]);
 
+// CHANGES.txt is the one changelog. The website is built from its dated entries, and says which text it had with this sum.
+const entries = fs.existsSync(path.join(root, 'CHANGES.txt')) ? read('CHANGES.txt').split(/^(?== \d)/m).slice(1).map(s => s.trim()).filter(s => /^Release Date: \S/m.test(s)) : [];
+const number = s => s.match(/^= (\S+) =/)?.[1];
+same('CHANGES.txt, newest entry with a release date', entries.length ? number(entries[0]) : 'none');
+ok('CHANGES.txt says what changed', /^\* \S/m.test(entries[0] || ''));
+if (process.argv.includes('--before')) { console.log(failed ? `\n${failed} failed. Do not publish ${V} yet.` : `\n${V} is ready to publish.`); process.exit(failed ? 1 : 0); }
+
 await step('npm', async () => same('npm, latest', (await json('https://registry.npmjs.org/fuse-engine'))['dist-tags'].latest));
 let sums = '', live = {};
 await step('website', async () => {
   live = await json(SITE + '/release.json'); same('website', live.version);
   same('website viewer is this build', live.integrity, manifest.files.find(f => f.name === 'fuse-viewer.js').integrity);
   same('changelog, newest entry', ((await text(SITE + '/changelog/')).match(/\b\d+\.\d+\.\d+\b(?=\s*<)/) || [])[0]);
+  same('website changelog is this CHANGES.txt', live.changes, sha(entries.join('\n\n')));
   const page = await text(SITE + '/download/'); sums = await text(SITE + '/download/SHA256SUMS.txt');
   ok('download page offers this version', page.includes(`fuse-engine-${V}.zip`));
   ok('download page has the npm command', page.includes('npm install fuse-engine'));

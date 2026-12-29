@@ -19,22 +19,30 @@ function tangentsFor(p) {
   for (let i = 0; i < n; i++) { const N = [nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]], t = [T[i * 3], T[i * 3 + 1], T[i * 3 + 2]], q = V.norm(V.sub(t, V.mul(N, V.dot(N, t)))), b = V.cross(N, q), s = V.dot(b, [B[i * 3], B[i * 3 + 1], B[i * 3 + 2]]) > 0 ? -1 : 1; out.set([...q, s], i * 4); } return out; // glTF: v runs down the picture
 }
 
+const clearOf = q => q.alphaMode === 'BLEND' || q.transmission > 0;
 class Flat {
   constructor(model) {
-    this.model = model; const mats = this.materials = model.materials.slice(), items = this.items = []; let nv = 0, ni = 0, fallback = -1;
+    this.model = model; this.materials = model.materials.slice(); this.plain = -1; this.items = this.gather(); this.number(); if (!this.triangles && !model.empty) throw bad('There are no surfaces in this file to show.'); this.room();
+    for (const it of this.items) { this.join(it); this.dress(it); }
+    this.know(); this.pose(null); this.pictures = model.pictures; model.materials = this.materials.slice();
+  }
+  // everything in the tree that has a surface, solid things first
+  gather() {
+    const { model, materials: mats } = this, items = []; this.bent = new Set; // meshes that have just been given tangents
     const visit = i => { const n = model.nodes[i]; if (!n || n.seen) return; n.seen = true; if (n.mesh >= 0 && model.meshes[n.mesh]) for (let p of model.meshes[n.mesh].prims) {
-      if (!p.nrm) { const f = p.joints || p.targets.length ? { ...p, nrm: normalsFor(p.pos, p.idx) } : { ...facet(p), from: p.idx, given: p.pos.length / 3 }; Object.assign(p, f); } if (p.material < 0 || !mats[p.material]) { if (fallback < 0) { fallback = mats.length; mats.push({ ...MATERIAL(), name: 'Plain', colour: [.8, .8, .8, 1] }); } p.material = fallback; }
-      if (p.uv && !p.tan && mats[p.material].tex.normal && !mats[p.material].objectNormals) p.tan = tangentsFor(p); const q = mats[p.material]; items.push({ node: i, prim: p, count: p.idx.length, material: p.material, object: items.length, name: n.name, clear: q.alphaMode === 'BLEND' || q.transmission > 0 }); } n.children.forEach(visit); };
+      if (!p.nrm) { const f = p.joints || p.targets.length ? { ...p, nrm: normalsFor(p.pos, p.idx) } : { ...facet(p), from: p.idx, given: p.pos.length / 3 }; Object.assign(p, f); } if (p.material < 0 || !mats[p.material]) { if (this.plain < 0) { this.plain = mats.length; mats.push({ ...MATERIAL(), name: 'Plain', colour: [.8, .8, .8, 1] }); } p.material = this.plain; }
+      const q = mats[p.material]; if (p.uv && !p.tan && q.tex.normal && !q.objectNormals) { p.tan = tangentsFor(p); this.bent.add(p); } items.push({ node: i, prim: p, count: p.idx.length, material: p.material, object: items.length, name: n.name, clear: clearOf(q) }); } n.children.forEach(visit); };
     // each volume used gets a row in the volume table, and so a bit that says a ray is inside it
-    model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); items.sort((a, b) => a.clear - b.clear); for (const it of items) { it.v = nv; it.i = ni; nv += it.n = it.prim.pos.length / 3; ni += it.count; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
-    if (!ni) throw bad('There are no surfaces in this file to show.');
-    this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); this.u = new Uint32Array(this.buf); this.idx = new Uint32Array(ni);
-    for (const it of items) { this.join(it); this.dress(it); }
-    this.parts = []; for (const it of items) this.parts[it.object] = model.nodes[it.node].part || 0;
-    // which nodes can move
+    model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const q of mats) if (q.slot) q.slot = 0; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); return items.sort((a, b) => a.clear - b.clear);
+  }
+  // where each object's corners and triangles go in the lists
+  number() { let nv = 0, ni = 0; for (const it of this.items) { it.v = nv; it.i = ni; nv += it.n = it.prim.pos.length / 3; ni += it.count = it.prim.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = this.items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0); this.vertices = nv; this.triangles = ni / 3; }
+  room() { this.buf = new ArrayBuffer(this.vertices * STRIDE * 4); this.f = new Float32Array(this.buf); this.u = new Uint32Array(this.buf); this.idx = new Uint32Array(this.triangles * 3); }
+  // which objects are cut-outs or shadow catchers, and which ones the animations can move
+  know() {
+    const { model, items } = this; this.parts = []; for (const it of items) this.parts[it.object] = model.nodes[it.node].part || 0; for (let i = 0; i < this.parts.length; i++) this.parts[i] ||= 0;
     const mv = new Set; for (const a of model.animations) for (const t of a.tracks) mv.add(t.node); const moves = i => { for (let k = i; k >= 0; k = model.nodes[k].parent) if (mv.has(k)) return true; return false; };
     for (const it of items) { const s = model.nodes[it.node].skin; it.moves = moves(it.node) || s >= 0 && model.skins[s] && model.skins[s].joints.some(moves); }
-    this.pose(null); this.pictures = model.pictures;
   }
   // the corner numbers of one object; a hidden one keeps its room in the list, with every triangle shrunk to nothing, so no mode has to know about it
   join(it) { const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
@@ -49,20 +57,21 @@ class Flat {
   }
   // then work out world places. Returns what changed, in corners. only: a set of objects, or whatever the animations can move
   pose(anim, time = 0, only) {
-    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
+    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { if (!all && it.byCard && this.canFold(it)) { this.fold(it); continue; } this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
   }
   measure() {
+    if (!this.items.length) { this.bounds = { min: [-1, -1, -1], max: [1, 1, 1], centre: [0, 0, 0], radius: Math.sqrt(3) }; return; } // an empty scene still needs a size, for the lamps and the camera
     const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
   }
   place(it, W, weights, only) {
     const p = it.prim, n = p.pos.length / 3, { f, u } = this, sk = this.model.nodes[it.node].skin >= 0 && p.joints && p.weights ? this.model.skins[this.model.nodes[it.node].skin] : null, mw = p.targets.length ? weights || this.model.meshes[this.model.nodes[it.node].mesh].weights || [] : [], lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; let m = W[it.node], J = null;
-    if (sk) { J = sk.joints.map((j, k) => sk.inverse ? M.mul(W[j], sk.inverse.subarray(k * 16, k * 16 + 16)) : W[j]); m = new Array(16).fill(0); } const flip = !sk && M.det3(m) < 0; if (flip !== !!it.flipped) { it.flipped = flip; for (let k = it.i; k < it.i + it.count; k += 3) { const t = this.idx[k + 1]; this.idx[k + 1] = this.idx[k + 2]; this.idx[k + 2] = t; } this.indexChanged = true; }
+    const own = sk && this.byNode(this.model.nodes[it.node]) ? m : null, flip = (!sk || !!own) && M.det3(m) < 0; it.skin = this.model.nodes[it.node].skin; if (!only) it.late = false; if (sk) { J = this.jointsOf(it); m = new Array(16).fill(0); } this.turnOver(it, flip);
     // normals go by the cofactors, so uneven scaling stays right
     let c; const cof = () => { c = [m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8], m[2] * m[9] - m[1] * m[10], m[0] * m[10] - m[2] * m[8], m[1] * m[8] - m[0] * m[9], m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4]]; if (flip) c = c.map(x => -x); }; if (!sk) cof(); it.turn = sk ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : c;
     for (let q = 0, many = only ? only.length : n; q < many; q++) {
       const k = only ? only[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
       for (let j = 0; j < mw.length; j++) { const w = mw[j], t = p.targets[j]; if (!w || !t) continue; if (t.pos) { x += w * t.pos[k * 3]; y += w * t.pos[k * 3 + 1]; z += w * t.pos[k * 3 + 2]; } if (t.nrm) { a += w * t.nrm[k * 3]; b += w * t.nrm[k * 3 + 1]; d += w * t.nrm[k * 3 + 2]; } }
-      if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
+      if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = own ? own[r] : r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
       const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
       u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
       if (p.tan) { const e = p.tan[k * 4], g = p.tan[k * 4 + 1], h = p.tan[k * 4 + 2]; u[o + 6] = pack(m[0] * e + m[4] * g + m[8] * h, m[1] * e + m[5] * g + m[9] * h, m[2] * e + m[6] * g + m[10] * h, flip ? -p.tan[k * 4 + 3] : p.tan[k * 4 + 3]); }

@@ -44,7 +44,7 @@ The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or
 ### `await engine.load(source, options?)` -> facts
 `source`: a URL on your own site, `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, a `FileList` or array of files (a .gltf with its .bin and
 pictures, an .obj with its .mtl), or a scene description. `options`: `format` (`'glb' | 'gltf' | 'obj' | 'stl' | 'rbxl'`, otherwise worked out),
-`name`, `files` (`{ 'name.bin': ArrayBuffer }`), `images` (`{ 0: { width, height, data } }`: 8-bit RGBA dots, top row first, used in place of that glTF image, which then needs no file), `frame` (true: aim the camera at it), `onProgress(text)`.
+`name`, `files` (`{ 'name.bin': ArrayBuffer }`), `images` (`{ 0: { width, height, data } }`: 8-bit RGBA dots, top row first, used in place of that glTF image, which then needs no file), `frame` (true: aim the camera at it), `empty` (true: open a file even if it has no surfaces, such as one with only lamps; new in 0.10.0), `onProgress(text)`.
 The old model is freed first. Lights and cameras inside a glTF are returned in the facts and used unless you set your own.
 Facts: `{ name, format, triangles, vertices, meshes, nodes, materials, textures, animations: [{name, seconds}], lights, cameras, bounds: {min, max, centre, radius}, warnings: [] }`.
 
@@ -191,7 +191,7 @@ A mesh or a node is named by its number in the file, from 0, or by its name (the
 - Without `normals` they are worked out again. A file that came with normals keeps its hard edges hard and its smooth ones smooth; one without is split by angle, as when it was opened. Sending your own is quicker.
 - When the number of corners or triangles changes, the buffers are made again. Send `indices`, or the corners are taken in threes. Send `uvs` and `colours` too, as the old ones no longer fit.
 - `part` is needed when a mesh has more than one, which in a glTF means more than one material.
-- A skinned or morphing mesh can be reshaped but not given more or fewer corners. A mesh cannot be emptied: hide it. Tangents, for normal pictures, are only worked out again when the whole mesh is sent.
+- A mesh with bones needs `joints` and `weights` again when it is given more or fewer corners, and a morphing one can only be reshaped. A mesh cannot be emptied: hide it. Tangents, for normal pictures, are only worked out again when the whole mesh is sent.
 
 **`engine.setTransform(target, matrix)`** places a node, relative to its parent as in glTF, and takes its children, lamps and skins along. Give 16 numbers, or any of `{ translation: [x,y,z], rotation: [x,y,z,w], scale: [x,y,z] or one number }`; what is left out stays. While an animation that moves the node is showing, the animation wins.
 
@@ -219,15 +219,155 @@ It works on the page's own thread from the triangles themselves, as they are pos
 
     canvas.onpointerdown = e => { const hit = engine.pick(e.offsetX, e.offsetY); if (hit) engine.setVisible(hit.node, false); };
 
+### Building a scene while it is open
+New in 0.10.0. Start with nothing, or with a model, and add, change, move and take away parts without `load()`. The live view and Rendered follow by themselves.
+
+    await engine.clear();                                             // an empty scene
+    const wood = engine.addMaterial({ name: 'Wood', colour: [0.4, 0.2, 0.08], roughness: 0.7 });
+    const box = engine.addMesh({ name: 'Box', ...FuseEngine.shapes.cube(0, 0, 0, 1, 1, 1), material: wood });
+    const crate = engine.addNode({ name: 'Crate', mesh: box, translation: [0, 1, 0] });
+    engine.setMaterial('Wood', { roughness: 0.2 });
+    engine.removeNode(crate);
+
+**`await engine.clear()`** opens a scene with nothing in it. `load({ meshes: [] })` does the same. Every mode draws one, with its surroundings, floor and grid. Its bounds are 2 metres across, so lamps and the camera have a size to go by.
+
+Each `add` call gives back a number, which works wherever a number or a name does. Things keep their numbers when others go, but a freed number may be given to the next thing added. As with other edits, a mistake throws a `FuseError` and changes nothing, and calls made while `render()` is drawing wait until that picture is finished. The numbers come back at once all the same.
+
+- **`addMaterial(settings)`** takes what a scene description does. `tex: { colour, normal, rough, emission, occlusion }` names pictures by number or name, or as `{ picture, nearest, wrapS, wrapT, offset, scale, rotation }`.
+- **`setMaterial(target, settings)`** changes only what you give. In `tex`, `null` takes a picture off. A colour or a roughness is cheap enough for every frame; a different picture is not, as the pictures are packed again.
+- **`addTexture(image, { name }?)`** takes an image, a canvas, an ImageBitmap or `{ width, height, data }`. It is then the engine's own copy; paint on it with `updateTexture`.
+- **`addMesh({ name, positions, indices?, normals?, uvs?, colours?, joints?, weights?, material })`** adds a shape, which is not seen until a node shows it. `parts: [{ positions, ..., material }]` gives it several materials. To change its shape, use `updateMesh`.
+- **`useMaterial(mesh, material, part?)`** puts another material on a mesh. `null` is plain grey.
+- **`addNode({ name, parent, mesh, skin, translation, rotation, scale, matrix, visible, light, camera, index, holdout, shadowCatcher })`** puts something in the scene. All of it may be left out. Many nodes can show one mesh. `light` and `camera` are as in a glTF: `{ type: 'point' | 'spot' | 'directional', color, intensity, spot }`.
+- **`setNode(target, changes)`** takes the same settings and changes only those given. `mesh: null`, `light: null` or `camera: null` takes one off.
+- **`setParent(target, parent, { keepPlace: true })`** hangs a node from another, or from nothing with `null`. It stays where it is in the world unless `keepPlace` is false.
+- **`removeNode(target)`** takes out a node and everything under it, with the labels that follow them. **`removeMesh(target)`** also takes the mesh off its nodes. **`removeMaterial(target)`** refuses while a mesh wears it.
+- **`dropUnused()`** frees the meshes no node shows, the materials no mesh wears and the pictures no material uses. It returns how many of each. `removeNode` leaves them, as you may want them again.
+- **`await append(source, { name, parent, translation, ... })`** opens another file, of any kind `load` can, under a new node of its own. It returns `{ node, nodes, meshes, materials, animations }` with their new numbers. `removeNode(node)` takes it all out again.
+- **`batch(() => { ... })`** makes many changes as one. Adding or removing something that is drawn lays out the whole scene's corners again, which takes about a millisecond for 40,000 corners on a Raspberry Pi 5, and then sends them. Inside a batch that is done once, at the end.
+
+For things that come and go all the time in a game, keep some nodes and use `setVisible` and `setTransform`, which send much less. `facts()` stays up to date, in the same object. A volume cannot be turned into an ordinary material, and morph targets can only come in with `load` or `append`.
+
+### Posing characters: `setPose`, `setTransforms`, skins
+New in 0.10.0. Move every bone of a character in one call, from your own animation, a physics body or a player's hands.
+
+    const bones = engine.addSkin({ joints: 24, inverse });                      // inverse: 24 x 16 numbers, or leave it out
+    const body = engine.addMesh({ positions, normals, indices, joints, weights, material });  // four joints and four weights a corner
+    const ann = engine.addNode({ name: 'Ann', mesh: body, skin: bones });
+    engine.setPose(ann, matrices);                                              // 24 x 16 numbers, every frame if you like
+    engine.setTransforms([[ann, { translation: [1, 0, 0] }], ['Door', doorMatrix]]);
+
+- **`setPose(target, matrices)`** takes 16 numbers for each joint, column first, in the skin's own order: where that joint is now, as seen from the node that shows the mesh. One long list or a list of matrices will do. The engine multiplies each by the skin's `inverse`. A skin without `inverse` takes your matrices as they are, so ready-made skinning matrices work too. `target` is a node, or `{ skin }` for every node that wears that skin. `null` gives the bones back to their nodes, or to rest. It works on characters from a file as well. A pose set by hand stays until `null`, even while an animation plays.
+- **`addSkin({ joints, inverse, name })`** makes a set of bones and gives its number. `joints` is how many there are, or a list of nodes; with nodes, moving a node moves its bone. **`removeSkin(target)`** refuses while a node wears it. `dropUnused()` takes unworn skins too.
+- **`joints` and `weights`** in `addMesh` and `updateMesh`: four of each for every corner. `skin` in `addNode` and `setNode` puts a skin on; `null` takes it off.
+- **`setTransforms(list)`** places many nodes as one change. Each entry is `[node, what setTransform takes]`. A mistake in any of them changes none. Use it in place of a loop of `setTransform`.
+
+**Where the bending is done.** From the first `setPose` the graphics card bends the mesh, for Wireframe, Solid, Preview and Stylised, with the same shadows and marks as ever. Meshes with morph targets, and volumes, are bent by the page. So is everything on a card that turns out not to do it: the engine checks each time that all the corners were written, and takes over if not. Live, one or two frames can be late when that happens. Animations from a file are still bent by the page unless `setPose` has been used on that mesh.
+
+**Rendered cannot follow a moving pose.** It needs its search tree made again for each one. The live view shows Preview while poses keep coming, and Rendered starts afresh a quarter of a second after the last. `render()` always draws the pose exactly, in every mode, and waits for the tree first. `pick`, and changing the mesh, work out the posed corners on the page when they need them, which costs a few milliseconds for a big mesh.
+
+### Particles: `engine.particles`
+New in 0.10.0. Fire, smoke, sparks, dust, rain, snow, or your own.
+
+    engine.particles.set('camp fire', { preset: 'fire', position: [0, 0, 0] });
+    engine.particles.set('trail', { preset: 'dust', node: 'Player 2', shape: 'sphere', radius: 0.2 });
+    engine.particles.burst('trail', 30);
+    engine.particles.step(1 / 60);          // in your own loop: they only move when you say so
+
+`set(id, settings)`, `update(id, changes)`, `remove(id)`, `clear()`, `ids`, `has(id)` work as they do for marks. **`step(seconds)`** moves time on. **`seek(time)`** goes to a moment, and works it out from the start, so a film can be drawn in any order. **`burst(id, count)`** throws out some more now. `count(id?)` is how many are alive, `positions(id)` where they are, `time` the clock and `presets` the names. The same seed, settings and steps always give the same particles; so does any other size of step, as long as the emitter is not moved, changed or burst by hand. `seek` forgets bursts made by hand and takes a moving emitter to have been where it is now.
+
+| Setting | What it is |
+|---|---|
+| `preset` | `'fire' 'smoke' 'sparks' 'dust' 'rain' 'snow'`: a starting point; anything else you give goes over it |
+| `node`, `position`, `rotation` | where they come from. With a `node`, by number or name, the place is measured from it and follows it. They are thrown along the emitter's own Y |
+| `space` | `'world'` (left behind as the emitter moves) or `'local'` (carried along) |
+| `shape` | `'cone'` with `angle` (radians from the middle) and `radius`; `'sphere'` with `radius`, thrown outwards; `'box'` with `box: [x, y, z]`, and `angle` |
+| `rate`, `bursts`, `duration` | how many a second; `[{ time, count, every }]`; seconds until it stops making them |
+| `life`, `speed` | seconds, and metres a second: one number, or `[least, most]` |
+| `gravity`, `wind`, `drag`, `wander` | metres a second squared, down as a minus number, or `[x, y, z]`; the air's speed, which counts only with `drag`; how fast the air slows them; how far they drift, in metres |
+| `size`, `vary` | metres, or up to eight sizes spread over a life; how much sizes differ, 0 to 1 |
+| `colour` | one colour, or up to eight over a life: `[r, g, b, cover]`, linear, and above 1 to glow |
+| `spin`, `stretch` | most radians a second; seconds of travel to draw them out by, for sparks and rain |
+| `image` | a picture, as `addTexture` takes. Left out, a soft round dot |
+| `blend`, `sort` | `'blend'` or `'add'`; blended ones are drawn from the back unless `sort` is false |
+| `soft` | metres over which they fade where they meet the model |
+| `max`, `seed`, `warm`, `visible` | the most at once (100,000); a whole number; true: begin as if it had been going for a while |
+
+They are in the pictures `render()` makes, in every mode; `render({ particles: false })` leaves them out. Particles take no light and cast no shadow, are not seen in mirrors, and are drawn over glass even when they are behind it. Each emitter is sorted within itself, and emitters are drawn one after another. In Rendered they are laid over the traced picture, hidden by the model as they should be but with hard edges where they meet it, and bloom does not reach them. The trace goes on beneath them while they move. They do not count towards the model's bounds.
+
+### Bloom and colour: `engine.setLook`
+New in 0.10.0. Everything here is off to begin with, and then no picture differs by a single dot from one made without it.
+
+    engine.setLook({ bloom: 0.5, contrast: 1.1, saturation: 1.1, vignette: 0.3 });
+    engine.setLook(null);                                      // all of it off, with exposure and view back as they were at first
+
+| Setting | From, to | At first | |
+|---|---|---|---|
+| `bloom` | 0, 10 | 0 | how much of the spread light is added |
+| `threshold` | 0, 100 | 1 | how bright a dot must be to spread, after exposure. Solid and Wireframe have little above 1, so go lower there |
+| `radius` | 0, 1 | 0.5 | how far it spreads, by the height of the picture, so any size looks the same |
+| `contrast`, `saturation` | 0, 4 | 1 | about middle grey; 0 is black and white |
+| `temperature`, `tint` | -1, 1 | 0 | cold to warm; green to pink |
+| `vignette` | 0, 1 | 0 | dark corners |
+| `exposure`, `view` | | 0, `'natural'` | the same settings as in `setOptions`: stops, and the tone curve |
+
+`setLook` changes only what you name, and `getLook()` gives it all back. It works in all five modes, live and in `render()`, where `render({ look: { bloom: 1 } })` sets it for one picture. Marks, labels and pictures in the scene are not touched. `output: 'float'` from Preview and Rendered is raw light and leaves the look out.
+
 ### Lines and handles: `engine.overlay`
-A layer over the live view, in any mode, for grids, outlines and gizmos. It is not part of `render()`. A change to it does not start the picture beneath again.
+A layer over the live view, in any mode, for grids, outlines and gizmos. It is not part of `render()`. A change to it does not start the picture beneath again. It uses the live camera, whatever its kind, and is seen in that engine's canvas only: where a page has several views, each has its own.
 
-**`overlay.set(id, { lines?, points?, triangles?, colour, width, size, depth, matrix })`** puts something under a name, or replaces all of what was there. `lines` is pairs of places (six numbers a line), `points` three numbers each, `triangles` nine. `colour` is `[r, g, b, a]`, linear like every other colour here (white). `width` (1) and `size` (6) are CSS pixels; lines are true strips of that width, and points are round.
-`depth: 'test'` (usual) hides what is behind the model, though not behind glass; `'always'` shows it regardless. `matrix` places it in the world. Things are drawn in the order their names were first set, and do not hide each other.
+**`overlay.set(id, mark)`** puts something under a name, or replaces all of what was there. Any of these can go in one mark:
 
-**`overlay.remove(id)`** and **`overlay.clear()`** take them away; `overlay.ids` lists them. They stay through `load()`, but nothing is drawn with no model open.
+| | |
+|---|---|
+| `lines` | pairs of places, six numbers a line |
+| `paths` | a list of lists, each a run of places joined up with round corners. `closed: true` joins the last to the first. New in 0.10.0 |
+| `points` | three numbers each. `shape` is `'round'`, `'ring'` or `'square'`, and `sizes` gives each its own size |
+| `triangles` | nine numbers each |
+| `rings`, `discs` | `[{ centre, radius, normal }]`, radius in metres. With a `normal` it lies flat across it; without one it faces you. New in 0.10.0 |
+| `outline` | a node or a list of nodes, by number or name: a line round them and all that is under them. Drawn beneath the other marks. New in 0.10.0 |
 
-    engine.overlay.set('x axis', { lines: [0, 0, 0, 1, 0, 0], colour: [1, 0.05, 0.05, 1], width: 2, depth: 'always' });
+How it looks:
+
+- `colour` is `[r, g, b, a]`, linear like every other colour here (white). `colours` has four numbers for each place in the list instead, and `colour` then tints them.
+- `width` (1) is for lines, rings and outlines, `size` (6) for points across. Both are CSS pixels. `units: 'world'` makes `size` and `sizes` metres. `round: true` gives `lines` round ends.
+- `edge` is a second colour round lines and points, `edgeWidth` (1) pixels wide, so they stand out on pale models.
+- `depth: 'test'` (usual) hides what is behind the model, though not behind glass; `'always'` shows it regardless; `'dim'` shows the hidden part at `dim` (0.25) of its strength.
+- `matrix` places it in the world. With `keepSize: true` one unit is one CSS pixel at that place, however far off it is, which is what a gizmo wants. `faceCamera: true` turns it to face you.
+- `visible: false` keeps it but does not draw it.
+
+Things are drawn in the order their names were first set, and do not hide each other. Where a see-through path has corners, the colour is a little stronger there.
+
+**`overlay.update(id, changes)`** changes some settings and leaves the rest. A list is only sent to the card when it is given again, so moving, colouring and hiding cost nothing much. A list sent every frame goes into the same buffer.
+
+**`overlay.remove(id)`** and **`overlay.clear()`** take them away; `overlay.ids` lists them and `overlay.has(id)` asks for one. They stay through `load()`, but nothing is drawn before a model or an empty scene is open.
+
+    engine.overlay.set('selected', { outline: 'Crate', colour: [1, 0.45, 0, 1], width: 2, depth: 'dim' });
+    engine.overlay.set('x arrow', { lines: [0, 0, 0, 70, 0, 0], matrix: place, keepSize: true, colour: [1, 0.05, 0.05, 1], width: 3, edge: [0, 0, 0, 0.5], depth: 'always' });
+    engine.overlay.update('x arrow', { matrix: moved });
+
+### Labels, pictures and bars: `engine.sprites`
+New in 0.10.0. Name tags, signs and health bars that have a place in the scene. The model hides them, they are drawn from the furthest to the nearest, and marks go on top. Unlike marks, they are also in the pictures `render()` makes, the same size beside the picture as in the live view; `render({ sprites: false })` leaves them out. They take no light, cast no shadow and are not seen in mirrors or through glass that bends.
+
+**`sprites.set(id, sprite)`** shows one thing:
+
+- `text`, with `font`, `fontSize` (16 CSS pixels), `weight` (600), `align` (`'left'`, `'centre'`, `'right'`), `colour`, `background`, `edge` and `edgeWidth` for a rim round the letters, `padding`, and `corner` for rounded corners. `\n` starts a new line. Load a web font before you use it.
+- `image`, a picture that has loaded: an image, a canvas, an ImageBitmap or `{ width, height, data }`. `colour` tints it, and `nearest: true` keeps its dots sharp. When you have drawn on a canvas again, give it again.
+- `bar: { value, colour, back }`, with `value` from 0 to 1. It is 60 by 6 unless you give a `size`.
+
+Where it goes:
+
+- `position`, in the world, or from `node` if you give one (by number or name). It then follows that node, hides with it and goes when it is removed.
+- `size` is a height, or `[width, height]`. `units` is `'pixels'` (the usual) or `'world'` for metres, where a label is 0.25 high unless you say.
+- `facing` is `'camera'`, `'upright'` (it turns to you but stands straight) or `'fixed'` (turned by `rotation`, a quaternion, and its node).
+- `anchor` is the part of it that sits at the place: `[0.5, 0.5]` is the middle, `[0.5, 0]` the middle of the bottom edge. `offset` moves it by CSS pixels, right and up.
+- `opacity`, `visible`, and `depth` and `dim` as for marks.
+
+`sprites.update(id, changes)`, `remove(id)`, `clear()`, `ids` and `has(id)` work as they do for the overlay. Changing a place or a bar's `value` is cheap; new words are drawn on a canvas and sent.
+
+    engine.sprites.set('ann', { text: 'Ann', node: 'Player 2', position: [0, 2, 0], anchor: [0.5, 0], edge: [0, 0, 0, 0.8] });
+    engine.sprites.set('ann health', { bar: { value: 1 }, node: 'Player 2', position: [0, 2, 0], anchor: [0.5, 1] });
+    engine.sprites.update('ann health', { bar: { value: 0.6 } });
 
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a

@@ -34,6 +34,16 @@ New in 0.7, for bigger scenes: a large model is drawn in parts and the parts out
 
 Newer than 0.7, for editors: change a loaded model without opening it again (`updateMesh`, `setTransform`, `setVisible`), find what is under the pointer (`pick`, `project`, `unproject`), and lay lines, points and handles over the live view (`engine.overlay`). See "Editing a loaded model" in `API.md`.
 
+New in 0.10, for building: start from an empty scene (`engine.clear()`) and add, change, move and remove nodes, meshes, materials and pictures while it is open (`addNode`, `addMesh`, `addMaterial`, `setParent`, `removeNode`, `append`), draw outlines round what is selected, rings, joined lines and handles that keep their size (`engine.overlay`), and hang labels, pictures and health bars in the scene (`engine.sprites`). See "Building a scene while it is open", "Lines and handles" and "Labels, pictures and bars" in `API.md`. Physics and sound are further down this page.
+
+Also new in 0.10: particles (`engine.particles`: fire, smoke, sparks, dust, rain, snow and your own), bloom and colour grading (`engine.setLook`, all off until asked for), and whole poses at once (`setPose`, `setTransforms`, `addSkin`), bent by the graphics card. Rendered shows a pose exactly once it stops moving, and Preview until then. See "Posing characters", "Particles" and "Bloom and colour" in `API.md`.
+
+    await engine.clear();
+    const box = engine.addMesh({ ...FuseEngine.shapes.cube(0, 0, 0, 1, 1, 1), material: engine.addMaterial({ colour: [0.8, 0.3, 0.1] }) });
+    engine.addNode({ name: 'Box', mesh: box, translation: [0, 1, 0] });
+    engine.overlay.set('selected', { outline: 'Box', colour: [1, 0.45, 0, 1], width: 2 });
+    engine.sprites.set('name', { text: 'My box', node: 'Box', position: [0, 1, 0], anchor: [0.5, 0] });
+
 ## The name
 
 "Fuse.js" is a widely used JavaScript search library, and it uses the names `fuse.js` and `Fuse`. So nothing here is called that: the global is `FuseEngine`, the element is `fuse-viewer` and the files are `fuse-engine` and `fuse-viewer`.
@@ -59,6 +69,89 @@ If you bundle your own code, `npm install fuse-engine` and import it. The page n
 For the tag in a bundle, `import 'fuse-engine/viewer'` once and write `<fuse-viewer>` in the page. That needs 0.6.1 or newer.
 
 The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&turn=1`. Also `sample`, `mode`, `buttons=0`, `floor=0`, `world` and `back` (a colour such as `2b2d31`).
+
+## Game physics
+
+`FuseEngine.physics` moves a small world of solid things and tells you what met what. New in 0.10.0. It draws nothing, and needs no page and no engine, so a game can be tested in Node. Metres, seconds, kilograms and radians, with Y up. A turn is `[x, y, z, w]`.
+
+    const { createWorld, addNode, controller, advance, show } = FuseEngine.physics;
+    const world = createWorld();
+    addNode(world, engine, 'Ground', { shape: 'mesh' });              // still, from its own triangles
+    addNode(world, engine, 'Crate', { kind: 'dynamic', mass: 5 });    // falls and tumbles, as a box that fits it
+    addNode(world, engine, 'Coin', { trigger: true });                // passed through, but told of
+    addNode(world, engine, 'Hero', { kind: 'character' });            // walks, as a capsule
+    const hero = controller(world, 'Hero', { view: 'third' });
+
+    function frame(seconds) {                                         // once a frame, with the time since the last
+      for (const e of advance(world, seconds, { each: () => hero.step({ x, y, sprint, jump }) }))
+        if (e.type === 'trigger-enter' && e.a === 'Coin') engine.setVisible('Coin', false);
+      show(world, engine); engine.setCamera({ ...hero.camera(seconds), fovY: 0.9 });
+    }
+
+**Worlds.** `createWorld({ gravity: [0, -9.81, 0], apart, stay })`. `apart` is pairs of layers that pass through each other, as `{ 'ghost|wall': true }` with the two names in alphabetical order. `stay: true` also tells, every step, of whatever is still touching.
+
+**Bodies.** `addBody(world, { id, kind, shape, p, q, ... })` adds one and returns it.
+
+- `kind`: `static` never moves, `dynamic` falls and is pushed, `kinematic` goes where you send it and carries what stands on it, `character` walks.
+- `shape`: `shapes.box(x, y, z)` (whole sizes), `shapes.sphere(r)`, `shapes.capsule(r, height)` or `shapes.mesh(positions, indices?, scale?)`. A mesh is for things that do not fall, and only the front of its faces is solid. It is searched with the engine's own tree, the one Rendered uses. A character is always a capsule, and it stays upright.
+- `p` and `q` are its place and turn, `offset` is from there to the middle of the shape, and `scale` is only kept for giving back: make the shape the right size.
+- `mass` (1), `friction` (0.6), `bounce` (0), `gravityScale` (1), `lockMove` and `lockTurn` (`[x, y, z]`, true to hold still), `trigger`, `layer` (`'default'`).
+- `character: { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50 }`: metres a second, metres high, metres, and degrees. It climbs steps up to `stepHeight`, treats slopes steeper than `maxSlope` as walls, and follows the ground down again.
+
+`fit({ positions, indices }, type, scale?)` gives a `{ shape, offset }` that goes round some geometry. `addNode(world, engine, node, options)` does that for a node of the open model, in its place; `shape` is a type or a shape of your own, `id` its name in the world, and the rest is as for `addBody`. `removeBody(world, id)` takes one away. `bodyOf(world, id)` is the body itself, with its speed `v`, and `character.grounded`, `ground` (what it stands on) and `normal`.
+
+**Moving on.** `step(world, dt?)` does one step of a sixtieth and returns what happened. `advance(world, seconds, { each, most: 5 })` is for a frame loop: it takes as many steps of exactly a sixtieth as fit and keeps the rest for next time, so a game runs the same at any frame rate. `each` is called before every step. After a long wait it does `most` steps and drops the rest.
+
+| Event | When | Also has |
+|---|---|---|
+| `collision`, `collision-end` | two solid things begin or stop touching | on `collision`: `point`, `normal` (from `a` to `b`), `speed` (how hard) |
+| `trigger-enter`, `trigger-exit` | something goes into or out of a trigger. `a` is the trigger | |
+| `collision-stay`, `trigger-stay` | every step in between, with `stay: true` | |
+
+**Places.** `placeOf(world, id)` gives `{ t, r, s }`, as in a node. `setTransform(world, id, place)` puts a body somewhere at once, and `moveTo(world, id, place)` carries a kinematic one there over the next step. A place is `{ t, r }`, or `{ px, py, pz, rx, ry, rz }` with the turn in degrees (X, then Y, then Z); `transformOf` gives that kind back. `show(world, engine)` moves the nodes of everything added with `addNode`, and sends only what has moved.
+`setVelocity(world, id, v, spin?)`, `applyForce(world, id, newtons)` for the next step, `applyImpulse(world, id, push, at?)` for a knock.
+
+**Looking about.** Each gives `{ id, distance, point, normal }`, or `null`. Options: `ignore: [ids]`, `triggers: true`, and `layer` to see only what that layer meets.
+
+- `raycast(world, from, direction, max?, options?)` is the first thing along a line.
+- `sweep(world, shape, at, direction, max?, options?)` is the first thing a box, sphere or capsule would meet if it were slid along. `at` is a place or `[x, y, z]`. What it starts inside is ignored. The corners of boxes count as rounded by a millimetre.
+- `overlaps(world, shape, at, options?)` lists the ids of what it would touch if it stood there.
+
+**Characters.** `controller(world, id, options)` steers one and says where its camera goes. `view` is `third` (behind), `first` (its eyes) or `top` (from above). Options: `yaw`, `pitch`, `distance`, `speed`, `sprintSpeed` (8), `turnToFace` (true), `turnSpeed`, `aim` and `eyes` (how far up the body, 0 to 1), `nearest`, `furthest`.
+
+- `step({ x, y, sprint, jump, walk })` before each physics step. `x` is right and `y` forwards, -1 to 1, as the camera sees it. `walk` adds a speed in the world.
+- `look(across, up)` turns the view, `zoom(by)` moves it nearer or further, `setView(view, options?)` changes it.
+- `camera(seconds)` gives `{ position, target }`. The third-person one comes in front of walls that are in the way.
+- The front of a model is +Z. The parts are there too: `steer()`, `roomBehind()`, `setCharacterInput(world, id, { move: [x, 0, z], jump })` and `face(world, id, angle)`.
+
+**Going back.** `snapshot(world)` and `restore(world, snapshot)` bring everything back exactly. The same start and the same steps give the same end, to the last digit, in the same browser. Two different browsers may differ in the last digits of a sine, so do not count on it between players.
+`outline(body)` gives lines round a body for `engine.overlay.set(id, { lines })`, to see what the physics really uses.
+
+It has no joints, ropes, wheels or cloth, and characters do not crouch. Two hundred moving bodies in one pile take about 9 ms a step on a Raspberry Pi 5.
+
+## Sound from a place
+
+`FuseEngine.sound({ engine })` plays sounds that get quieter with distance and move from ear to ear. New in 0.10.0. Where there is no Web Audio, as in Node, every call still works and nothing is heard.
+
+    const sound = FuseEngine.sound({ engine });
+    sound.add('hum', 'hum.ogg').add('coin', { notes: [['square', 988, 988, 0, 0.07, 0.25], ['square', 1319, 1319, 0.07, 0.28, 0.25]] });
+    sound.play('hum', { node: 'Fridge', loop: true, range: 8 });
+    sound.play('coin', { at: [2, 1, 0] });
+    sound.update();                                                   // once a frame
+
+Options: `engine` (for `node`, and so the ear follows its camera), `groups` (volume groups and how loud each begins; there are always `music` and `effects`), `volume` (1), `most` (48 sounds at once), `page` (where the first tap is listened for, usually `document`) and `context` (an AudioContext of your own).
+
+- `add(name, source, { volume }?)` names a sound. `source` is an address, a File or Blob, bytes, an AudioBuffer, or `{ notes }`, each note being `[wave, from Hz, to Hz, starts at, lasts, loudness]`. Nothing is fetched until it is wanted; `await load(...names)` gets sounds ready first, and is `false` if any would not open. `problems` says why.
+- `play(name, { at, node, from, range: 20, volume, loop, rate, group })` returns `{ playing, stop(fade), volume(v), move(at) }`, or `null` if there is no sound of that name. `at` is `[x, y, z]` or a function that gives one, such as `() => physics.placeOf(world, 'Ball')?.t`. With neither `at` nor `node` it is heard everywhere. `from` is whose sound it is. A loop already going round from the same one carries on. A sound is full within a metre and gone at `range`. `rate` does not change notes.
+- A loop ends when the node, or the place from `at`, is gone. A short sound finishes where it was.
+- `stop({ name, from, group, fade })` stops what fits, or everything but the music. `music(name, { volume: 0.6, loop: true, seconds: 1 })` plays one piece at a time and fades the last one out; `music(null)` stops it.
+- `setVolume(group, v)` with `'all'` for everything, and `mute(on)`.
+- `update(camera?)` once a frame. Without an engine, give it a camera as in `setCamera`, or `{ eye, right }`.
+- `pause()` and `resume()` hold everything where it is with the game.
+- `waiting` is true while the browser wants a tap or a key before it will make a sound, so you can say so. The first tap on the page starts it. Loops and music asked for before then begin at that point; short sounds are let go. If taps do not reach the page, as in another frame, call `unlock()` from one.
+- `playing()` lists what is sounding, and `dispose()` ends it all.
+
+It pans from left to right. It does not tell in front from behind, muffle a sound through a wall, or echo.
 
 ## What each mode costs
 
@@ -104,6 +197,9 @@ No figures were taken on a phone.
 `node test/helpers.mjs` checks the clouds, flight, floors and recorded answers without a browser; `clouds`, `flying` and `steady` in `test/run.mjs` check them in one.
 `node test/scenes.mjs` checks the 0.7 helpers without a browser; `culling`, `farshadows`, `shaders`, `prepare` and `scenes` in `test/run.mjs` check the rest and the example pages.
 `node test/edit.mjs` checks editing, picking and the overlay's list without a browser; `editing` in `test/run.mjs` compares edited models with the same ones opened afresh, in every mode, and prints what an edit costs beside `load()`.
+`node test/live.mjs` checks scenes built while they are open, marks and sprites without a browser; `building` compares such scenes with the same ones opened whole, in every mode, and `marks` looks for each mark and sprite where it should be.
+`node test/motion.mjs` checks poses, particles and the look's settings without a browser. `posing` compares meshes bent by the card with the page's own sums in every mode, `particles` looks for them in every mode, `looks` checks bloom and colour (and, with an older build at `test/old-engine.js`, that nothing changes by default), and `posecost` prints what a pose costs.
+`node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
 

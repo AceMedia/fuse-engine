@@ -1,0 +1,97 @@
+== Changelog ==
+
+= 0.10.0 =
+Not released yet
+
+* A scene can start empty and be built while it is open. engine.clear opens one with nothing in it. addNode, addMesh, addMaterial and addTexture put things in, setNode, setMaterial, useMaterial and setParent change them, and removeNode takes them out, all without loading a model again.
+* append opens another file inside the scene you have, and batch makes many changes as one.
+* load can open a file with no surfaces, such as one with only lamps, if you ask with empty: true.
+* Marks for editors can do more: outlines round a node, rings and discs, joined lines with round corners, dots of other shapes and sizes, a colour for each corner, an edge that keeps lines clear on pale models, and handles that stay the same size however far off they are.
+* Marks behind the model can be dimmed as well as hidden. overlay.update changes one setting and leaves the rest, and a mark sent every frame uses the same memory on the card.
+* Labels, pictures and bars can stand in the scene, with engine.sprites. They follow a node, face you or lie still, and are measured in pixels or metres. Finished pictures include them.
+* Physics for games, at FuseEngine.physics: boxes, balls, capsules and still meshes, things that fall, triggers, rays, and shapes slid along to see what they would meet. It tells you what began to touch, is touching and has stopped.
+* Characters who walk, climb steps, jump and stay on slopes, seen from behind, through their eyes or from above. The camera comes in front of walls.
+* The physics takes steps of a sixtieth whatever the frame rate, can be put back exactly where it was, and runs without a page.
+* Sound that comes from a place or a node, at FuseEngine.sound. It fades with distance and moves from ear to ear. There are loops, music, volume groups and a pause, and it waits for the first tap where the browser asks for one.
+* Particles, with engine.particles: fire, smoke, sparks, dust, rain and snow, or your own. They come from a place or follow a node, fade where they meet the model, and are in finished pictures. The same seed and time always give the same picture.
+* Bloom and colour, with engine.setLook: bloom, contrast, saturation, warmth, tint and dark corners, beside the exposure and tone curve there were. It works in all five styles. It is all off until you ask, and then pictures are exactly as they were.
+* setPose moves every bone of a character in one call, and the graphics card does the bending. addSkin, and joints and weights in addMesh, give bones to meshes you make yourself.
+* setTransforms places many nodes as one change. For 500 boxes it took 2 ms, where setTransform for each took 50 ms.
+* The live Rendered style shows Preview while a character is being posed, and starts afresh a quarter of a second after it stops. Finished pictures always show the pose exactly.
+
+= 0.9.0 =
+Release Date: 28 December 2026
+
+* For editors built on the engine: updateTexture paints on a picture of the model where it lies, without loading the model again. You send only the patch that changed.
+* The world behind the model can be brighter, dimmer or softer than the light it gives, with backgroundStrength and backgroundBlur.
+* A light can have a range, so it fades away to nothing at a distance you choose.
+* loadWorld reads Radiance .hdr pictures, ready to light a scene. It can make big ones smaller on the way.
+* A picture used as the world can have an id. The engine then knows it again, and does not work through another copy of it.
+* setWorld and setLights now refuse some mistakes at once, such as a picture of the wrong size. They used to go wrong later, while drawing.
+* The script is 371 KB, or 128 KB gzipped. It was 359 KB and 124 KB.
+
+= 0.8.0 =
+Release Date: 28 December 2026
+
+* For editors built on the engine: updateMesh changes a model where it lies, without loading it again. Changing 500 corners of a 100,000 corner model took 1.7 ms on a Raspberry Pi, where loading it again took 26.5 ms.
+* setTransform and setVisible move and hide a part of the model without loading it again.
+* pick tells you what is under a point on the screen: the part, the triangle, the place and the way it faces. The first pick on a big model takes a moment, and the ones after it take almost none.
+* project and unproject go between a place in the model and a point on the screen.
+* engine.overlay draws lines, points and faces over the model, for handles, cages and cursors. Lines can be as wide as you like.
+* The live Rendered style now starts again from clean after it has shown Preview during an edit.
+* The script is 359 KB, or 124 KB gzipped. It was 324 KB and 112 KB.
+
+= 0.7.0 =
+Release Date: 26 December 2026
+
+* Big models are drawn in parts, and the parts out of view are left out. The picture is the same. Standing in a field of 6.3 million triangles, a frame went from 17.6 to 12.5 ms on my Apple M4. With all of it in view there is no difference.
+* engine.prepare gets styles ready before anybody asks for them. On the same machine the longest stop while going through four of them fell from 56 to 5 ms. The work moves to the loading, where it takes about 38 ms.
+* farShadows lets the shadows of a small, far off moving model wait a moment. With four shadowed lamps a frame went from 6.5 to 4.1 ms. It is off unless you ask for it.
+* Helpers for scenes that are built while people are in them: share gives every job one time limit a frame, pace and hold save sorting and rebuilding from far away, and shaders builds your own shaders before they are needed.
+* heights reads ground heights worked out before, and goes back to working them out if the ground has changed.
+* floors can send the storey as well as the height, so people stand on the right floor when two devices do not quite agree.
+* The script is 324 KB, or 112 KB gzipped. It was 301 KB and 104 KB.
+
+= 0.6.1 =
+Release Date: 26 December 2026
+
+* Fixed: the fuse-viewer tag drew nothing when it was imported from npm into a bundle. Import 'fuse-engine/viewer' now works. Pages that use the script tag were never affected.
+* Fuse Engine is on npm: npm install fuse-engine.
+
+= 0.6.0 =
+Release Date: 26 December 2026
+
+* A painted cloudscape for the surroundings, fair, stormy, at dusk or at night. It lights the model too. Use world="clouds" with background="world".
+* Fly the camera through a model with the keys, the mouse or a gamepad, with FuseEngine.flight.
+* The live view can drop its resolution a step at a time while it moves, if a device cannot keep up. This is off unless you ask for it with steady.
+* The fuse-viewer element can show its surroundings as the backdrop, with background="world".
+* Helpers for scenes people walk about in: floors keeps them on the right storey of a building, and record and replay save working out the same heights on every visit.
+
+= 0.5.1 =
+Release Date: 24 December 2026
+
+* Fixed: Blockbench files failed to open in 0.5.0.
+
+= 0.5.0 =
+Release Date: 24 December 2026
+
+* Opens block models saved from MagicaVoxel (.vox), with their colours, glass, glow and metal.
+* Opens box models saved from Blockbench (.bbmodel), with the pictures kept inside the file. Animations are not played.
+* Wireframe lines can be drawn 1 to 4 pixels wide.
+* Try your own file gains two more examples: a block castle and a tin robot.
+
+= 0.4.0 =
+Release Date: 24 December 2026
+
+* Opens places and models saved from Roblox Studio (.rbxl, .rbxlx, .rbxm, .rbxmx): blocks, balls, cylinders and wedges with their colours and materials. Scripts are never run.
+* The fuse-viewer element gains open(), to show a file a visitor picks from their own device.
+* A new page on the site, Try your own file, opens any supported file in the browser without uploading it.
+
+= 0.3.0 =
+Release Date: 24 December 2026
+
+* First public release, under the MIT licence.
+* The fuse-viewer element: one script and one tag put a model on a page. An iframe page covers places without scripts.
+* Rendered gains fog, smoke and fire, cut-outs and shadow catchers, light passes, cloth sheen and a sky only the camera sees.
+* Rendered is built only with the parts a scene uses, so its first picture arrives sooner.
+* The Blender add-on is published as a preview, version 0.3.1.

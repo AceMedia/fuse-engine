@@ -202,10 +202,13 @@ function weld(P, idx) {
   }
   const pos = new Float32Array(first.length * 3); first.forEach((v, i) => { pos[i * 3] = P[v]; pos[i * 3 + 1] = P[v + 1]; pos[i * 3 + 2] = P[v + 2]; }); return { pos, idx: out };
 }
+// one material, and the corners of one mesh, as a scene description gives them
+const materialFrom = (m, name) => { const o = { ...MATERIAL(), name, ...m, tex: m.tex || {} }; o.colour = [...o.colour]; if (o.colour.length < 4) o.colour.push(1); const v = volumeOf(m.volume); return v ? { ...volumeMaterial(v, o.name), index: o.index } : o; };
+function cornersFrom(m) { const n = m.positions.length / 3, c = m.colours; let col = null; if (c) { const w = c.length / n; col = new Float32Array(n * 4).fill(1); for (let i = 0; i < n; i++) for (let j = 0; j < w; j++) col[i * 4 + j] = c[i * w + j]; } return { pos: Float32Array.from(m.positions), nrm: m.normals && Float32Array.from(m.normals), uv: m.uvs && Float32Array.from(m.uvs), col, idx: m.indices ? Uint32Array.from(m.indices) : Uint32Array.from({ length: n }, (_, k) => k) }; }
 function loadScene(s, opt) {
-  if (!(s.meshes && s.meshes.length) && !(s.volumes && s.volumes.length)) throw bad('There is nothing in this scene.'); s = { ...s, meshes: s.meshes || [] };
-  const mats = (s.materials || []).map((m, i) => { const o = { ...MATERIAL(), name: `Material ${i + 1}`, ...m, tex: m.tex || {} }; o.colour = [...o.colour]; if (o.colour.length < 4) o.colour.push(1); const v = volumeOf(m.volume); return v ? { ...volumeMaterial(v, o.name), index: o.index } : o; });
-  const o = simple(opt.name || s.name || 'scene', 'scene', s.meshes.map(m => { const n = m.positions.length / 3, c = m.colours; let col = null; if (c) { const w = c.length / n; col = new Float32Array(n * 4).fill(1); for (let i = 0; i < n; i++) for (let j = 0; j < w; j++) col[i * 4 + j] = c[i * w + j]; } return { name: m.name, pos: Float32Array.from(m.positions), nrm: m.normals && Float32Array.from(m.normals), uv: m.uvs && Float32Array.from(m.uvs), col, idx: m.indices ? Uint32Array.from(m.indices) : Uint32Array.from({ length: n }, (_, k) => k), material: m.material ?? 0, matrix: m.matrix, holdout: m.holdout, shadowCatcher: m.shadowCatcher }; }), mats);
+  s = { ...s, meshes: s.meshes || [] };
+  const mats = (s.materials || []).map((m, i) => materialFrom(m, `Material ${i + 1}`));
+  const o = simple(opt.name || s.name || 'scene', 'scene', s.meshes.map(m => ({ name: m.name, ...cornersFrom(m), material: m.material ?? 0, matrix: m.matrix, holdout: m.holdout, shadowCatcher: m.shadowCatcher })), mats); o.empty = !s.meshes.length && !(s.volumes && s.volumes.length);
   for (const q of s.volumes || []) { const i = o.nodes.push({ name: q.name || 'Smoke', children: [], parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], m: null, mesh: -1, skin: -1, w: null, light: null, camera: null }) - 1; o.roots.push(i); addGrid(o, i, q, q.data, q.emissionData); }
   o.view = s.view || null; o.detail = s.detail || 0; o.pictures = s.pictures || []; o.animations = s.animations || []; if (s.nodes) { o.nodes = s.nodes.map((n, i) => ({ name: `Node ${i + 1}`, children: [], parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], m: null, mesh: -1, skin: -1, w: null, light: null, camera: null, ...n })); o.nodes.forEach((n, i) => n.children.forEach(c => o.nodes[c].parent = i)); o.roots = o.nodes.map((n, i) => i).filter(i => o.nodes[i].parent < 0); } return o;
 }
@@ -663,22 +666,30 @@ function tangentsFor(p) {
   for (let i = 0; i < n; i++) { const N = [nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]], t = [T[i * 3], T[i * 3 + 1], T[i * 3 + 2]], q = V.norm(V.sub(t, V.mul(N, V.dot(N, t)))), b = V.cross(N, q), s = V.dot(b, [B[i * 3], B[i * 3 + 1], B[i * 3 + 2]]) > 0 ? -1 : 1; out.set([...q, s], i * 4); } return out; // glTF: v runs down the picture
 }
 
+const clearOf = q => q.alphaMode === 'BLEND' || q.transmission > 0;
 class Flat {
   constructor(model) {
-    this.model = model; const mats = this.materials = model.materials.slice(), items = this.items = []; let nv = 0, ni = 0, fallback = -1;
+    this.model = model; this.materials = model.materials.slice(); this.plain = -1; this.items = this.gather(); this.number(); if (!this.triangles && !model.empty) throw bad('There are no surfaces in this file to show.'); this.room();
+    for (const it of this.items) { this.join(it); this.dress(it); }
+    this.know(); this.pose(null); this.pictures = model.pictures; model.materials = this.materials.slice();
+  }
+  // everything in the tree that has a surface, solid things first
+  gather() {
+    const { model, materials: mats } = this, items = []; this.bent = new Set; // meshes that have just been given tangents
     const visit = i => { const n = model.nodes[i]; if (!n || n.seen) return; n.seen = true; if (n.mesh >= 0 && model.meshes[n.mesh]) for (let p of model.meshes[n.mesh].prims) {
-      if (!p.nrm) { const f = p.joints || p.targets.length ? { ...p, nrm: normalsFor(p.pos, p.idx) } : { ...facet(p), from: p.idx, given: p.pos.length / 3 }; Object.assign(p, f); } if (p.material < 0 || !mats[p.material]) { if (fallback < 0) { fallback = mats.length; mats.push({ ...MATERIAL(), name: 'Plain', colour: [.8, .8, .8, 1] }); } p.material = fallback; }
-      if (p.uv && !p.tan && mats[p.material].tex.normal && !mats[p.material].objectNormals) p.tan = tangentsFor(p); const q = mats[p.material]; items.push({ node: i, prim: p, count: p.idx.length, material: p.material, object: items.length, name: n.name, clear: q.alphaMode === 'BLEND' || q.transmission > 0 }); } n.children.forEach(visit); };
+      if (!p.nrm) { const f = p.joints || p.targets.length ? { ...p, nrm: normalsFor(p.pos, p.idx) } : { ...facet(p), from: p.idx, given: p.pos.length / 3 }; Object.assign(p, f); } if (p.material < 0 || !mats[p.material]) { if (this.plain < 0) { this.plain = mats.length; mats.push({ ...MATERIAL(), name: 'Plain', colour: [.8, .8, .8, 1] }); } p.material = this.plain; }
+      const q = mats[p.material]; if (p.uv && !p.tan && q.tex.normal && !q.objectNormals) { p.tan = tangentsFor(p); this.bent.add(p); } items.push({ node: i, prim: p, count: p.idx.length, material: p.material, object: items.length, name: n.name, clear: clearOf(q) }); } n.children.forEach(visit); };
     // each volume used gets a row in the volume table, and so a bit that says a ray is inside it
-    model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); items.sort((a, b) => a.clear - b.clear); for (const it of items) { it.v = nv; it.i = ni; nv += it.n = it.prim.pos.length / 3; ni += it.count; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
-    if (!ni) throw bad('There are no surfaces in this file to show.');
-    this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); this.u = new Uint32Array(this.buf); this.idx = new Uint32Array(ni);
-    for (const it of items) { this.join(it); this.dress(it); }
-    this.parts = []; for (const it of items) this.parts[it.object] = model.nodes[it.node].part || 0;
-    // which nodes can move
+    model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const q of mats) if (q.slot) q.slot = 0; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); return items.sort((a, b) => a.clear - b.clear);
+  }
+  // where each object's corners and triangles go in the lists
+  number() { let nv = 0, ni = 0; for (const it of this.items) { it.v = nv; it.i = ni; nv += it.n = it.prim.pos.length / 3; ni += it.count = it.prim.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = this.items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0); this.vertices = nv; this.triangles = ni / 3; }
+  room() { this.buf = new ArrayBuffer(this.vertices * STRIDE * 4); this.f = new Float32Array(this.buf); this.u = new Uint32Array(this.buf); this.idx = new Uint32Array(this.triangles * 3); }
+  // which objects are cut-outs or shadow catchers, and which ones the animations can move
+  know() {
+    const { model, items } = this; this.parts = []; for (const it of items) this.parts[it.object] = model.nodes[it.node].part || 0; for (let i = 0; i < this.parts.length; i++) this.parts[i] ||= 0;
     const mv = new Set; for (const a of model.animations) for (const t of a.tracks) mv.add(t.node); const moves = i => { for (let k = i; k >= 0; k = model.nodes[k].parent) if (mv.has(k)) return true; return false; };
     for (const it of items) { const s = model.nodes[it.node].skin; it.moves = moves(it.node) || s >= 0 && model.skins[s] && model.skins[s].joints.some(moves); }
-    this.pose(null); this.pictures = model.pictures;
   }
   // the corner numbers of one object; a hidden one keeps its room in the list, with every triangle shrunk to nothing, so no mode has to know about it
   join(it) { const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
@@ -693,20 +704,21 @@ class Flat {
   }
   // then work out world places. Returns what changed, in corners. only: a set of objects, or whatever the animations can move
   pose(anim, time = 0, only) {
-    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
+    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { if (!all && it.byCard && this.canFold(it)) { this.fold(it); continue; } this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
   }
   measure() {
+    if (!this.items.length) { this.bounds = { min: [-1, -1, -1], max: [1, 1, 1], centre: [0, 0, 0], radius: Math.sqrt(3) }; return; } // an empty scene still needs a size, for the lamps and the camera
     const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
   }
   place(it, W, weights, only) {
     const p = it.prim, n = p.pos.length / 3, { f, u } = this, sk = this.model.nodes[it.node].skin >= 0 && p.joints && p.weights ? this.model.skins[this.model.nodes[it.node].skin] : null, mw = p.targets.length ? weights || this.model.meshes[this.model.nodes[it.node].mesh].weights || [] : [], lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; let m = W[it.node], J = null;
-    if (sk) { J = sk.joints.map((j, k) => sk.inverse ? M.mul(W[j], sk.inverse.subarray(k * 16, k * 16 + 16)) : W[j]); m = new Array(16).fill(0); } const flip = !sk && M.det3(m) < 0; if (flip !== !!it.flipped) { it.flipped = flip; for (let k = it.i; k < it.i + it.count; k += 3) { const t = this.idx[k + 1]; this.idx[k + 1] = this.idx[k + 2]; this.idx[k + 2] = t; } this.indexChanged = true; }
+    const own = sk && this.byNode(this.model.nodes[it.node]) ? m : null, flip = (!sk || !!own) && M.det3(m) < 0; it.skin = this.model.nodes[it.node].skin; if (!only) it.late = false; if (sk) { J = this.jointsOf(it); m = new Array(16).fill(0); } this.turnOver(it, flip);
     // normals go by the cofactors, so uneven scaling stays right
     let c; const cof = () => { c = [m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8], m[2] * m[9] - m[1] * m[10], m[0] * m[10] - m[2] * m[8], m[1] * m[8] - m[0] * m[9], m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4]]; if (flip) c = c.map(x => -x); }; if (!sk) cof(); it.turn = sk ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : c;
     for (let q = 0, many = only ? only.length : n; q < many; q++) {
       const k = only ? only[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
       for (let j = 0; j < mw.length; j++) { const w = mw[j], t = p.targets[j]; if (!w || !t) continue; if (t.pos) { x += w * t.pos[k * 3]; y += w * t.pos[k * 3 + 1]; z += w * t.pos[k * 3 + 2]; } if (t.nrm) { a += w * t.nrm[k * 3]; b += w * t.nrm[k * 3 + 1]; d += w * t.nrm[k * 3 + 2]; } }
-      if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
+      if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = own ? own[r] : r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
       const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
       u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
       if (p.tan) { const e = p.tan[k * 4], g = p.tan[k * 4 + 1], h = p.tan[k * 4 + 2]; u[o + 6] = pack(m[0] * e + m[4] * g + m[8] * h, m[1] * e + m[5] * g + m[9] * h, m[2] * e + m[6] * g + m[10] * h, flip ? -p.tan[k * 4 + 3] : p.tan[k * 4 + 3]); }
@@ -889,12 +901,25 @@ void main(){
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
  o=vec4(r*c.a,c.a); }`);
-// lines, dots and triangles laid over the scene. A line is a strip as wide as asked for, facing the camera, cut where it goes behind it.
-const OVER_VS = HEAD + `layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; uniform mat4 uVP; uniform vec2 uHalf; uniform float uKind,uWide,uNear; out vec2 vP;
-void main(){ vec4 a=uVP*vec4(aA,1.),p=a; vP=vec2(0.); if(uKind>.5){ vec4 b=uVP*vec4(aB,1.); vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; float da=a.z+a.w,db=b.z+b.w; if(da<0.&&db<0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
- if(da<0.)a=mix(a,b,da/(da-db)); else if(db<0.)b=mix(b,a,db/(db-da)); vec2 d=(b.xy/b.w-a.xy/a.w)*uHalf,t=uKind>1.5||length(d)<1e-6?vec2(1.,0.):normalize(d); p=uKind>1.5||c.x<0.?a:b; p.xy+=(uKind>1.5?c:vec2(-t.y,t.x)*c.y)*uWide/uHalf*p.w; vP=c; }
- p.z-=uNear*(p.w-p.z); gl_Position=p; }`;
-const OVER_FS = HEAD + `in vec2 vP; out vec4 o; uniform vec4 uCol; uniform float uKind; void main(){ float r=length(vP),w=fwidth(r); o=uCol*(uKind>1.5?1.-smoothstep(1.-w,1.,r):1.); }`;
+// Lines, dots and triangles laid over the scene. Kind 0: triangles, 1: a line as a strip facing the camera, 2: a dot, a ring or a square, 3: a line with round ends. Anything that goes behind the camera is cut there.
+// Places on the screen are worked out here in full (w is 1), so what the next part is given runs evenly over the screen.
+const INK = `vec4 ink(vec4 c){ c=clamp(c,0.,1.); return vec4(mix(c.rgb*12.92,1.055*pow(max(c.rgb,vec3(1e-5)),vec3(1./2.4))-.055,step(vec3(.0031308),c.rgb))*c.a,c.a); }`;
+const OVER_VS = HEAD + INK + `layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; layout(location=2) in vec4 aCa; layout(location=3) in vec4 aCb; layout(location=4) in float aS; uniform mat4 uVP; uniform vec2 uHalf; uniform vec4 uCol; uniform float uKind,uWide,uNear,uMore,uDot,uPx; uniform bool uPlain; out vec2 vP; out vec4 vC; flat out vec2 vL;
+void main(){ vec4 a=uVP*vec4(aA,1.),ca=uPlain?vec4(1.):aCa,cb=uPlain?vec4(1.):aCb; vP=vL=vec2(0.); vC=ink(ca*uCol); if(uKind<.5){ a.z-=uNear*(a.w-a.z); gl_Position=a; return; }
+ vec4 b=uKind==2.?a:uVP*vec4(aB,1.); vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; float da=a.z+a.w,db=b.z+b.w; if(da<0.&&db<0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+ if(da<0.){ float t=da/(da-db); a=mix(a,b,t); ca=mix(ca,cb,t); } else if(db<0.){ float t=db/(db-da); b=mix(b,a,t); cb=mix(cb,ca,t); }
+ vec3 A=a.xyz/a.w,B=b.xyz/b.w,p=A; if(uKind==2.){ float r=aS*.5*(uPx>0.?uPx/a.w:uDot)+uMore; vP=c*(r+1.); p.xy+=vP/uHalf; vL=vec2(r,uWide); }
+ else { vec2 d=(B.xy-A.xy)*uHalf; float l=length(d); vec2 t=l<1e-6?vec2(1.,0.):d/l,q=vec2(-t.y,t.x); if(c.x>0.){ p=B; ca=cb; } vC=ink(ca*uCol); if(uKind<2.)p.xy+=q*c.y*uWide/uHalf; else { float w=uWide+1.; p.xy+=(t*c.x+q*c.y)*w/uHalf; vP=vec2(c.x<0.?-w:l+w,c.y*w); vL=vec2(l,uWide); } }
+ p.z-=uNear*(1.-p.z); gl_Position=vec4(p,1.); }`;
+const OVER_FS = HEAD + `in vec2 vP; in vec4 vC; flat in vec2 vL; out vec4 o; uniform float uKind; uniform int uShape; void main(){ float a=1.; if(uKind==2.){ float r=length(vP); a=uShape==1?vL.y+.5-abs(r-vL.x+vL.y):vL.x+.5-(uShape==2?max(abs(vP.x),abs(vP.y)):r); } else if(uKind>2.)a=vL.y+.5-length(vec2(vP.x-clamp(vP.x,0.,vL.x),vP.y)); o=vC*clamp(a,0.,1.); }`;
+// The outline of an object: its shape alone (MASK), then how far each dot is from the nearest dot of it, along the rows and then down the columns (AROUND). Red counts all of the shape, green the part that can be seen.
+const MASK_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; void main(){ if(mt(vM,3).x==1.){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(1.); }`;
+const AROUND_FS = HEAD + INK + `in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform float uWide,uDim; uniform bool uDown; uniform vec4 uCol;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy),s=textureSize(uC,0); float K=uWide+2.; int n=int(ceil(uWide))+1; vec2 d=vec2(K); for(int i=-n;i<=n;i++){ ivec2 q=p+(uDown?ivec2(0,i):ivec2(i,0)); if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,s)))continue; vec2 t=texelFetch(uC,q,0).rg; if(uDown){ t*=K; d=min(d,sqrt(float(i*i)+t*t)); } else d=min(d,mix(vec2(K),float(abs(i))+1.-t,step(.01,t))); }
+ if(!uDown){ o=vec4(d/K,0.,1.); return; } vec2 a=clamp(uWide+1.-d,0.,1.); o=ink(uCol)*clamp(d.x,0.,1.)*max(a.y,a.x*uDim); }`;
+// a label, a picture or a bar: one corner and two sides, already placed
+const SPRITE_VS = HEAD + `uniform vec4 uAt,uX,uY; uniform float uNear; out vec2 vUv; void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1); vUv=vec2(c.x,1.-c.y); vec4 p=uAt+uX*c.x+uY*c.y; p.z-=uNear*(p.w-p.z); gl_Position=p; }`;
+const SPRITE_FS = HEAD + INK + `in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform vec4 uCol,uBack; uniform float uFill,uFade; uniform bool uBar; void main(){ o=ink(uCol); if(uBar)o=mix(ink(uBack),o,clamp((uFill-vUv.x)/max(fwidth(vUv.x),1e-6)+.5,0.,1.)); else o*=texture(uC,vUv); o*=uFade; }`;
 const COPY_FS = FULLFRAG(`uniform sampler2D uC; uniform vec4 uBox; void main(){ o=texture(uC,uBox.xy+vUv*uBox.zw); }`);
 const RESIZE_FS = FULLFRAG(`uniform sampler2D uC; uniform float uLod; void main(){ o=textureLod(uC,vUv,uLod); }`);
 const SPEC_FS = FULLFRAG(GGX + `uniform sampler2D uEnv; uniform float uRough,uTop; uniform vec2 uN;
@@ -1030,6 +1055,42 @@ const CLEAN_FS = FULLFRAG(`uniform sampler2D uC,uN; uniform float uCount,uK; uni
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy),z=textureSize(uC,0); vec4 c=texelFetch(uC,p,0),n=texelFetch(uN,p,0)/uCount; float nl=length(n.xyz),l=lum(c.rgb),va=0.; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)va+=(x==0?2.:1.)*(y==0?2.:1.)*texelFetch(uC,clamp(p+ivec2(x,y),ivec2(0),z-1),0).a; float sd=uK*sqrt(va/16.)+1e-5,w=1.,gz=max(abs(dFdx(n.w)),abs(dFdy(n.w))); vec4 s=c;
  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ if(x==0&&y==0)continue; ivec2 q=p+ivec2(x,y)*uStep; if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,z)))continue; vec4 d=texelFetch(uC,q,0),m=texelFetch(uN,q,0)/uCount; float k=(x==0?.375:abs(x)==1?.25:.0625)*(y==0?.375:abs(y)==1?.25:.0625)/.140625,ml=length(m.xyz),a=nl<.05||ml<.05?(abs(nl-ml)<.05?1.:0.):pow(max(0.,dot(n.xyz,m.xyz)/(nl*ml)),64.),b=exp(-abs(m.w-n.w)/(.004+gz*float(uStep)*length(vec2(x,y)))),e=exp(-abs(lum(d.rgb)-l)/sd); k*=a*b*e; s+=vec4(d.rgb*k,d.a*k*k); w+=k; } o=vec4(s.rgb/w,s.a/(w*w)); }`);
 const SHOW_FS = FULLFRAG(VIEW + `uniform sampler2D uX1,uX2; uniform bool uCaught; uniform sampler2D uS,uS2,uA,uC; uniform vec4 uCount; uniform float uClean; uniform vec4 uBack; void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 s=(texelFetch(uS,p,0)+texelFetch(uS2,p,0))/(uCount.x+uCount.y); vec3 c=s.rgb; if(uClean>0.)c=mix(c,texelFetch(uC,p,0).rgb*(texelFetch(uA,p,0).rgb/uCount.z+.05),uClean); float a=clamp(s.a,0.,1.); if(uCaught){ vec4 w=texelFetch(uX1,p,0),q=texelFetch(uX2,p,0); vec3 l=vec3(.2126,.7152,.0722); float k=dot(q.rgb,l),d=k>0.?(w.a/(uCount.x+uCount.y))*(1.-clamp(dot(w.rgb,l)/k,0.,1.)):0.; if(a>.999)c*=1.-d; a=min(a+d,1.); } if(uBack.a>.5){ c+=uBack.rgb*(1.-a); a=1.; } o=uView==4?vec4(c,a):vec4(look(c/max(a,1e-4))*a,a); }`);
+// The same finish with bloom and grading in it. These are programs of their own, so a picture that asks for neither is drawn exactly as before.
+const MORE = VIEW.replace('vec3 look(vec3 c){', 'vec3 plain(vec3 c){') + `
+uniform bool uGrade; uniform sampler2D uGlow; uniform vec3 uTone,uTint; uniform vec4 uSpot; uniform float uGlowK; float aura=0.; // a page lays pictures over each other in display colours, so a glow on a clear background needs more cover than it has light
+vec4 bloom(vec4 c){ if(uGlowK<=0.)return c; vec3 b=texture(uGlow,uSpot.xy+vUv*uSpot.zw).rgb*uGlowK; float g=min(1.,max(b.r,max(b.g,b.b))*uExp),k=1.-c.a; aura=k*(pow(g,1./2.2)-g); return vec4(c.rgb+b,c.a+k*g); }
+vec3 look(vec3 c){ if(!uGrade||uView==4)return plain(c); c=max(c,vec3(0.))*uExp*uTint; c=.18*pow(max(c,vec3(1e-6))/.18,vec3(uTone.x)); c=max(mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,uTone.y),vec3(0.)); c*=1.-uTone.z*smoothstep(.25,1.05,length((uSpot.xy+vUv*uSpot.zw)*2.-1.)*.7071); return plain(c/uExp); }
+`;
+const put1 = (s, a, b) => { if (!s.includes(a)) throw Error('A shader has changed: ' + a); return s.replace(a, () => b); };
+const JOIN2_FS = put1(put1(put1(JOIN_FS, VIEW, MORE + 'uniform sampler2D uP;'), ' c=c+(1.-c.a)*bg; vec3 r=', ' { vec4 p=texture(uP,vUv); c=p+(1.-p.a)*c; } c=bloom(c+(1.-c.a)*bg); vec3 r='), ' o=vec4(r*c.a,c.a); }', ' c.a=min(1.,c.a+aura); o=vec4(r*c.a,c.a); }'); // uP: particles, which go in front of soft corners and behind nothing
+const GRADE_FS = FULLFRAG(MORE + `uniform sampler2D uC; void main(){ vec4 c=bloom(texelFetch(uC,ivec2(gl_FragCoord.xy),0)); vec3 r=look(c.rgb/max(c.a,1e-4)); c.a=min(1.,c.a+aura); o=vec4(r*c.a,c.a); }`);
+// Spreading light. Step 0 keeps what is brighter than the threshold, 1 goes to half the size (13 looks), 2 comes back up (9 looks). After Jimenez, "Next generation post processing in Call of Duty", 2014.
+const GLOW_FS = FULLFRAG(`uniform sampler2D uC; uniform vec2 uE,uBox; uniform vec3 uCut; uniform int uStep;
+vec3 at(float x,float y){ vec3 c=texture(uC,clamp(vUv*uBox+vec2(x,y)*uE,vec2(0.),uBox-uE*.5)).rgb; if(uStep==0){ if(!(c.r>=0.&&c.g>=0.&&c.b>=0.))return vec3(0.); float l=max(c.r,max(c.g,c.b))*uCut.y,k=uCut.x*.2,s=clamp(l-uCut.x+k,0.,2.*k); s=s*s/(4.*k+1e-5); c*=max(s,l-uCut.x)/max(l,1e-5)*min(1.,uCut.z/max(l,1e-5)); } return c; }
+void main(){ if(uStep==0){ o=vec4((at(-.5,-.5)+at(.5,-.5)+at(-.5,.5)+at(.5,.5))*.25,1.); return; }
+ if(uStep==1){ vec3 c=at(0.,0.)*.125+(at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))*.125+(at(-2.,-2.)+at(2.,-2.)+at(-2.,2.)+at(2.,2.))*.03125+(at(0.,-2.)+at(-2.,0.)+at(2.,0.)+at(0.,2.))*.0625; o=vec4(c,1.); return; }
+ o=vec4((at(0.,0.)*4.+(at(-1.,0.)+at(1.,0.)+at(0.,-1.)+at(0.,1.))*2.+at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))/16.*uCut.x,1.); }`);
+// Particles. Each is three texels: where it began and when, how it set off and how long it lives, and four numbers of its own. Where it is now follows from those, so any moment can be drawn without the ones before it.
+const MOTE_VS = HEAD + `layout(location=7) in uint aI; uniform sampler2D uD; uniform mat4 uVP,uAt; uniform vec4 uEye; uniform vec3 uX,uY,uFwd,uPull; uniform float uNow,uDrag,uStretch,uSpin,uWander,uVary; uniform int uFirst,uCap,uColN,uSizeN; uniform bool uSorted; uniform vec4 uCols[8]; uniform float uSizes[8]; out vec2 vUv; out vec4 vC; out float vZ;
+void main(){ gl_Position=vec4(2.,2.,2.,1.); vUv=vec2(0.); vC=vec4(0.); vZ=0.; int i=uSorted?int(aI):(uFirst+gl_InstanceID)%uCap; ivec2 q=ivec2((i&511)*3,i>>9); vec4 a=texelFetch(uD,q,0),b=texelFetch(uD,q+ivec2(1,0),0),r=texelFetch(uD,q+ivec2(2,0),0);
+ float t=uNow-a.w; if(t<0.||t>=b.w)return; float f=uDrag<1e-3?t:(1.-exp(-uDrag*t))/uDrag,h=uDrag<1e-3?t*t*.5:(t-f)/uDrag; vec3 p=a.xyz+b.xyz*f+uPull*h,v=b.xyz*(1.-uDrag*f)+uPull*f; vec2 w=r.zw*6.2831853,s=2.1*t*(.7+.6*r.wz); p+=uWander*vec3(sin(w.x+s.x)-sin(w.x),0.,sin(w.y+s.y)-sin(w.y));
+ float l=t/b.w,k=l*float(uColN-1); int j=min(int(k),7); vC=mix(uCols[j],uCols[min(j+1,uColN-1)],k-float(j)); k=l*float(uSizeN-1); j=min(int(k),7); float z=mix(uSizes[j],uSizes[min(j+1,uSizeN-1)],k-float(j))*(1.-uVary*r.x); if(z<=0.||vC.a<=0.)return;
+ p=(uAt*vec4(p,1.)).xyz; v=mat3(uAt)*v; vZ=dot(p-uEye.xyz,uFwd); if(uEye.w>.5){ if(vZ<=0.)return; vC.a*=clamp(vZ/z-.25,0.,1.); }
+ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1); vUv=vec2(c.x,1.-c.y); c-=.5; vec2 e; if(uStretch>0.){ vec2 d=vec2(dot(v,uX),dot(v,uY)); float n=length(d); d=n<1e-6?vec2(0.,1.):d/n; e=vec2(d.y,-d.x)*c.x*z+d*c.y*(z+n*uStretch); } else { float g=uSpin!=0.?r.y*6.2831853+uSpin*(r.w*2.-1.)*t:0.; vec2 d=vec2(cos(g),sin(g)); e=z*vec2(d.x*c.x-d.y*c.y,d.y*c.x+d.x*c.y); }
+ vec4 P=uVP*vec4(p+uX*e.x+uY*e.y,1.); P.z=clamp(P.z,-P.w,P.w); gl_Position=P; }`; // the near and far edges fit the model, and particles may be outside them
+const MOTE_FS = HEAD + VIEW + `in vec2 vUv; in vec4 vC; in float vZ; out vec4 o; uniform sampler2D uC,uGeo; uniform bool uPic,uInk,uAdd,uClear; uniform float uSoft;
+void main(){ vec4 c=vC; if(uPic)c*=texture(uC,vUv); else { vec2 p=vUv*2.-1.; float d=1.-dot(p,p); if(d<=0.)discard; c.a*=d*d; }
+ if(uSoft>0.){ float g=abs(texelFetch(uGeo,ivec2(gl_FragCoord.xy),0).w),k=g-vZ; if(g>0.&&k>-.1*uSoft)c.a*=clamp(k/uSoft,0.,1.); } // further behind than that, it is seen through glass
+ vec3 l=uInk?look(c.rgb):c.rgb; l*=c.a; o=vec4(l,uAdd?(uClear?min(1.,max(l.r,max(l.g,l.b))):0.):c.a); }`;
+// Bones: a corner at rest in, the same corner bent out, in the form of the list everything is drawn from.
+const BEND_VS = HEAD + UNPACK + `layout(location=0) in vec3 aP; layout(location=1) in uint aN; layout(location=2) in vec2 aU; layout(location=3) in uint aT; layout(location=4) in uint aC; layout(location=5) in vec2 aV; layout(location=6) in uvec4 aJ; layout(location=7) in vec4 aW; uniform sampler2D uBones; uniform int uFrom,uCount,uMatNo,uObjNo; uniform float uTurned;
+out vec3 oP; flat out uint oN; out vec2 oU; flat out uint oT,oC; out vec2 oV; flat out uint oM,oO;
+uint packed(vec3 v,float s){ v/=max(abs(v.x)+abs(v.y)+abs(v.z),1e-30); vec2 e=v.xy; if(v.z<0.)e=(1.-abs(v.yx))*vec2(v.x<0.?-1.:1.,v.y<0.?-1.:1.); ivec2 q=ivec2(round(e*32767.)); return uint(q.x&65535)|uint((q.y&65534)|(s<0.?1:0))<<16; }
+void bone(int j,float w,inout vec4 a,inout vec4 b,inout vec4 c){ int i=uFrom+j; ivec2 q=ivec2(i%341*3,i/341); a+=w*texelFetch(uBones,q,0); b+=w*texelFetch(uBones,q+ivec2(1,0),0); c+=w*texelFetch(uBones,q+ivec2(2,0),0); }
+void main(){ vec4 a=vec4(0.),b=a,c=a; float s=0.; for(int i=0;i<4;i++){ int j=int(aJ[i]); if(aW[i]>0.&&j<uCount){ s+=aW[i]; bone(j+1,aW[i],a,b,c); } } if(s>0.){ a/=s; b/=s; c/=s; } else bone(0,1.,a,b,c);
+ vec4 p=vec4(aP,1.); oP=vec3(dot(a,p),dot(b,p),dot(c,p)); vec3 n=unDir(aN); oN=packed(uTurned*vec3(dot(cross(b.xyz,c.xyz),n),dot(cross(c.xyz,a.xyz),n),dot(cross(a.xyz,b.xyz),n)),1.); if(aT==0u)oT=0u; else { vec3 t=unDir(aT); oT=packed(vec3(dot(a.xyz,t),dot(b.xyz,t),dot(c.xyz,t)),uTurned*unSign(aT)); }
+ oU=aU; oV=aV; oC=aC; oM=uint(uMatNo); oO=uint(uObjNo); gl_Position=vec4(0.); }`;
+const NONE_FS = HEAD + 'void main(){}';
 
 // ---- the graphics card: programs that compile in the background, targets, tables, and a record of what is held so it can all be freed
 const hidden = () => typeof document !== 'undefined' && document.hidden;
@@ -1046,7 +1107,7 @@ class GL {
   freeAll() { for (const o of [...this.held.keys()]) this.free(o); for (const k in this.progs) this.gl.deleteProgram(this.progs[k].p); this.progs = {}; }
   // start: begin compiling. ready: finished, without waiting. use: finished, waiting if need be.
   start(name) {
-    if (this.progs[name]) return this.progs[name]; const gl = this.gl, [kind, on] = name.split(':'), vs = PROGRAMS[kind][0], want = on == null ? null : on.split(','), fs = trim(PROGRAMS[kind][1], want).replace('//parts', partsOf(want)), p = gl.createProgram(), sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; }); gl.linkProgram(p); return this.progs[name] = { p, sh, u: null, at: performance.now() };
+    if (this.progs[name]) return this.progs[name]; const gl = this.gl, [kind, on] = name.split(':'), vs = PROGRAMS[kind][0], want = on == null ? null : on.split(','), fs = trim(PROGRAMS[kind][1], want).replace('//parts', partsOf(want)), p = gl.createProgram(), sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; }); if (PROGRAMS[kind][2]) gl.transformFeedbackVaryings(p, PROGRAMS[kind][2], gl.INTERLEAVED_ATTRIBS); gl.linkProgram(p); return this.progs[name] = { p, sh, u: null, at: performance.now() };
   }
   ready(name) { const q = this.start(name); return !!q.u || !this.par || !!this.gl.getProgramParameter(q.p, this.par.COMPLETION_STATUS_KHR); }
   // the leanest finished program that can do all of this, or null
@@ -1080,7 +1141,7 @@ class GL {
 // a posted message comes round far sooner than Windows' 15 ms timer
 let chan = null; const waiting = [];
 const soon = slow => new Promise(k => { if (slow || typeof MessageChannel === 'undefined') { setTimeout(k, 1); return; } if (!chan) { chan = new MessageChannel; chan.port1.onmessage = () => { const f = waiting.shift(); if (f) f(); }; } waiting.push(k); chan.port2.postMessage(0); });
-const PROGRAMS = { shade: [DRAW_VS, SHADE_FS], geo: [DRAW_VS, GEO_FS], shadow: [DRAW_VS, SHADOW_FS], line: [DRAW_VS, LINE_FS], join: [FULL, JOIN_FS], copy: [FULL, COPY_FS], resize: [FULL, RESIZE_FS], spec: [FULL, SPEC_FS], trace: [FULL, TRACE_FS], guide: [FULL, GUIDE_FS], clean0: [FULL, CLEAN0_FS], clean: [FULL, CLEAN_FS], show: [FULL, SHOW_FS], over: [OVER_VS, OVER_FS] };
+const PROGRAMS = { shade: [DRAW_VS, SHADE_FS], geo: [DRAW_VS, GEO_FS], shadow: [DRAW_VS, SHADOW_FS], line: [DRAW_VS, LINE_FS], join: [FULL, JOIN_FS], copy: [FULL, COPY_FS], resize: [FULL, RESIZE_FS], spec: [FULL, SPEC_FS], trace: [FULL, TRACE_FS], guide: [FULL, GUIDE_FS], clean0: [FULL, CLEAN0_FS], clean: [FULL, CLEAN_FS], show: [FULL, SHOW_FS], over: [OVER_VS, OVER_FS], mask: [DRAW_VS, MASK_FS], around: [FULL, AROUND_FS], sprite: [SPRITE_VS, SPRITE_FS], join2: [FULL, JOIN2_FS], grade: [FULL, GRADE_FS], glow: [FULL, GLOW_FS], mote: [MOTE_VS, MOTE_FS], bend: [BEND_VS, NONE_FS, ['oP', 'oN', 'oU', 'oT', 'oC', 'oV', 'oM', 'oO']] }; // the third: what a program writes back into a list
 
 // ---- worlds and lamps, made in code
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -1252,7 +1313,7 @@ function clothBack(nv, r) { const i = 1 / Math.max(1e-3, r * r), so = Math.sqrt(
 // ---- the engine
 const MODES = ['wireframe', 'solid', 'preview', 'rendered', 'stylised'], VIEWS = ['natural', 'filmic', 'standard', 'raw', 'photo'], viewNo = v => v === 'photo' ? 5 : Math.max(0, VIEWS.indexOf(v));
 const PRESETS = { quick: { resolution: .5, samples: 16 }, normal: { resolution: 1, samples: 128 }, good: { resolution: 1, samples: 512 }, best: { resolution: 1, samples: 2000 } };
-const DEFAULTS = { resolution: 1, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', grid: false, transparent: false, steady: false, cull: true, farShadows: 0, floor: false, wire: { colour: [.82, .85, .9], hidden: false, width: 1 }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1 } };
+const DEFAULTS = { resolution: 1, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', look: { bloom: 0, threshold: 1, radius: .5, contrast: 1, saturation: 1, temperature: 0, tint: 0, vignette: 0 }, grid: false, transparent: false, steady: false, cull: true, farShadows: 0, floor: false, wire: { colour: [.82, .85, .9], hidden: false, width: 1 }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1 } };
 const mergeOptions = (a, b) => { const o = { ...a }; for (const k in b || {}) if (k in DEFAULTS && b[k] !== undefined) o[k] = a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) && b[k] && typeof b[k] === 'object' && k !== 'floor' ? { ...a[k], ...b[k] } : b[k]; return o; };
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
@@ -1266,12 +1327,12 @@ const ladder = ({ steps = 3, slow = 22, wait = 90 } = {}) => { let step = 0, sum
 const edgesOf = (m, pad = 0) => { const row = i => [m[i], m[i + 4], m[i + 8], m[i + 12]], w = row(3), W = w.map(v => v * (1 + pad)), P = []; [0, 1].forEach(i => { const r = row(i); P.push(W.map((v, k) => v + r[k]), W.map((v, k) => v - r[k])); }); const z = row(2); P.push(w.map((v, k) => v + z[k]), w.map((v, k) => v - z[k])); return (lo, hi) => { for (const p of P) if (p[0] * (p[0] > 0 ? hi[0] : lo[0]) + p[1] * (p[1] > 0 ? hi[1] : lo[1]) + p[2] * (p[2] > 0 ? hi[2] : lo[2]) + p[3] < 0) return false; return true; }; };
 const RUN = 4096 * 3, CULL_FROM = 65536 * 3; // corners in one part of a big model, and how many make it worth it
 // A big model in parts, each with a box round it. The parts are runs of the list the card already has, in its own order, so leaving some out cannot change the picture.
-function partsIn(flat) { const { idx, f, items } = flat, n = Math.ceil(idx.length / RUN), box = new Float32Array(n * 6), moves = new Uint8Array(n); for (let p = 0; p < n; p++) { let a = Infinity, b = Infinity, c = Infinity, d = -Infinity, e = -Infinity, g = -Infinity; for (let i = p * RUN, to = Math.min(idx.length, i + RUN); i < to; i++) { const o = idx[i] * STRIDE, x = f[o], y = f[o + 1], z = f[o + 2]; if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; if (z < c) c = z; if (z > g) g = z; } box.set([a, b, c, d, e, g], p * 6); } for (const it of items) if (it.moves && it.count) for (let p = Math.floor(it.i / RUN); p <= Math.floor((it.i + it.count - 1) / RUN); p++) moves[p] = 1; return { n, box, moves }; }
+function partsIn(flat) { const { idx, f, items } = flat, n = Math.ceil(idx.length / RUN), box = new Float32Array(n * 6), moves = new Uint8Array(n); for (let p = 0; p < n; p++) { let a = Infinity, b = Infinity, c = Infinity, d = -Infinity, e = -Infinity, g = -Infinity; for (let i = p * RUN, to = Math.min(idx.length, i + RUN); i < to; i++) { const o = idx[i] * STRIDE, x = f[o], y = f[o + 1], z = f[o + 2]; if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; if (z < c) c = z; if (z > g) g = z; } box.set([a, b, c, d, e, g], p * 6); } for (const it of items) if ((it.moves || it.byCard) && it.count) for (let p = Math.floor(it.i / RUN); p <= Math.floor((it.i + it.count - 1) / RUN); p++) moves[p] = 1; return { n, box, moves }; }
 const STEADY = [1, .8, .65, .5]; // how much of the live view's resolution each step keeps while it moves
 
 class Engine {
   constructor(canvas, opt) {
-    this.opt = { maxPixelRatio: 2, textureBudgetMB: 256, maxTextureSize: 2048, warm: true, ...opt }; this.canvas = canvas; this.own = !!opt.own; this.options = mergeOptions(DEFAULTS, {}); this.mode = 'preview'; this.lights = null; this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null }; this.camera = { position: [3, 2, 5], target: [0, 0, 0], fovY: .69 }; this.ears = {}; this.flat = null; this.info = null; this.running = false; this.n = 0; this.queue = Promise.resolve(); this.job = 0; this.cost = 0; this.pace = ladder({ steps: STEADY.length - 1 }); this.anim = { index: 0, time: 0, playing: false, last: 0 }; this.later = []; this.overlay = new Overlay(() => { this.overDirty = true; this.wake(); });
+    this.opt = { maxPixelRatio: 2, textureBudgetMB: 256, maxTextureSize: 2048, warm: true, ...opt }; this.canvas = canvas; this.own = !!opt.own; this.options = mergeOptions(DEFAULTS, {}); this.mode = 'preview'; this.lights = null; this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null }; this.camera = { position: [3, 2, 5], target: [0, 0, 0], fovY: .69 }; this.ears = {}; this.flat = null; this.info = null; this.running = false; this.n = 0; this.queue = Promise.resolve(); this.job = 0; this.cost = 0; this.pace = ladder({ steps: STEADY.length - 1 }); this.anim = { index: 0, time: 0, playing: false, last: 0 }; this.later = []; this.overlay = new Overlay(() => { this.overDirty = true; this.wake(); }); this.sprites = new Sprites(() => { this.overDirty = true; this.wake(); }); this.particles = new Particles(() => { this.overDirty = true; if (this.traced) this.wake(); else this.touch(); }, fn => { if (this.busy) this.later.push(fn); else fn(); }, it => this.moteAt(it));
     this.setup(); this.onLost = e => { e.preventDefault(); this.lost = true; this.emit('lost', { message: 'The graphics card stopped for a moment. Trying to bring the picture back.' }); }; this.onBack = () => { this.lost = false; try { this.setup(); if (this.flat) this.upload(); this.touch(); this.emit('restored', {}); } catch (e) { this.emit('error', e); } };
     canvas.addEventListener('webglcontextlost', this.onLost); canvas.addEventListener('webglcontextrestored', this.onBack);
   }
@@ -1297,14 +1358,14 @@ class Engine {
 
   // ---- models
   async load(source, opt = {}) {
-    const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); say('Preparing the model'); await soon(true); const flat = new Flat(model);
-    return this.lock(async () => { stale(); this.check(); this.drop(); this.flat = flat; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
+    const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); if (opt.empty) model.empty = true; say('Preparing the model'); await soon(true); const flat = new Flat(model);
+    return this.lock(async () => { stale(); this.check(); this.drop(); this.flat = flat; flat.card = !this.noBend; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
-  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
+  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
   upload() {
     const { g, gl, flat } = this, m = this.m = {}; m.vbo = g.hold('Buffer', gl.createBuffer(), flat.buf.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferData(gl.ARRAY_BUFFER, flat.buf, flat.model.animations.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     m.vao = this.layout(m.vbo); m.ibo = g.hold('Buffer', gl.createBuffer(), flat.idx.byteLength); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, flat.idx, gl.STATIC_DRAW); gl.bindVertexArray(null); flat.indexChanged = false;
-    m.floorVbo = g.hold('Buffer', gl.createBuffer(), 192); m.floorVao = this.layout(m.floorVbo); gl.bindVertexArray(null); this.pictures(); this.materials(); this.treeAt = -1; this.treeJob = -1; this.shadowKey = null; this.lightKey = null;
+    m.floorVbo = g.hold('Buffer', gl.createBuffer(), 192); m.floorVao = this.layout(m.floorVbo); gl.bindVertexArray(null); this.bendAgain(); this.pictures(); this.materials(); this.treeAt = -1; this.treeJob = -1; this.shadowKey = null; this.lightKey = null;
   }
   layout(vbo) { const { g, gl } = this, a = g.hold('VertexArray', gl.createVertexArray(), 0), S = STRIDE * 4; gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); const f = (i, n, o) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, S, o); }, u = (i, o) => { gl.enableVertexAttribArray(i); gl.vertexAttribIPointer(i, 1, gl.UNSIGNED_INT, S, o); }; f(0, 3, 0); u(1, 12); f(2, 2, 16); u(3, 24); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, S, 28); f(5, 2, 32); u(6, 40); u(7, 44); return a; }
   // all colour pictures go in one stack and all data pictures in another, so a whole model is one draw
@@ -1325,10 +1386,10 @@ class Engine {
     m.mat = g.tex2(1024, T.length / 4096, gl.RGBA32F, gl.RGBA, gl.FLOAT, T); this.floorKey = JSON.stringify(this.options.floor);
   }
   // which way each object is turned, for materials whose normal pictures are in object space
-  turns() { const { flat } = this; if (!flat.materials.some(x => x.objectNormals)) return new Float32Array(0); const O = new Float32Array(Math.ceil(flat.items.length * 3 / 1024) * 4096); for (const it of flat.items) { const c = it.turn, o = flat.u[it.v * STRIDE + 11] * 12; for (let k = 0; k < 9; k++) O[o + (k / 3 | 0) * 4 + k % 3] = c[k]; } return O; }
+  turns() { const { flat } = this; if (!flat.materials.some(x => x.objectNormals)) return new Float32Array(0); const O = new Float32Array(Math.ceil(flat.parts.length * 3 / 1024) * 4096); for (const it of flat.items) { const c = it.turn, o = flat.u[it.v * STRIDE + 11] * 12; for (let k = 0; k < 9; k++) O[o + (k / 3 | 0) * 4 + k % 3] = c[k]; } return O; }
   floorOf(o) { return o.floor && typeof o.floor === 'object' ? o.floor : {}; }
   floorAt(o) { const b = this.flat.bounds, f = this.floorOf(o), y = f.height ?? b.min[1]; return [y - (f.height == null ? b.radius * 5e-4 : 0), b.radius * 7, o.floor ? 1 : 0, b.radius]; }
-  makeFacts() { const f = this.flat, M0 = f.model; return { name: M0.name, format: M0.format, triangles: f.triangles, vertices: f.vertices, meshes: f.items.length, nodes: M0.nodes.length, materials: f.materials.length, materialNames: f.materials.map(x => x.name), textures: M0.pictures.filter(Boolean).length, animations: M0.animations.map(a => ({ name: a.name, seconds: a.seconds })), lights: this.ownLights.length, cameras: this.cameras.length, bounds: f.bounds, view: M0.view || null, warnings: M0.warnings, roblox: M0.roblox || null, vox: M0.vox || null, blockbench: M0.blockbench || null }; }
+  makeFacts() { const f = this.flat, M0 = f.model; return { name: M0.name, format: M0.format, triangles: f.triangles, vertices: f.vertices, meshes: f.items.length, nodes: M0.nodes.filter(n => !n.gone).length, materials: f.materials.filter(x => !x.gone).length, materialNames: f.materials.filter(x => !x.gone).map(x => x.name), textures: f.pictures.filter(Boolean).length, animations: M0.animations.map(a => ({ name: a.name, seconds: a.seconds })), lights: this.ownLights.length, cameras: this.cameras.length, bounds: f.bounds, view: M0.view || null, warnings: M0.warnings, roblox: M0.roblox || null, vox: M0.vox || null, blockbench: M0.blockbench || null }; }
   facts() { return this.info; }
   fileLights() { // lamps and cameras that came in the file
     const { flat } = this, k = flat.model.lightScale; this.ownLights = []; this.cameras = []; flat.model.nodes.forEach((n, i) => { const m = flat.world[i]; if (n.light) { const l = n.light, c = l.color || [1, 1, 1], v = (l.intensity ?? 1) * k, s = l.spot || {}, o = Math.cos(s.outerConeAngle ?? Math.PI / 4); this.ownLights.push(flat.hides(i) ? { type: 'point', matrix: m, colour: c, intensity: 0, shadow: false } : l.type === 'directional' ? { type: 'sun', matrix: m, colour: c, strength: v } : l.type === 'spot' ? { type: 'spot', matrix: m, colour: c, intensity: v, angle: 2 * (s.outerConeAngle ?? Math.PI / 4), blend: clamp((Math.cos(s.innerConeAngle || 0) - o) / Math.max(1e-6, 1 - o), 0, 1), radius: flat.bounds.radius * .01 } : { type: 'point', matrix: m, colour: c, intensity: v, radius: flat.bounds.radius * .01 }); } if (n.camera) { const c = n.camera, p = c.perspective, q = c.orthographic; this.cameras.push({ name: n.name, matrix: m, ...(p ? { fovY: p.yfov, near: p.znear } : { projection: 'orthographic', orthoHeight: 2 * q.ymag, near: q.znear }) }); } });
@@ -1346,8 +1407,8 @@ class Engine {
     if (maxWidth != null && !(maxWidth >= 1)) throw new FuseError('unsupported', 'maxWidth is a number of dots, 1 or more.'); let d = source; if (typeof d === 'string' || typeof URL !== 'undefined' && d instanceof URL) { const r = await fetch(d); if (!r.ok) throw bad(`The picture could not be fetched (${r.status}).`); d = await r.arrayBuffer(); }
     if (typeof Blob !== 'undefined' && d instanceof Blob) d = await d.arrayBuffer(); if (!(d instanceof ArrayBuffer || ArrayBuffer.isView(d))) throw bad('There is no picture to open.'); return readHdr(bytes(d), Math.min(Math.floor(maxWidth ?? Infinity), this.g.max));
   }
-  setOptions(o) { if (o && 'steady' in o) this.pace.reset(); this.options = mergeOptions(this.options, o); this.touch(); }
-  frame() { if (!this.flat) return; const own = this.flat.model.view && this.flat.model.view.camera; if (own) { const a = this.canvas.width / Math.max(1, this.canvas.height); this.camera = { ...own, fovY: 2 * Math.atan(Math.tan((own.fovY || .69) / 2) * Math.max(1, 1.25 / a)) }; this.touch(); this.emit('camera', this.camera); return; } const { centre: C, radius: R } = this.flat.bounds, a = this.canvas.width / Math.max(1, this.canvas.height), f = this.camera.fovY || .69, t = Math.tan(f / 2), dir = V.norm([.62, .42, 1]), X = V.norm(V.cross([0, 1, 0], dir)), Y = V.cross(dir, X), { min, max } = this.flat.bounds; let d = R * .5; for (let i = 0; i < 8; i++) { const p = V.sub([i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]], C), z = V.dot(p, dir); d = Math.max(d, z + Math.abs(V.dot(p, X)) / (t * a) * 1.08, z + Math.abs(V.dot(p, Y)) / t * 1.14); } this.camera = { position: V.add(C, V.mul(dir, d)), target: C, fovY: f }; this.touch(); this.emit('camera', this.camera); }
+  setOptions(o) { if (o && 'look' in o) checkLook(o.look); if (o && 'steady' in o) this.pace.reset(); this.options = mergeOptions(this.options, o); this.touch(); }
+  frame() { if (!this.flat) return; this.arrange(); const own = this.flat.model.view && this.flat.model.view.camera; if (own) { const a = this.canvas.width / Math.max(1, this.canvas.height); this.camera = { ...own, fovY: 2 * Math.atan(Math.tan((own.fovY || .69) / 2) * Math.max(1, 1.25 / a)) }; this.touch(); this.emit('camera', this.camera); return; } const { centre: C, radius: R } = this.flat.bounds, a = this.canvas.width / Math.max(1, this.canvas.height), f = this.camera.fovY || .69, t = Math.tan(f / 2), dir = V.norm([.62, .42, 1]), X = V.norm(V.cross([0, 1, 0], dir)), Y = V.cross(dir, X), { min, max } = this.flat.bounds; let d = R * .5; for (let i = 0; i < 8; i++) { const p = V.sub([i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]], C), z = V.dot(p, dir); d = Math.max(d, z + Math.abs(V.dot(p, X)) / (t * a) * 1.08, z + Math.abs(V.dot(p, Y)) / t * 1.14); } this.camera = { position: V.add(C, V.mul(dir, d)), target: C, fovY: f }; this.touch(); this.emit('camera', this.camera); }
   play(i = this.anim.index) { if (!this.info || !this.info.animations[i]) return; this.anim = { index: i, time: this.anim.index === i ? this.anim.time : 0, playing: true, last: performance.now() }; this.touch(); } pause() { this.anim.playing = false; this.touch(); }
   seek(t, i = this.anim.index) { this.anim.index = i; this.anim.time = t; this.touch(); }
   // put the model in the pose for one moment of one animation
@@ -1355,7 +1416,7 @@ class Engine {
 
   // ---- the search tree, built away from the page and sent up once
   tree() {
-    if (this.treeAt === this.geometry) return Promise.resolve(); if (this.treeJob === this.geometry) return this.treeWait; const want = this.treeJob = this.geometry, flat = this.flat; return this.treeWait = treeFor(flat).then(T => {
+    if (this.treeAt === this.geometry) return Promise.resolve(); if (this.treeJob === this.geometry) return this.treeWait; const want = this.treeJob = this.geometry, flat = this.flat; flat.freshen(); return this.treeWait = treeFor(flat).then(T => {
       if (this.flat !== flat || this.geometry !== want || this.lost || this.dead) return; const { g, m } = this, n = flat.triangles, P = new Float32Array(n * 12), F = flat.f, I = flat.idx, X = new Uint32Array(n * 4), em = [], eC = [], eR = [], eW = [], glow = flat.materials.map(q => lum(q.emission)), shine = flat.materials.map(q => this.shine(q)), clear = flat.materials.map(q => q.alphaMode !== 'OPAQUE' || q.transmission > 0 ? 1 : 0); this.seeThrough = clear.some(Boolean); this.skin = flat.materials.some(q => q.subsurface > 0);
       for (let i = 0; i < n; i++) { const t = T.order[i], a = I[t * 3] * STRIDE, b = I[t * 3 + 1] * STRIDE, c = I[t * 3 + 2] * STRIDE, mt = flat.u[a + 10], o = i * 12; for (let k = 0; k < 3; k++) { P[o + k] = F[a + k]; P[o + 4 + k] = F[b + k] - F[a + k]; P[o + 8 + k] = F[c + k] - F[a + k]; X[t * 4 + k] = I[t * 3 + k]; } P[o + 3] = t; const pt = flat.parts[flat.u[a + 11]] || 0; X[t * 4 + 3] = pt; P[o + 7] = clear[mt] + (pt === 2 ? 2 : 0); if (glow[mt] > 0) { const A = V.len(V.cross([P[o + 4], P[o + 5], P[o + 6]], [P[o + 8], P[o + 9], P[o + 10]])) / 2 * glow[mt] * (shine[mt] ? shine[mt](a, b, c) : 1); if (A > 0 && em.length < 4e6) { em.push(i); eW.push(A); let r = 0; const mid = [0, 1, 2].map(k => (F[a + k] + F[b + k] + F[c + k]) / 3); eC.push(...mid); for (const v of [a, b, c]) r = Math.max(r, (F[v] - mid[0]) ** 2 + (F[v + 1] - mid[1]) ** 2 + (F[v + 2] - mid[2]) ** 2); eR.push(r); } } }
       const E = lightTree(eC, eR, eW); em.forEach((t, i) => { P[t * 12 + 11] = E.way[i] * 2 + 2; }); for (let i = 0, k = Math.max(0, em.length > 1 ? em.length - 1 : em.length); i < k; i++) for (const j of [10, 11]) { const v = E.nodes[i * 12 + j]; if (v < 0) E.nodes[i * 12 + j] = -1 - em[-1 - v]; } g.free(m.nodes, m.tris, m.idx, m.verts, m.emit); m.nodes = g.table(T.nodes); m.tris = g.table(P); m.idx = g.table(X, true); m.verts = g.table(flat.u, true); m.emit = null; m.glow = E; m.depth = T.depth; this.treeAt = want; this.lightKey = null;
@@ -1410,10 +1471,10 @@ class Engine {
   frameSet(w, h, old, ms) {
     if (old && old.w === w && old.h === h && old.ms === ms) return old; this.dropFrame(old); const { g, gl } = this, F = { w, h, ms }; F.col = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.geoT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.NEAREST); F.d = g.rb(w, h, gl.DEPTH_COMPONENT24, 0, 4); F.geo = g.fbo([F.geoT], F.d); if (ms) { F.mc = g.rb(w, h, gl.RGBA16F, ms, 8); F.md = g.rb(w, h, gl.DEPTH_COMPONENT24, ms, 4); F.draw = g.fbo([F.mc], F.md); F.res = g.fbo([F.col]); } else F.draw = F.res = g.fbo([F.col], F.d); F.accT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.acc = g.fbo([F.accT]); F.oneT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.NEAREST); F.one = g.fbo([F.oneT]); return F;
   }
-  dropFrame(F) { if (F) { this.g.free(F.col, F.geoT, F.d, F.geo, F.mc, F.md, F.draw, F.res, F.accT, F.acc, F.oneT, F.one, F.behind); } }
+  dropFrame(F) { if (F) { this.g.free(F.col, F.geoT, F.d, F.geo, F.mc, F.md, F.draw, F.res, F.accT, F.acc, F.oneT, F.one, F.behind, F.moteT, F.moteF, F.glow ? F.glow.held : []); } }
   // one pass of any mode except the path tracer, averaged into F.acc
   drawTriangles(F, s, i) {
-    const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', styl = mode === 'stylised', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps(s, !!this.live && F === this.live.F);
+    this.bend(); const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', styl = mode === 'stylised', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps(s, !!this.live && F === this.live.F);
     const cam = this.view(s.camera, w, h, o.floor && !wire ? this.floorAt(o)[0] : null), jit = i ? [(halton(i, 2) - .5) * 2 / w, (halton(i, 3) - .5) * 2 / h] : [0, 0], P = cam.P(...jit), VP = M.mul(P, cam.V), fl = this.floorAt(o), floor = o.floor && !wire && cam.eye[1] > fl[0], seed = styl ? 0 : i;
     const base = { uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h };
     const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, seen = o.cull === false ? null : this.inParts(VP), tally = { triangles: 0, of: 0 }, all = (from, n) => { gl.bindVertexArray(m.vao); tally.of += n / 3; if (!seen) { tally.triangles += n / 3; gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); return; } for (let i = 0; i < seen.length; i += 2) { const a = Math.max(from, seen[i]), b = Math.min(from + n, seen[i] + seen[i + 1]); if (b > a) { tally.triangles += (b - a) / 3; gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); } } }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
@@ -1424,8 +1485,10 @@ class Engine {
       const blend = () => { gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }; if (floor) { blend(); ground(); gl.disable(gl.BLEND); }
       if (clear < N) { const list = flat.items.filter(t => t.clear).map(t => ({ t, d: V.dot(V.sub(V.mul(V.add(t.lo, t.hi), .5), cam.eye), cam.fwd) })).sort((a, b) => b.d - a.d); if (list.some(x => flat.materials[x.t.material].transmission > 0)) { const lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (!F.behind) F.behind = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR, lv); this.resolve(F); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.res); gl.bindTexture(gl.TEXTURE_2D, F.behind); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, F.draw); g.set(q, { uBehind: F.behind }); } blend(); gl.enable(gl.CULL_FACE); for (const { t } of list) { if (flat.materials[t.material].alphaMode === 'BLEND') { gl.depthMask(false); gl.cullFace(gl.FRONT); all(t.i, t.count); } else gl.depthMask(true); gl.cullFace(gl.BACK); all(t.i, t.count); } gl.disable(gl.CULL_FACE); gl.depthMask(true); }
     }
-    this.drawn = tally; this.resolve(F); g.flat(styl || !i ? F.acc : F.one, w, h); const j = g.use('join'), step = Math.pow(10, Math.round(Math.log10(b.radius * .35))), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
-    g.set(j, { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: [o.floor ? fl[0] + b.radius * .001 : 0, step, Math.max(b.radius * 14, step * 20), o.grid ? 1 : 0], uFx: fx, uCrush: styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view) }); g.tri();
+    this.drawn = tally; this.resolve(F); const motes = this.motesFor(s), dots = motes.length ? this.drawMotes(F, s, cam, VP, motes, !wire || o.grid) : null, grade = this.lookFor(s), step = Math.pow(10, Math.round(Math.log10(b.radius * .35))), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
+    const end = { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: [o.floor ? fl[0] + b.radius * .001 : 0, step, Math.max(b.radius * 14, step * 20), o.grid ? 1 : 0], uFx: fx, uCrush: styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view) }; let glow = null;
+    if (grade && grade.bloom > 0) { const G = F.glow = this.glowSet(w, h, F.glow), q = g.use('join2'); g.flat(G.from.f, G.from.w, G.from.h); g.set(q, { ...end, uP: dots, uFx: [0, 0, 0, 0], uCrush: [0, 0, 0, 0], uGrid: [0, 1, 1, 0], uView: 4, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); glow = this.spread(G, G.from.t, [1, 1], grade, end.uExp); }
+    const j = g.use(grade || dots ? 'join2' : 'join'); g.flat(styl || !i ? F.acc : F.one, w, h); g.set(j, end); if (grade || dots) g.set(j, { uP: dots, ...(grade ? this.gradeOf(grade, glow) : { uGrade: false, uGlowK: 0, uGlow: null }) }); g.tri();
     if (i && !styl) { g.flat(F.acc, w, h); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendColor(0, 0, 0, 1 / (i + 1)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); const c = g.use('copy'); g.set(c, { uC: F.oneT, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); }
   }
   resolve(F) { if (!F.ms) return; const gl = this.gl; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.draw); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, F.res); gl.blitFramebuffer(0, 0, F.w, F.h, 0, 0, F.w, F.h, gl.COLOR_BUFFER_BIT, gl.NEAREST); }
@@ -1444,7 +1507,7 @@ class Engine {
 
   // ---- the path tracer
   traceSet(w, h, old) { if (old && old.w === w && old.h === h) return old; this.dropTrace(old); const { g, gl } = this, f = g.blend32 ? gl.RGBA32F : gl.RGBA16F, T = { w, h }; T.t = [0, 1, 2, 3].map(() => g.tex2(w, h, f, 0, 0, null, gl.NEAREST)); T.fb = T.t.map(t => g.fbo([t])); T.k = [0, 0]; T.gn = 0; T.c = [0, 1].map(() => g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.NEAREST)); T.cf = T.c.map(t => g.fbo([t])); T.outT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); T.out = g.fbo([T.outT]); T.n = 0; T.row = 0; return T; }
-  dropTrace(T) { if (T) this.g.free(T.x, T.xf, T.t, T.fb, T.c, T.cf, T.outT, T.out); }
+  dropTrace(T) { if (T) this.g.free(T.x, T.xf, T.t, T.fb, T.c, T.cf, T.outT, T.out, T.linT, T.linF, T.glow ? T.glow.held : []); }
   clearTrace(T) { const gl = this.gl; gl.disable(gl.SCISSOR_TEST); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); for (const f of [...T.fb, ...(T.xf || [])]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); } T.k = [0, 0]; T.side = 0; T.gn = 0; T.n = 0; T.row = 0; }
   // the camera's own sky, and how much a cloth surface sends back (nought to one across, roughness up)
   extras(s) {
@@ -1493,7 +1556,9 @@ class Engine {
   develop(T, s, vw, vh) { // clean, then turn light into a picture
     const { g, gl } = this, o = s.options, cnt = T.n, own = { uS: T.t[0], uS2: T.t[1], uA: T.t[2], uN: T.t[3], uCount: [T.k[0], T.k[1], T.gn, 0] }, fade = o.denoise && (!s.live || g.ready('clean0') && g.ready('clean')) ? clamp(1 - Math.log2(cnt / 200) / 3.5, 0, 1) : 0; let from = null; // the smoothing fades away as samples build up
     if (fade > 0) { g.flat(T.cf[0], T.w, T.h); gl.viewport(0, 0, vw, vh); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, vw, vh); let q = g.use('clean0'); g.set(q, own); g.tri(); let a = 0; q = g.use('clean'); const K = cnt < 4 ? 5 : cnt < 32 ? 3 : 2; for (const st of cnt < 32 ? [1, 2, 4, 8, 16] : cnt < 128 ? [1, 2, 4] : [1, 2]) { gl.bindFramebuffer(gl.FRAMEBUFFER, T.cf[1 - a]); g.set(q, { uC: T.c[a], uN: T.t[3], uCount: T.gn, uK: K, uStep: st }); g.tri(); a = 1 - a; } gl.disable(gl.SCISSOR_TEST); from = T.c[a]; }
-    g.flat(T.out, T.w, T.h); gl.viewport(0, 0, vw, vh); const q = g.use('show'); g.set(q, { ...own, uCaught: this.catches() && !!T.x, uX1: T.x && T.x[0], uX2: T.x && T.x[1], uC: from, uClean: fade, uBack: s.back[3] === 1 ? s.back : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : viewNo(o.view) }); g.tri();
+    const grade = this.lookFor(s); if (grade && !T.linT) { T.linT = g.tex2(T.w, T.h, gl.RGBA16F, 0, 0, null, gl.LINEAR); T.linF = g.fbo([T.linT]); }
+    g.flat(grade ? T.linF : T.out, T.w, T.h); gl.viewport(0, 0, vw, vh); const q = g.use('show'); g.set(q, { ...own, uCaught: this.catches() && !!T.x, uX1: T.x && T.x[0], uX2: T.x && T.x[1], uC: from, uClean: fade, uBack: s.back[3] === 1 ? s.back : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear || grade ? 4 : viewNo(o.view) }); g.tri(); if (!grade) return;
+    let glow = null; if (grade.bloom > 0) { T.glow = this.glowSet(vw, vh, T.glow); glow = this.spread(T.glow, T.linT, [vw / T.w, vh / T.h], grade, Math.pow(2, o.exposure)); } g.flat(T.out, T.w, T.h); gl.viewport(0, 0, vw, vh); g.set(g.use('grade'), { uC: T.linT, uExp: Math.pow(2, o.exposure), uView: viewNo(o.view), ...this.gradeOf(grade, glow) }); g.tri();
   }
   // backdrop: alpha 1 = flat colour, .4 = the world itself, 0 = see-through
   backOf(world, transparent, mode) { if (transparent) return [0, 0, 0, 0]; if (!world.background && world.visible !== false && world.type === 'kitchen' && (mode === 'wireframe' || mode === 'solid')) return [.035, .04, .045, 1]; if (world.background) return [...world.background.slice(0, 3), 1]; return world.visible === false ? [0, 0, 0, 0] : [0, 0, 0, .4]; }
@@ -1501,33 +1566,34 @@ class Engine {
   // ---- a finished picture
   // Get modes ready before anybody asks for them: the shaders in the background, then one draw of a few dots, out of sight, so the first real one does not stop the page.
   async prepare(modes = [this.mode]) {
-    for (const mode of [].concat(modes)) { if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); this.check(); const names = ['shade', 'join', 'copy', 'geo', 'shadow', 'spec', 'resize', ...(mode === 'wireframe' ? ['line'] : [])]; names.forEach(n => this.g.start(n)); while (!names.every(n => this.g.ready(n))) { await soon(true); this.check(); }
+    for (const mode of [].concat(modes)) { if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); this.check(); const names = ['shade', 'join', 'copy', 'geo', 'shadow', 'spec', 'resize', ...(mode === 'wireframe' ? ['line'] : []), ...this.moreFor(mode)]; names.forEach(n => this.g.start(n)); while (!names.every(n => this.g.ready(n))) { await soon(true); this.check(); }
       for (const n of names) { this.g.use(n); await soon(); this.check(); } if (!this.flat) continue; if (mode === 'rendered') { await this.render({ width: 16, height: 16, mode, samples: 1 }); continue; }
-      await this.lock(async () => { this.check(); if (!this.flat) return; const s = { ...this.now(), mode }, drawn = this.drawn, F = this.frameSet(16, 16, null, mode === 'stylised' ? 0 : this.g.ms); try { this.drawTriangles(F, s, 0); await this.g.done(); this.check(); if (mode !== 'stylised') { this.drawTriangles(F, s, 1); await this.g.done(); } } finally { this.dropFrame(F); this.drawn = drawn; } }); } this.touch();
+      await this.lock(async () => { this.check(); if (!this.flat) return; this.arrange(); const s = { ...this.now(), mode }, drawn = this.drawn, F = this.frameSet(16, 16, null, mode === 'stylised' ? 0 : this.g.ms); try { this.drawTriangles(F, s, 0); await this.g.done(); this.check(); if (mode !== 'stylised') { this.drawTriangles(F, s, 1); await this.g.done(); } } finally { this.dropFrame(F); this.drawn = drawn; } }); } this.touch();
   }
   // is a box in the live view? For a list of your own; pad .25 widens the sides by a quarter
   inView(pad = 0) { if (!this.flat) return () => true; const c = this.canvas, cam = this.view(this.camera, c.width || 1, c.height || 1, null); return edgesOf(M.mul(cam.P(), cam.V), pad); }
-  render(set = {}) { return this.lock(async () => { this.busy = true; try { this.settle(); return await this.renderNow(set); } finally { this.busy = false; this.catchUp(); } }); }
+  render(set = {}) { return this.lock(async () => { this.arrange(); this.busy = true; try { this.settle(); return await this.renderNow(set); } finally { this.busy = false; this.catchUp(); } }); }
   async renderNow(set) {
     this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); const w = Math.round(set.width || this.canvas.width), h = Math.round(set.height || this.canvas.height), mode = set.mode || this.mode, t0 = performance.now(), float = set.output === 'float'; if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); if (!(w > 0 && h > 0) || w > 16384 || h > 16384) throw new FuseError('too-big', 'Choose a size between 1 and 16384 dots.'); if (mode !== 'rendered' && Math.max(w, h) > this.g.maxRb) throw new FuseError('too-big', `This graphics card can only draw this mode up to ${this.g.maxRb} dots.`);
-    const world = set.world ? { type: 'studio', strength: 1, rotation: 0, ...set.world } : { ...this.world, visible: this.world.visible }; checkWorld(world); const options = mergeOptions(this.options, { grid: false, ...set }), raw = float && (mode === 'preview' || mode === 'rendered'); if (float && !raw) options.view = 'standard';
-    const s = { mode, options, camera: { ...(set.camera || this.camera) }, lights: set.lights !== undefined ? set.lights && set.lights.map(x => ({ ...x })) : this.lights, world, back: this.backOf(world, set.transparent, mode), seed: set.seed || 1, linear: raw, split: (set.passes || []).some(n => LIGHT[n] || / *Colour$/.test(n)) }, want = Math.max(1, Math.round(set.samples ?? (mode === 'rendered' ? options.samples : 16))), stop = () => { if (set.signal && set.signal.aborted) throw new FuseError('abort', 'The picture was stopped.'); this.check(); };
+    const world = set.world ? { type: 'studio', strength: 1, rotation: 0, ...set.world } : { ...this.world, visible: this.world.visible }; checkWorld(world); const options = mergeOptions(this.options, { grid: false, ...set }), raw = float && (mode === 'preview' || mode === 'rendered'); checkLook(options.look); if (float && !raw) options.view = 'standard';
+    const s = { mode, options, camera: { ...(set.camera || this.camera) }, lights: set.lights !== undefined ? set.lights && set.lights.map(x => ({ ...x })) : this.lights, world, back: this.backOf(world, set.transparent, mode), seed: set.seed || 1, linear: raw, motes: set.particles === false ? [] : this.particles.shown(), split: (set.passes || []).some(n => LIGHT[n] || / *Colour$/.test(n)) }, want = Math.max(1, Math.round(set.samples ?? (mode === 'rendered' ? options.samples : 16))), stop = () => { if (set.signal && set.signal.aborted) throw new FuseError('abort', 'The picture was stopped.'); this.check(); };
     const before = this.poseAt, anim = this.anim; if (set.time != null) this.pose(set.animation || 0, set.time); let last = performance.now(); const every = set.pictureEvery || 1000, say = (n, frac) => { if (set.onProgress) set.onProgress({ samples: n, of: want, fraction: frac, ms: performance.now() - t0 }); };
-    const finish = (px, n) => ({ width: w, height: h, data: this.tidy(px, w, h, float, raw, !!set.flip), samples: n, ms: performance.now() - t0, mode, stats: { card: this.g.card, triangles: this.flat.triangles, gpuBytes: this.g.bytes, shaderMs: (s.prog && this.g.progs[s.prog.trace] || {}).ms } }), done = async r => { if (set.passes && set.passes.length) { r.passes = await this.passes(set.passes, s, w, h, !!set.flip, stop, mode === 'rendered' ? want : 64); r.ms = performance.now() - t0; } return r; }; try {
+    let laid; const finish = (px, n) => ({ width: w, height: h, data: this.tidy(this.layOver(px, laid, raw), w, h, float, raw, !!set.flip), samples: n, ms: performance.now() - t0, mode, stats: { card: this.g.card, triangles: this.flat.triangles, gpuBytes: this.g.bytes, shaderMs: (s.prog && this.g.progs[s.prog.trace] || {}).ms } }), done = async r => { if (set.passes && set.passes.length) { r.passes = await this.passes(set.passes, s, w, h, !!set.flip, stop, mode === 'rendered' ? want : 64); r.ms = performance.now() - t0; } return r; }; try {
       if (mode !== 'rendered' && ['equirect', 'fisheye'].includes(s.camera.projection)) throw new FuseError('unsupported', 'Only Rendered can draw with that kind of camera.');
-      if (mode !== 'rendered') {
+      laid = this.spritesFor(s, w, h, set.sprites === false ? [] : [...this.sprites.items.values()].filter(i => i.visible), mode === 'rendered' ? s.motes : []);
+      await this.bentFirst(stop); if (mode !== 'rendered') {
         const st = mode === 'stylised', cell = st ? Math.max(1, Math.round(h / options.stylised.rows)) : 1, fw = Math.ceil(w / cell), fh = Math.ceil(h / cell), n = st ? 1 : want, F = this.shot && this.shot.F ? this.shot.F : null; this.shot = this.shot || {}; const S = this.shot.F = this.frameSet(fw, fh, F, 0); for (let i = 0; i < n; i++) { stop(); this.drawTriangles(S, s, i); if (i % 4 === 3 || i === n - 1) { await this.g.done(); say(i + 1, (i + 1) / n); } if (set.onPicture && i < n - 1 && performance.now() - last > every) { set.onPicture(finish(await this.g.read(S.acc, 0, 0, w, h, true), i + 1)); last = performance.now(); } }
         let px = await this.g.read(S.acc, 0, 0, fw, fh, true); if (cell > 1) { const o = new Float32Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const a = (y * w + x) * 4, b = ((y / cell | 0) * fw + (x / cell | 0)) * 4; o[a] = px[b]; o[a + 1] = px[b + 1]; o[a + 2] = px[b + 2]; o[a + 3] = px[b + 3]; } px = o; } return done(finish(px, n));
       }
       await this.ready(stop, s);
       // big pictures are done a piece at a time so memory stays small
-      const LIM = 2400000, edge = options.denoise ? 24 : 0, nx = w * h <= LIM ? 1 : Math.ceil(w / 1600), ny = w * h <= LIM ? 1 : Math.ceil(h / 1400), cw = Math.ceil(w / nx), ch = Math.ceil(h / ny), one = nx * ny === 1, px = new Float32Array(w * h * 4); this.shot = this.shot || {}; let slow = 0;
+      const grade = this.lookFor(s), LIM = 2400000, edge = options.denoise ? 24 : 0, nx = w * h <= LIM ? 1 : Math.ceil(w / 1600), ny = w * h <= LIM ? 1 : Math.ceil(h / 1400), cw = Math.ceil(w / nx), ch = Math.ceil(h / ny), one = nx * ny === 1, plain = grade && !one ? { ...s, linear: true } : s, whole = p => plain === s ? p : this.gradeWhole(p, w, h, s, grade), px = new Float32Array(w * h * 4); this.shot = this.shot || {}; let slow = 0;
       for (let k = 0; k < nx * ny; k++) {
         const x0 = (k % nx) * cw, y0 = Math.floor(k / nx) * ch, x1 = Math.min(w, x0 + cw), y1 = Math.min(h, y0 + ch); if (x1 <= x0 || y1 <= y0) continue; const ax = one ? 0 : Math.max(0, x0 - edge), ay = one ? 0 : Math.max(0, y0 - edge), vw = (one ? w : Math.min(w, x1 + edge)) - ax, vh = (one ? h : Math.min(h, y1 + edge)) - ay, T = this.shot.T = this.traceSet(one ? w : Math.min(w, cw + 2 * edge), one ? h : Math.min(h, ch + 2 * edge), this.shot.T); this.clearTrace(T);
-        const grab = async () => { this.develop(T, s, vw, vh); const r = await this.g.read(T.out, x0 - ax, y0 - ay, x1 - x0, y1 - y0, true); for (let y = 0; y < y1 - y0; y++) px.set(r.subarray(y * (x1 - x0) * 4, (y + 1) * (x1 - x0) * 4), ((y0 + y) * w + x0) * 4); };
-        while (T.n < want) { stop(); if (!this.cost) this.cost = 20 / 40000; const goal = set.slice || 45, area = vw * vh, spp = Math.max(1, Math.min(want - T.n, T.row ? T.spp : Math.floor(goal / (this.cost * area)), 8)), rows = Math.max(1, Math.min(vh, Math.floor(goal / (this.cost * vw * spp)))), r0 = T.row; T.spp = spp; const t = performance.now(); this.traceRows(T, s, spp, rows, vw, vh, [w, h], [ax, ay]); await this.g.done(); const ms = performance.now() - t, did = Math.min(rows, vh - r0) * vw * spp, c = ms / did; slow = Math.max(slow, ms); this.cost = clamp(c, this.cost * .5, this.cost * 4); if (T.row === 0 || performance.now() - last > 250) say(T.n, (k + (T.n + T.row / vh * spp) / want) / nx / ny); if (set.onPicture && T.row === 0 && T.n < want && performance.now() - last > every) { await grab(); set.onPicture(finish(px.slice(), T.n)); last = performance.now(); } }
+        const grab = async () => { this.develop(T, plain, vw, vh); const r = await this.g.read(T.out, x0 - ax, y0 - ay, x1 - x0, y1 - y0, true); for (let y = 0; y < y1 - y0; y++) px.set(r.subarray(y * (x1 - x0) * 4, (y + 1) * (x1 - x0) * 4), ((y0 + y) * w + x0) * 4); };
+        while (T.n < want) { stop(); if (!this.cost) this.cost = 20 / 40000; const goal = set.slice || 45, area = vw * vh, spp = Math.max(1, Math.min(want - T.n, T.row ? T.spp : Math.floor(goal / (this.cost * area)), 8)), rows = Math.max(1, Math.min(vh, Math.floor(goal / (this.cost * vw * spp)))), r0 = T.row; T.spp = spp; const t = performance.now(); this.traceRows(T, s, spp, rows, vw, vh, [w, h], [ax, ay]); await this.g.done(); const ms = performance.now() - t, did = Math.min(rows, vh - r0) * vw * spp, c = ms / did; slow = Math.max(slow, ms); this.cost = clamp(c, this.cost * .5, this.cost * 4); if (T.row === 0 || performance.now() - last > 250) say(T.n, (k + (T.n + T.row / vh * spp) / want) / nx / ny); if (set.onPicture && T.row === 0 && T.n < want && performance.now() - last > every) { await grab(); set.onPicture(finish(await whole(px.slice()), T.n)); last = performance.now(); } }
         await grab();
-      } const r = finish(px, want); r.stats.slowestDrawMs = slow; return done(r);
+      } const r = finish(await whole(px), want); r.stats.slowestDrawMs = slow; return done(r);
     } catch (e) { if (this.gl.isContextLost() && e.code !== 'abort') throw new FuseError('context-lost', 'The graphics card stopped responding.'); throw e; } finally { if (set.time != null && !this.lost && this.flat) { if (before === 'rest') { this.flat.posed = false; const a = { tracks: [] }; this.flat.model.animations.push(a); this.poseAt = ''; this.pose(this.flat.model.animations.length - 1, 0); this.flat.model.animations.pop(); this.poseAt = 'rest'; } else { const [i, t] = before.split(':'); this.pose(+i, +t); } } void anim; this.touch(); }
   }
   tidy(px, w, h, float, raw, flip) { // from bottom row first and premultiplied to what was asked for
@@ -1543,21 +1609,21 @@ class Engine {
   now() { return { mode: this.mode, options: this.options, camera: this.camera, lights: this.lights, world: this.world, back: this.backOf(this.world, !!this.options.transparent, this.mode), seed: 1 }; }
   tick(t) {
     this.raf = 0; if (!this.running || hidden() || this.seen === false) return; if (this.lost || !this.flat || this.dead) return; if (this.drawing) { this.raf = requestAnimationFrame(q => this.tick(q)); return; }
-    this.drawing = true; this.lock(async () => { if (this.lost || !this.flat || !this.running) return; let more = false; try { more = await this.step(t); if (this.overDirty) { const l = this.shown; if (l && this.g.held.has(l[0])) this.present(...l); more = more || this.overDirty; } } catch (e) { if (this.lost || this.gl.isContextLost()) return; this.running = false; this.emit('error', e); } finally { this.drawing = false; } if (more) this.wake(); }).finally(() => { this.drawing = false; });
+    this.drawing = true; this.lock(async () => { if (this.lost || !this.flat || !this.running) return; let more = false; try { this.bentWell(); more = await this.step(t); if (this.bentWell()) more = true; if (this.overDirty) { const l = this.shown; if (l && this.g.held.has(l[0])) this.present(...l); more = more || this.overDirty; } } catch (e) { if (this.lost || this.gl.isContextLost()) return; this.running = false; this.emit('error', e); } finally { this.drawing = false; } if (more) this.wake(); }).finally(() => { this.drawing = false; });
   }
   async step() {
-    const a = this.anim, now = performance.now(), info = this.info; if (this.onTick) this.onTick(now); if (a.playing && info.animations[a.index]) { a.time = (a.time + Math.min(.1, (now - a.last) / 1000)) % Math.max(.001, info.animations[a.index].seconds); a.last = now; this.n = 0; } if ((a.playing || a.time > 0) && info.animations[a.index]) { const k = this.poseAt; this.pose(a.index, a.time); if (k !== this.poseAt) { this.n = 0; if (this.m.lines) { this.g.free(this.m.lines, this.m.lineVao); this.m.lines = null; } } }
+    const a = this.anim, now = performance.now(), info = this.info; if (this.onTick) this.onTick(now); this.arrange(); if (a.playing && info.animations[a.index]) { a.time = (a.time + Math.min(.1, (now - a.last) / 1000)) % Math.max(.001, info.animations[a.index].seconds); a.last = now; this.n = 0; } if ((a.playing || a.time > 0) && info.animations[a.index]) { const k = this.poseAt; this.pose(a.index, a.time); if (k !== this.poseAt) { this.n = 0; if (this.m.lines) { this.g.free(this.m.lines, this.m.lineVao); this.m.lines = null; } } }
     const s = this.now(), glide = this.options.steady && this.mode !== 'rendered' && this.mode !== 'stylised' && (a.playing || now - (this.moved || 0) < 180), cut = glide ? STEADY[this.pace.step] : 1, W = Math.max(8, Math.round(this.canvas.width * this.options.resolution * cut)), H = Math.max(8, Math.round(this.canvas.height * this.options.resolution * cut)); if (this.mode === 'rendered' && !a.playing) { s.live = true; s.prog = this.plan(s); if (s.prog && this.treeAt === this.geometry && this.g.ready('show')) return this.stepTrace(s, W, H, now); if (this.treeAt !== this.geometry && now - (this.editedAt || 0) > 250) this.tree(); /* not between the strokes of an edit */ this.emit('progress', { state: 'preparing', samples: 0, of: this.options.samples }); this.waitingTrace = true; }
     const pre = this.mode === 'rendered'; if (pre) s.mode = 'preview'; const styl = s.mode === 'stylised', cell = styl ? Math.max(1, Math.round(this.canvas.height / this.options.stylised.rows)) : 1, w = styl ? Math.ceil(this.canvas.width / cell) : W, h = styl ? Math.ceil(this.canvas.height / cell) : H, most = styl ? 1 : 24; this.live = this.live || {}; if (this.key !== s.mode + w + 'x' + h) { this.n = 0; this.key = s.mode + w + 'x' + h; }
-    if (!['shade', 'join', 'copy', 'geo', 'shadow', 'spec'].every(k => this.g.ready(k))) return true; // the page stays free while these compile
-    if (this.n < most) { const F = this.live.F = this.frameSet(w, h, this.live.F, styl ? 0 : this.g.ms), t0 = performance.now(); if (!this.n) this.seedN = 0; this.drawTriangles(F, s, this.n); this.present(F.accT, styl ? [this.canvas.width / cell / w, this.canvas.height / cell / h] : [1, 1], styl); this.n++; await this.g.done(); this.frameMs = performance.now() - t0; if (glide) this.pace.frame(this.frameMs); if (!pre) this.emit('progress', { state: this.n >= most ? 'done' : 'drawing', samples: this.n, of: most, ms: this.frameMs }); return true; } return a.playing || pre || glide;
+    if (!['shade', 'join', 'copy', 'geo', 'shadow', 'spec', ...this.moreFor(s.mode)].every(k => this.g.ready(k))) return true; // the page stays free while these compile
+    if (this.n < most) { const F = this.live.F = this.frameSet(w, h, this.live.F, styl ? 0 : this.g.ms), t0 = performance.now(); if (!this.n) this.seedN = 0; this.drawTriangles(F, s, this.n); this.traced = false; this.present(F.accT, styl ? [this.canvas.width / cell / w, this.canvas.height / cell / h] : [1, 1], styl); this.n++; await this.g.done(); this.frameMs = performance.now() - t0; if (glide) this.pace.frame(this.frameMs); if (!pre) this.emit('progress', { state: this.n >= most ? 'done' : 'drawing', samples: this.n, of: most, ms: this.frameMs }); return true; } return a.playing || pre || glide;
   }
   async stepTrace(s, W, H, now) {
     this.live = this.live || {}; const L = this.live; if (this.waitingTrace) this.n = 0; /* Preview was up meanwhile: what was traced before it is of another model or shape */ this.waitingTrace = false; if (this.tracing !== s.prog.trace) { if (this.n && this.tracing && s.prog.full) this.keep = Math.min(16, s.options.samples); this.tracing = s.prog.trace; this.n = 0; } const moving = now - (this.moved || 0) < 180, t0 = performance.now(); if (!this.cost) this.cost = 14 / 30000; let k = 1; if (moving) k = clamp(Math.ceil(Math.sqrt(16 / this.cost / (W * H)) * 8) / 8, .125, 1); const vw = Math.max(8, Math.round(W * k)), vh = Math.max(8, Math.round(H * k)), T = L.T = this.traceSet(W, H, L.T); if (this.n === 0 || T.vw !== vw) { if (this.n === 0 || !moving) { this.clearTrace(T); T.vw = vw; T.vh = vh; this.began = now; this.n = 1; } }
     if (T.n >= s.options.samples && !s.prog.full) return true; if (T.n >= s.options.samples) { if (!T.told) { T.told = true; this.emit('progress', { state: 'done', samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return moving; } T.told = false;
     const goal = moving ? 14 : 22, area = T.vw * T.vh, spp = Math.max(1, Math.min(s.options.samples - T.n, T.row ? T.spp : Math.floor(goal / (this.cost * area)), 8)), rows = Math.max(1, Math.min(T.vh, Math.floor(goal / (this.cost * T.vw * spp)))), r0 = T.row; T.spp = spp; const whole = this.traceRows(T, s, spp, rows, T.vw, T.vh, [T.vw, T.vh], [0, 0]); await this.g.done(); const ms = performance.now() - t0; this.cost = clamp(ms / (Math.min(rows, T.vh - r0) * T.vw * spp), this.cost * .5, this.cost * 4); if (this.n === 0) return true;
     if (moving || T.n >= (this.keep || 0)) this.keep = 0; // the quick picture stays up until the full one has caught up
-    if (whole && !this.keep && (T.n <= 16 || now - (T.shown || 0) > 220 || T.n >= s.options.samples)) { T.shown = now; this.develop(T, s, T.vw, T.vh); this.present(T.outT, [T.vw / T.w, T.vh / T.h], false); this.emit('progress', { state: T.n >= s.options.samples && s.prog.full ? 'done' : 'rendering', quick: !s.prog.full, samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return true;
+    if (whole && !this.keep && (T.n <= 16 || now - (T.shown || 0) > 220 || T.n >= s.options.samples)) { T.shown = now; this.develop(T, s, T.vw, T.vh); this.traced = true; this.present(T.outT, [T.vw / T.w, T.vh / T.h], false); this.emit('progress', { state: T.n >= s.options.samples && s.prog.full ? 'done' : 'rendering', quick: !s.prog.full, samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return true;
   }
   present(tex, box, hard) { const { g, gl, canvas: c } = this; g.flat(null, c.width, c.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindTexture(gl.TEXTURE_2D, tex); const f = hard ? gl.NEAREST : gl.LINEAR; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); const q = g.use('copy'); g.set(q, { uC: tex, uBox: [0, 0, ...box] }); g.tri(); this.shown = [tex, box, hard]; this.drawOverlay(); }
   dispose() { if (this.dead) return; this.stop(); this.dead = true; clearTimeout(this.settling); this.job++; this.canvas.removeEventListener('webglcontextlost', this.onLost); this.canvas.removeEventListener('webglcontextrestored', this.onBack); this.queue.then(() => { this.drop(); this.g.freeAll(); if (this.own) { const x = this.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } }); }
@@ -1575,14 +1641,56 @@ const FuseEngine = {
 FuseEngine.programs = PROGRAMS; FuseEngine.partsOf = partsOf; FuseEngine.trim = trim; FuseEngine.order = on => made('trace', on).slice(6); // for tests
 FuseEngine.rig = e => e.flat ? rig(e.world, e.flat.bounds) : null;
 
-// ---- for editors: change a loaded model where it lies, find what is under the pointer, and lay lines and handles over the picture
+// ---- the look of the finished picture: bloom, contrast, colour and dark corners. All of it is off until asked for, and then the programs without it are used, so nothing changes.
+const LOOK = { bloom: [0, 10], threshold: [0, 100], radius: [0, 1], contrast: [0, 4], saturation: [0, 4], temperature: [-1, 1], tint: [-1, 1], vignette: [0, 1] };
+function checkLook(d) {
+  if (d == null) return {}; if (typeof d !== 'object') throw unsure('A look is a list of settings: bloom, contrast, saturation and so on.'); const o = {};
+  for (const k in d) { if (d[k] === undefined) continue; if (!LOOK[k]) throw unsure(`A look has no setting called ${k}: it has ${Object.keys(LOOK).join(', ')}.`); const [a, b] = LOOK[k]; if (!(d[k] >= a && d[k] <= b)) throw unsure(`${k} is a number from ${a} to ${b}.`); o[k] = +d[k]; } return o;
+}
+const TAMED = 64; // the brightest a dot may count as, so that one stray dot does not light up the picture
+
+Object.assign(Engine.prototype, {
+  // null puts everything back. exposure and view are the same settings as in setOptions
+  setLook(d) {
+    if (d == null) { this.setOptions({ look: { ...DEFAULTS.look }, exposure: DEFAULTS.exposure, view: DEFAULTS.view }); return; } if (typeof d !== 'object') throw unsure('A look is a list of settings: bloom, contrast, saturation and so on.');
+    const { exposure, view, ...rest } = d, o = { look: checkLook(rest) }; if (exposure !== undefined) { if (!Number.isFinite(exposure)) throw unsure('exposure is a number of stops.'); o.exposure = exposure; } if (view !== undefined) o.view = oneOf(view, VIEWS, 'view'); this.setOptions(o); if (this.lookFor({ options: this.options })) for (const n of ['join2', 'grade', 'glow']) this.g.start(n);
+  },
+  getLook() { return { ...DEFAULTS.look, ...this.options.look, exposure: this.options.exposure, view: this.options.view }; },
+  // what a picture asks for, or null when that is nothing. Raw light is handed over as it is.
+  lookFor(s) { if (s.linear) return null; const k = { ...DEFAULTS.look, ...s.options.look }; return k.bloom > 0 || k.contrast !== 1 || k.saturation !== 1 || k.temperature || k.tint || k.vignette > 0 ? k : null; },
+  // spot: which part of the whole picture this is, as [x, y, width, height] in parts of one
+  gradeOf(k, glow, spot = [0, 0, 1, 1]) {
+    const t = k.temperature, n = k.tint, c = [.5 * t + .2 * n, -.4 * n, -.5 * t + .2 * n].map(v => 2 ** v), l = lum(c); return { uGrade: true, uTone: [k.contrast, k.saturation, k.vignette], uTint: c.map(v => v / l), uGlow: glow, uGlowK: glow ? k.bloom : 0, uSpot: spot };
+  },
+  // room for the light that spreads: half the size, then half of that and so on, until it is a few dots high
+  glowSet(w, h, old) {
+    const { g, gl } = this; if (old && old.w === w && old.h === h) return old; if (old) g.free(...old.held); const G = { w, h, held: [], at: [] }; let a = Math.max(1, Math.ceil(w / 2)), b = Math.max(1, Math.ceil(h / 2)); const put = () => { const t = g.tex2(a, b, gl.RGBA16F, 0, 0, null, gl.LINEAR), f = g.fbo([t]); G.held.push(t, f); return { t, f, w: a, h: b }; };
+    G.from = put(); do { G.at.push(put()); a = Math.max(1, Math.ceil(a / 2)); b = Math.max(1, Math.ceil(b / 2)); } while (G.at.length < 9 && Math.min(a, b) > 3); return G;
+  },
+  // The bright parts of a picture in linear light, spread out. size: how much of the texture is the picture. How far it spreads goes by the picture's height, so a big picture looks like a small one: the finest levels, which only a big one has, count for little.
+  spread(G, tex, size, k, exposure) {
+    const { g, gl } = this, q = g.use('glow'), n = G.at.length, reach = .01 + k.radius * k.radius * .5, w = G.at.map((d, i) => { const x = 2 ** (i + 1) / G.h; return x / (x + .03) / (1 + (x / reach) ** 2); }), sum = w.reduce((a, b) => a + b, 0); let from = { t: tex, box: size };
+    G.at.forEach((d, i) => { g.flat(d.f, d.w, d.h); const s = i ? G.at[i - 1] : null, e = s ? [1 / s.w, 1 / s.h] : [size[0] / d.w / 2, size[1] / d.h / 2]; g.set(q, { uC: from.t, uStep: i ? 1 : 0, uE: e, uBox: from.box, uCut: [k.threshold, exposure, TAMED] }); g.tri(); from = { t: d.t, box: [1, 1] }; });
+    gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.CONSTANT_COLOR); for (let i = n - 2; i >= 0; i--) { const d = G.at[i], s = G.at[i + 1]; g.flat(d.f, d.w, d.h); gl.enable(gl.BLEND); { const v = w[i] / sum; gl.blendColor(v, v, v, v); } g.set(q, { uC: s.t, uStep: 2, uE: [1 / s.w, 1 / s.h], uBox: [1, 1], uCut: [i === n - 2 ? w[n - 1] / sum : 1, 0, 0] }); g.tri(); } gl.disable(gl.BLEND); return G.at[0].t;
+  },
+  // A big picture is traced in pieces, but light spreads across all of it, so the look is put on at the end. px: linear, bottom row first
+  async gradeWhole(px, w, h, s, k) {
+    const { g, gl } = this, o = s.options, exp = 2 ** o.exposure, held = [], out = new Float32Array(px.length); let G = null, glow = null; try {
+      if (k.bloom > 0) { const f = Math.max(1, Math.ceil(Math.max(w, h) / 2048)), a = Math.ceil(w / f), b = Math.ceil(h / f), low = new Float32Array(a * b * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, j = ((y / f | 0) * a + (x / f | 0)) * 4; for (let c = 0; c < 3; c++) low[j + c] += Math.min(px[i + c], TAMED / exp); low[j + 3]++; } for (let j = 0; j < low.length; j += 4) { for (let c = 0; c < 3; c++) low[j + c] /= low[j + 3]; low[j + 3] = 1; } this.plainDots(); const t = g.tex2(a, b, gl.RGBA16F, gl.RGBA, gl.FLOAT, low, gl.LINEAR); held.push(t); G = this.glowSet(a, b, null); glow = this.spread(G, t, [1, 1], k, exp); }
+      const S = Math.min(1024, g.max), from = g.tex2(S, S, gl.RGBA32F, 0, 0, null, gl.NEAREST), to = g.tex2(S, S, gl.RGBA16F, 0, 0, null, gl.NEAREST), fb = g.fbo([to]); held.push(from, to, fb);
+      for (let y = 0; y < h; y += S) for (let x = 0; x < w; x += S) { const a = Math.min(S, w - x), b = Math.min(S, h - y); this.plainDots(); gl.bindTexture(gl.TEXTURE_2D, from); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, a, b, gl.RGBA, gl.FLOAT, px, (y * w + x) * 4); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); g.flat(fb, a, b); g.set(g.use('grade'), { uC: from, uExp: exp, uView: viewNo(o.view), ...this.gradeOf(k, glow, [x / w, y / h, a / w, b / h]) }); g.tri(); const d = await g.read(fb, 0, 0, a, b, true); for (let r = 0; r < b; r++) out.set(d.subarray(r * a * 4, (r + 1) * a * 4), ((y + r) * w + x) * 4); }
+    } finally { g.free(held, G ? G.held : []); } return out;
+  }
+});
+
+// ---- for editors: change a loaded model where it lies and find what is under the pointer
 const COS35 = Math.cos(35 * Math.PI / 180), unsure = m => new FuseError('unsupported', m);
 const numbers = (a, what, each, many) => {
   if (!a || typeof a !== 'object' || typeof a.length !== 'number') throw unsure(`${what} must be a list of numbers.`); if (a.length % each || many != null && a.length !== many * each) throw unsure(`${what} must hold ${many === 1 ? each + ' numbers' : `${each} numbers for each ${many != null ? 'corner, ' + many * each + ' in all' : 'one'}`}, not ${a.length}.`);
   let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 0; if (s !== 0) throw unsure(`${what} holds something that is not a number, at ${Array.from(a).findIndex(v => !Number.isFinite(v))}.`); return a;
 };
 // a node or a mesh by its place in the file, or by the first with that name
-const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x && x.name === target); if (!list[i]) throw unsure(`There is no ${what} called ${target}.`); return i; };
+const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x && x.name === target); if (!list[i] || list[i].gone) throw unsure(`There is no ${what} called ${target}.`); return i; };
 
 // What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
 function checkMesh(p, d) {
@@ -1590,10 +1698,10 @@ function checkMesh(p, d) {
   if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices) throw unsure('A range is for corners only: send indices without one.'); }
   else { if (d.positions) n = numbers(d.positions, 'positions', 3).length / 3; count = n; }
   if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count);
-  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.colours && !d.indices) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
+  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.colours && !d.indices && !d.joints && !d.weights) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
   let idx = d.indices || null; if (idx) { if (!idx.length || idx.length % 3) throw unsure('indices must hold three numbers for each triangle.'); for (let i = 0; i < idx.length; i++) if (!(idx[i] >= 0 && idx[i] < n) || idx[i] % 1) throw unsure(`indices points at a corner that is not there, at ${i}.`); const was = p.from || p.idx; if (n === now && idx.length === was.length) { let i = 0; while (i < idx.length && idx[i] === was[i]) i++; if (i === idx.length) idx = null; } }
   else if (n !== now) { if (n % 3) throw unsure('Send indices when the number of corners changes.'); idx = Uint32Array.from({ length: n }, (_, i) => i); }
-  if (n !== now && (p.joints || p.targets.length)) throw unsure('The number of corners in a skinned or morphing mesh cannot change: open the model again.'); return { start, count, n, idx };
+  if (r && (d.joints || d.weights)) throw unsure('A range is for corners only: send joints and weights for the whole mesh.'); const bones = bonesOf(d, n); if (n !== now && (p.targets.length || p.joints && !bones)) throw unsure(p.targets.length ? 'The number of corners in a morphing mesh cannot change: open the model again.' : 'Send joints and weights too when the number of corners in a skinned mesh changes.'); return { start, count, n, idx, bones };
 }
 // Which corners share a place, and so their shading, and which triangles meet there. Taken from the shape before it is changed, so a hard edge in a file with its own normals stays hard.
 function meeting(p) {
@@ -1650,24 +1758,10 @@ function placeOf(n, x) { // what a node becomes
   return { m: null, t: x.translation ? [...numbers(x.translation, 'translation', 3, 1)] : [...is.t], r: r.map(v => v / l), s: x.scale == null ? [...is.s] : [...numbers(typeof x.scale === 'number' ? [x.scale, x.scale, x.scale] : x.scale, 'scale', 3, 1)] };
 }
 
-// ---- what is laid over the picture. This part only keeps the list; the engine draws it.
-class Overlay {
-  constructor(changed = () => { }) { this.items = new Map; this.changed = changed; this.version = 0; this.old = []; }
-  get ids() { return [...this.items.keys()]; }
-  set(id, d) {
-    if (!d || typeof d !== 'object') throw unsure('Say what to draw: lines, points or triangles.'); const take = (k, each) => d[k] && d[k].length ? Float32Array.from(numbers(d[k], k, each)) : null, c = numbers(d.colour || [1, 1, 1, 1], 'colour', d.colour && d.colour.length === 3 ? 3 : 4), depth = d.depth || 'test', size = (v, or) => { if (v == null) return or; if (!(v > 0 && v < 1e4)) throw unsure('width and size are in pixels, above 0.'); return v; }; if (depth !== 'test' && depth !== 'always') throw unsure("depth is 'test' or 'always'.");
-    if (c.length < 3) throw unsure('colour is [r, g, b, a].'); const it = { triangles: take('triangles', 9), lines: take('lines', 6), points: take('points', 3), colour: [c[0], c[1], c[2], c[3] ?? 1], width: size(d.width, 1), size: size(d.size, 6), depth, matrix: d.matrix ? matrixOf(d.matrix) : null, card: null }; this.shelve(id); this.items.set(id, it); this.touch(); return this;
-  }
-  remove(id) { if (!this.items.has(id)) return false; this.shelve(id); this.items.delete(id); this.touch(); return true; }
-  clear() { if (!this.items.size) return; for (const id of this.ids) this.shelve(id); this.items.clear(); this.touch(); }
-  shelve(id) { const it = this.items.get(id); if (it && it.card) this.old.push(it.card); }
-  touch() { this.version++; this.changed(); }
-}
-
 const EDIT = {
   // Edits are taken at once. While a finished picture is being drawn they wait for it, so it is all of one shape.
   edit(fn, copy) { if (this.dead) this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); if (this.busy) { const flat = this.flat; if (copy) copy(); this.later.push(() => { if (this.flat === flat) fn(); }); } else fn(); },
-  catchUp() { for (const f of this.later.splice(0)) try { if (!this.dead) f(); } catch (e) { this.emit('error', e); } },
+  catchUp() { this.batch(() => { for (const f of this.later.splice(0)) try { if (!this.dead) f(); } catch (e) { this.emit('error', e); } }); },
   // the card has the new shape: everything worked out from the old one is out of date, but nothing is worked out again until it is wanted
   altered(lines) {
     const { m, flat } = this; this.geometry++; this.editedAt = performance.now(); this.info.bounds = flat.bounds; this.info.triangles = flat.triangles; this.info.vertices = flat.vertices; if (m) { m.parts = null; m.inKey = null; if (lines && m.lines) { m.linesOld = true; if (this.mode !== 'wireframe' || lines === 'now') this.settle(); else { clearTimeout(this.settling); this.settling = setTimeout(() => { if (!this.busy && this.settle()) this.touch(); }, 250); } } } this.touch();
@@ -1677,13 +1771,14 @@ const EDIT = {
   get onCard() { return !this.lost && !this.gl.isContextLost() && this.m; },
   sendCorners(from, to) { const { gl, m, flat } = this; gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, from * STRIDE * 4, flat.u, from * STRIDE, (to - from) * STRIDE); },
   sendOrder(from, count) { const { gl, m, flat } = this; flat.indexChanged = false; gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, from * 4, flat.idx, from, count); },
-  sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
+  sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; this.bendAgain(); gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
 
   updateMesh(target, data) {
-    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); return checkMesh(p, data); };
-    if (this.dead || !this.flat) return this.edit(() => { }); find(); this.edit(() => this.reshape(p, data, find()), () => { data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices']) if (data[k]) data[k] = data[k].slice(); });
+    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); return checkMesh(p, data); };
+    if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange(); find(); this.edit(() => this.reshape(p, data, find()), () => { data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
   },
-  reshape(p, d, { start, count, n, idx }) {
+  reshape(p, d, { start, count, n, idx, bones }) {
+    p.rev = (p.rev || 0) + 1; if (bones) Object.assign(p, bones);
     const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals, four = c => { const w = c.length / count; if (w === 4) return c; const o = new Float32Array(count * 4).fill(1); for (let i = 0; i < count; i++) for (let k = 0; k < 3; k++) o[i * 4 + k] = c[i * 3 + k]; return o; };
     if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
     if (idx) { // another set of triangles: made afresh, as when it was opened
@@ -1703,16 +1798,23 @@ const EDIT = {
   },
 
   setTransform(target, to) {
-    if (this.dead || !this.flat) return this.edit(() => { }); const N = this.flat.model.nodes, i = findIn(N, target, 'node'); placeOf(N[i], to); this.edit(() => {
-      const flat = this.flat; Object.assign(N[i], placeOf(N[i], to)); const under = flat.under(i), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); flat.pose(...flat.last, new Set(mine)); this.fileLights(); if (!mine.length) { this.touch(); return; }
-      if (this.onCard) { const { gl, m } = this; if (flat.indexChanged) for (const it of mine) this.sendOrder(it.i, it.count); for (const it of mine) this.sendCorners(it.v, it.v + it.n); const O = this.turns(); if (O.length) { gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } } this.altered(null);
-    }, () => { to = to.length != null ? [...to] : JSON.parse(JSON.stringify(to, (k, v) => ArrayBuffer.isView(v) ? [...v] : v)); });
+    if (this.flat && !this.busy) this.arrange();
+    if (this.dead || !this.flat) return this.edit(() => { }); const N = this.flat.model.nodes, i = findIn(N, target, 'node'); placeOf(N[i], to); this.edit(() => { this.arrange(); if (N[i].gone) return; Object.assign(N[i], placeOf(N[i], to)); this.movedNode(i); }, () => { to = to.length != null ? [...to] : JSON.parse(JSON.stringify(to, (k, v) => ArrayBuffer.isView(v) ? [...v] : v)); });
+  },
+  // a node and all that hangs from it, worked out and sent again
+  movedNode(i) { this.movedNodes([i]); },
+  movedNodes(ids, quick) {
+    const flat = this.flat, N = flat.model.nodes, under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
   },
   setVisible(target, on = true) {
+    if (this.flat && !this.busy) this.arrange();
     if (this.dead || !this.flat) return this.edit(() => { }); const i = findIn(this.flat.model.nodes, target, 'node'); this.edit(() => {
-      const flat = this.flat, n = flat.model.nodes[i]; if (!!n.hidden === !on) return; n.hidden = !on; const mine = flat.items.filter(it => !!it.hidden !== flat.hides(it.node)); for (const it of mine) { it.hidden = !it.hidden; flat.join(it); if (this.onCard) this.sendOrder(it.i, it.count); } this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
+      this.arrange(); const flat = this.flat, n = flat.model.nodes[i]; if (n.gone || !!n.hidden === !on) return; n.hidden = !on; const mine = this.reveal(); this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
     });
   },
+
+  // take hidden things out of the list of triangles, and put shown ones back. Returns those that changed
+  reveal() { const flat = this.flat, mine = flat.items.filter(it => !!it.hidden !== flat.hides(it.node)); for (const it of mine) { it.hidden = !it.hidden; flat.join(it); if (this.onCard) this.sendOrder(it.i, it.count); } return mine; },
 
   // ---- between the page and the scene. x and y are CSS pixels from the canvas's top left corner.
   sight() { // the camera as the live view last had it, and how much of its picture the canvas shows: Stylised is drawn in big dots, and the last row may be cut
@@ -1725,33 +1827,16 @@ const EDIT = {
     const { cam, kx, ky, w, h } = this.sight(), v = M.point(cam.V, numbers(point, 'point', 3, 1)), z = -v[2], s = cam.flat ? 1 : z || 1e-12, a = (v[0] / s - cam.ox) / cam.hw, b = (v[1] / s - cam.oy) / cam.hh, x = (a + 1) / 2 / kx * w, y = (1 - (b + 1) / 2 / ky) * h; return { x, y, distance: z, seen: (cam.flat || z > 0) && x >= 0 && y >= 0 && x <= w && y <= h };
   },
   pick(x, y) {
-    if (this.dead || !this.flat) return null; const flat = this.flat, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), k = V.dot(D, cam.fwd), t0 = cam.flat ? 0 : cam.near / k, inf = this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30, list = []; let best = null;
+    if (this.dead || !this.flat) return null; if (!this.busy) this.arrange(); const flat = this.flat, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), k = V.dot(D, cam.fwd), t0 = cam.flat ? 0 : cam.near / k, inf = this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30, list = []; let best = null;
     for (const it of flat.items) { if (it.hidden) continue; let a = t0, b = inf; for (let j = 0; j < 3; j++) { const i = 1 / (D[j] || 1e-300), p = (it.lo[j] - O[j]) * i, q = (it.hi[j] - O[j]) * i; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } if (a <= b + Math.abs(b) * 1e-6) list.push([a, it]); } list.sort((p, q) => p[0] - q[0]);
     for (const [at, it] of list) { if (best && at > best.t) break; const h = this.pickIn(it, O, D, t0, best ? best.t : inf); if (h) best = { ...h, it }; } if (!best) return null;
     const { it, t, triangle } = best, c = [0, 1, 2].map(i => { const o = (it.v + it.prim.idx[triangle * 3 + i]) * STRIDE; return [flat.f[o], flat.f[o + 1], flat.f[o + 2]]; }), N = V.norm(V.cross(V.sub(c[1], c[0]), V.sub(c[2], c[0]))), n = flat.model.nodes[it.node]; return { node: it.node, mesh: n.mesh, part: flat.model.meshes[n.mesh].prims.indexOf(it.prim), triangle, position: V.add(O, V.mul(D, t)), normal: it.flipped ? V.mul(N, -1) : N, distance: t };
   },
   // Each mesh has one tree in its own space, shared by every node that shows it. A mesh that bends has one for each node, where its corners are now.
   pickIn(it, O, D, t0, t1) {
-    const flat = this.flat, p = it.prim, n = flat.model.nodes[it.node], bends = p.targets.length || n.skin >= 0 && p.joints, own = bends ? it : p, pos = bends ? flat.f.subarray(it.v * STRIDE, (it.v + it.n) * STRIDE) : p.pos, S = bends ? STRIDE : 3; let q = own.tree; if (bends && q && q.at !== this.geometry) q.old = true;
+    const flat = this.flat, p = it.prim, n = (it.late && flat.freshen(it), flat.model.nodes[it.node]), bends = p.targets.length || n.skin >= 0 && p.joints, own = bends ? it : p, pos = bends ? flat.f.subarray(it.v * STRIDE, (it.v + it.n) * STRIDE) : p.pos, S = bends ? STRIDE : 3; let q = own.tree; if (bends && q && q.at !== this.geometry) q.old = true;
     if (q && q.old) { refit(q.T, pos, S, p.idx); q.old = false; if (treeCost(q.T) > q.cost * 2.5) q = null; } if (!q) { const T = buildTree(pos, S, p.idx, STACK); q = own.tree = { T, cost: treeCost(T), old: false }; } q.at = this.geometry;
     if (bends) return nearest(q.T, pos, S, p.idx, O, D, t0, t1); const W = flat.world[it.node], size = Math.max(Math.abs(W[0]) + Math.abs(W[1]) + Math.abs(W[2]), 1e-30); if (Math.abs(M.det3(W)) < size ** 3 * 1e-18) return null; const I = M.inv(W); return nearest(q.T, pos, S, p.idx, M.point(I, O), [0, 1, 2].map(k => I[k] * D[0] + I[4 + k] * D[1] + I[8 + k] * D[2]), t0, t1);
-  },
-
-  // ---- the overlay, drawn at the canvas's own size on a layer of its own, then laid over whatever mode is showing. The layer is kept while nothing in it changes.
-  drawOverlay() {
-    const { g, gl, m, flat, canvas: c, overlay: all } = this, free = k => { if (k.g === g) g.free(...k.held); }; all.old.splice(0).forEach(free); if (!all.items.size || !m) { this.overDirty = false; return; } if (!g.ready('over') || !g.ready('shadow')) { this.overDirty = true; return; }
-    const w = c.width, h = c.height; let L = this.layer; if (!L || L.g !== g || L.w !== w || L.h !== h) { if (L) free(L); const s = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES), ms = s && s.length ? Math.min(4, s[0]) : 0, t = g.tex2(w, h, gl.RGBA8, 0, 0, null, gl.LINEAR), d = g.rb(w, h, gl.DEPTH_COMPONENT24, ms, 4), r = g.rb(w, h, gl.RGBA8, ms, 4), draw = g.fbo([r], d), out = g.fbo([t]); L = this.layer = { g, w, h, t, draw, out, held: [t, d, r, draw, out], key: '', shape: '' }; }
-    const { cam, kx, ky } = this.sight(), span = cam.far - cam.near, [n, f] = cam.flat ? [cam.near - span * 4, cam.far + span * 4] : [this.camera.near ? cam.near : Math.min(cam.near, cam.far * 2e-4), this.camera.far ? cam.far : cam.far * 20], P = M.proj(cam.hw, cam.hh, cam.ox, cam.oy, n, f, cam.flat); for (let i = 0; i < 4; i++) { const v = i * 4; P[v] = P[v] / kx + P[v + 3] * (1 / kx - 1); P[v + 1] = P[v + 1] / ky + P[v + 3] * (1 / ky - 1); }
-    const VP = M.mul(P, cam.V), shape = this.geometry + ' ' + VP.join(), key = shape + ' ' + all.version; if (key !== L.key) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); const list = [...all.items.values()];
-      if (L.shape !== shape && list.some(i => i.depth === 'test')) { L.shape = shape; gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); g.set(g.use('shadow'), { uVP: VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); if (flat.solidCount) gl.drawElements(gl.TRIANGLES, flat.solidCount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); } // glass hides nothing
-      gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); const q = g.use('over'), dot = w / (c.clientWidth || w), srgb = v => { v = clamp(v, 0, 1); return v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055; };
-      for (const it of list) { if (!it.card || it.card.g !== g) it.card = this.overlayOnCard(it); const a = clamp(it.colour[3], 0, 1), test = it.depth === 'test'; test ? gl.enable(gl.DEPTH_TEST) : gl.disable(gl.DEPTH_TEST); g.set(q, { uVP: it.matrix ? M.mul(VP, it.matrix) : VP, uHalf: [w / 2, h / 2], uNear: !test ? 0 : cam.flat ? 2e-4 : 2e-3, uCol: [...it.colour.slice(0, 3).map(v => srgb(v) * a), a] }); for (const { kind, vao, n } of it.card.sets) { g.set(q, { uKind: kind, uWide: (kind === 2 ? it.size : it.width) * dot / 2 }); gl.bindVertexArray(vao); if (kind) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); else gl.drawArrays(gl.TRIANGLES, 0, n); } }
-      gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, L.draw); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, L.out); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST); L.key = key; }
-    g.flat(null, w, h); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); g.set(g.use('copy'), { uC: L.t, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); this.overDirty = false;
-  },
-  overlayOnCard(it) {
-    const { g, gl } = this, card = { g, held: [], sets: [] }; for (const [kind, d, each] of [[0, it.triangles, 3], [1, it.lines, 6], [2, it.points, 3]]) { if (!d) continue; const vao = g.hold('VertexArray', gl.createVertexArray(), 0), b = g.hold('Buffer', gl.createBuffer(), d.byteLength); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); for (const i of kind ? [0, 1] : [0]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, each * 4, kind === 1 ? i * 12 : 0); gl.vertexAttribDivisor(i, kind ? 1 : 0); } gl.bindVertexArray(null); card.held.push(vao, b); card.sets.push({ kind, vao, n: d.length / each }); } return card;
   }
 };
 Object.defineProperties(Engine.prototype, Object.getOwnPropertyDescriptors(EDIT));
@@ -1759,7 +1844,7 @@ Object.assign(Flat.prototype, {
   hides(i) { const N = this.model.nodes; for (let k = i; k >= 0; k = N[k].parent) if (N[k].hidden) return true; return false; },
   under(i) { const N = this.model.nodes, s = new Set, go = k => { if (!N[k] || s.has(k)) return; s.add(k); N[k].children.forEach(go); }; go(i); return s; },
   // some objects again, where they are now; only: the corners that changed
-  again(items, only) { const L = this.stand(...this.last); for (const it of items) this.place(it, this.world, L[it.node].w, only); this.measure(); },
+  again(items, only) { const L = this.stand(...this.last); for (const it of items) this.place(it, this.world, L[it.node].w, it.late ? null : only); this.measure(); },
   // one mesh has grown or shrunk: a new list, with everything else copied across as it is
   relay(p) {
     const { f, idx, items } = this, was = items.map(it => [it.v, it.i]); let nv = 0, ni = 0; for (const it of items) { it.v = nv; it.i = ni; it.n = it.prim.pos.length / 3; it.count = it.prim.idx.length; nv += it.n; ni += it.count; } this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); const U = this.u = new Uint32Array(this.buf), u = new Uint32Array(f.buffer), I = this.idx = new Uint32Array(ni);
@@ -1800,6 +1885,1859 @@ Object.assign(Engine.prototype, {
     const fb = g.hold('Framebuffer', gl.createFramebuffer(), 0), [w, h] = q.as || [size, size], at = reachOf(r, W, H, w, h, lod);
     if (!exact) { const p = g.use('resize'); g.flat(fb, w, h); if (q.as) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, stack, 0, q.layer); else gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, q.square, 0); g.set(p, { uC: q.tex, uLod: lod }); gl.enable(gl.SCISSOR_TEST); gl.scissor(...at); g.tri(); gl.disable(gl.SCISSOR_TEST); if (!q.as) { gl.bindTexture(gl.TEXTURE_2D, q.square); gl.generateMipmap(gl.TEXTURE_2D); } }
     if (!q.as) { const c = { x: at[0], y: at[1], width: at[2], height: at[3] }; gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stack); for (let k = 0; k < steps; k++) { const n = Math.max(1, size >> k), [x, y, a, b] = k ? reachOf(c, size, size, n, n, k) : at; gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, q.square, k); gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, k, x, y, q.layer, x, y, a, b); } } g.free(fb);
+  }
+});
+
+// ---- whole poses: many nodes placed at once, and characters bent by their bones on the graphics card.
+// The card writes the bent corners into the same list everything is drawn from, so every mode shows them with no program of its own. The page's own copy is then `late`; it is brought up to date only when something needs it: Rendered, pick(), or an edit of the mesh.
+const bonesOf = (d, n) => { // four bones and four shares for each corner, checked
+  if (d.joints == null && d.weights == null) return null; if (!d.joints || !d.weights) throw unsure('joints and weights go together: four of each for every corner.'); numbers(d.joints, 'joints', 4, n); numbers(d.weights, 'weights', 4, n);
+  for (let i = 0; i < d.joints.length; i++) { if (!(d.joints[i] >= 0 && d.joints[i] < 65536) || d.joints[i] % 1) throw unsure(`joints must be whole numbers from 0, at ${i}.`); if (d.weights[i] < 0) throw unsure(`weights must be 0 or more, at ${i}.`); } return { joints: Uint16Array.from(d.joints), weights: Float32Array.from(d.weights) };
+};
+const fitsBones = (mesh, skin, name) => { let most = -1; for (const p of mesh.prims) { if (!p.joints || !p.weights) throw unsure(`${mesh.name} has no joints and weights, so ${name} cannot bend it.`); for (let i = 0; i < p.joints.length; i++) if (p.weights[i] > 0 && p.joints[i] > most) most = p.joints[i]; } if (most >= skin.joints.length) throw unsure(`${mesh.name} counts on joint ${most}, and ${name} has ${skin.joints.length}.`); };
+const matricesIn = (list, n) => { if (list && list.length === n && n && typeof list[0] === 'object') { const o = new Float32Array(n * 16); list.forEach((m, i) => o.set(numbers(m, `matrix ${i}`, 16, 1), i * 16)); return o; } if (list && list.length !== n * 16) throw unsure(`There must be 16 numbers for each of ${n} joints, ${n * 16} in all, not ${list.length}.`); return Float32Array.from(numbers(list, 'matrices', 16)); };
+
+Object.assign(Engine.prototype, {
+  // A set of bones. joints: how many, or the nodes that are the bones. inverse: 16 numbers for each, from the mesh's space to the bone's at rest; without it they count as nothing
+  addSkin(d) {
+    const flat = this.opened(), N = flat.model.nodes; if (!d || typeof d !== 'object') throw unsure('A skin needs joints: how many, or a list of nodes.'); const j = d.joints, list = Number.isInteger(j) && j > 0 && j <= 65536 ? new Array(j).fill(-1) : Array.isArray(j) && j.length ? j.map(t => findIn(N, t, 'node')) : null; if (!list) throw unsure('joints is how many bones there are, or a list of nodes.');
+    const inv = d.inverse == null ? null : matricesIn(d.inverse, list.length), i = putIn(flat.model.skins, null); flat.model.skins[i] = { joints: list, inverse: inv, name: d.name != null ? String(d.name) : `Skin ${i + 1}` }; return i;
+  },
+  removeSkin(target) { const flat = this.opened(), S = flat.model.skins, i = findIn(S, target, 'skin'); if (flat.model.nodes.some(n => !n.gone && n.skin === i)) throw unsure(`${S[i].name || 'That skin'} is in use: take it off its nodes first, with setNode(node, { skin: null }).`); flat.dropSkin(i); },
+  // Many nodes placed as one change. list: [[node, matrix or { translation, rotation, scale }], ...]
+  setTransforms(list) {
+    if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange(); if (!list || typeof list[Symbol.iterator] !== 'function') throw unsure('Give a list of pairs: [[node, matrix], ...].');
+    const N = this.flat.model.nodes, all = [...list].map(p => { if (!p || p.length !== 2) throw unsure('Give a list of pairs: [[node, matrix], ...].'); const i = findIn(N, p[0], 'node'); placeOf(N[i], p[1]); return [i, !this.busy ? p[1] : p[1].length != null ? [...p[1]] : JSON.parse(JSON.stringify(p[1], (k, v) => ArrayBuffer.isView(v) ? [...v] : v))]; }); if (!all.length) return;
+    this.edit(() => { this.arrange(); const ids = []; for (const [i, to] of all) if (!N[i].gone) { Object.assign(N[i], placeOf(N[i], to)); ids.push(i); } if (ids.length) this.movedNodes(ids, true); });
+  },
+  // Every bone of a character at once. target: the node that shows it, or { skin } for all that wear that skin. matrices: 16 numbers for each joint, where it is now as seen from the node; null gives the bones back to their nodes, or to rest
+  setPose(target, matrices) {
+    if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange(); const { nodes: N, skins: S } = this.flat.model; let ids; if (target && typeof target === 'object') { const k = findIn(S, target.skin, 'skin'); ids = N.map((n, i) => i).filter(i => !N[i].gone && N[i].skin === k && N[i].mesh >= 0); if (!ids.length) throw unsure('No node wears that skin yet.'); } else { ids = [findIn(N, target, 'node')]; if (!(N[ids[0]].skin >= 0 && S[N[ids[0]].skin])) throw unsure(`${N[ids[0]].name || 'That node'} has no skin, so it has no bones to pose.`); }
+    const M0 = matrices == null ? null : matricesIn(matrices, S[N[ids[0]].skin].joints.length);
+    this.edit(() => { this.arrange(); ids = ids.filter(i => !N[i].gone && N[i].skin >= 0 && (!M0 || S[N[i].skin].joints.length * 16 === M0.length)); for (const i of ids) N[i].posed = M0; const mine = this.flat.items.filter(it => ids.includes(it.node)); if (mine.length) this.reposed(mine, true); });
+  },
+  // Objects whose places or bones have changed. quick: skinned ones may go to the card from now on
+  reposed(mine, quick) {
+    const flat = this.flat, { m } = this; let first = false; if (quick && this.onCard && flat.card) for (const it of mine) if (!it.byCard && flat.canFold(it)) it.byCard = first = true; flat.pose(...flat.last, new Set(mine));
+    if (this.onCard) { const turned = flat.indexChanged; for (const it of mine) { if (turned) this.sendOrder(it.i, it.count); if (!it.late) this.sendCorners(it.v, it.v + it.n); } const O = this.turns(); if (O.length) { const { gl } = this; gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } }
+    const keep = m && !first && mine.every(it => it.byCard) ? m.parts : null; this.altered(null); if (keep) m.parts = keep; // things that move are never left out of the list of parts, so it still holds
+  },
+  // a mesh at rest with its bones, as the card reads it. Shared by every node that shows it
+  restOf(p) {
+    const { g, gl, m } = this, was = (m.rests ||= new Map).get(p); if (was && was.rev === p.rev && was.tan === p.tan) return was; if (was) g.free(...was.held); const n = p.pos.length / 3, W = 16, f = new Float32Array(n * W), u = new Uint32Array(f.buffer), h = new Uint16Array(f.buffer);
+    for (let i = 0; i < n; i++) { const o = i * W; for (let k = 0; k < 3; k++) f[o + k] = p.pos[i * 3 + k]; u[o + 3] = pack(p.nrm[i * 3], p.nrm[i * 3 + 1], p.nrm[i * 3 + 2]); if (p.uv) { f[o + 4] = p.uv[i * 2]; f[o + 5] = p.uv[i * 2 + 1]; } if (p.tan) u[o + 6] = pack(p.tan[i * 4], p.tan[i * 4 + 1], p.tan[i * 4 + 2], p.tan[i * 4 + 3]); let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[i * 4 + j], 0, 1) * 255) << j * 8; } u[o + 7] = c; if (p.uv1) { f[o + 8] = p.uv1[i * 2]; f[o + 9] = p.uv1[i * 2 + 1]; } for (let k = 0; k < 4; k++) { h[(o + 10) * 2 + k] = p.joints[i * 4 + k]; f[o + 12 + k] = p.weights[i * 4 + k]; } }
+    const vao = g.hold('VertexArray', gl.createVertexArray(), 0), b = g.hold('Buffer', gl.createBuffer(), f.byteLength), S = W * 4; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW); const F = (i, k, at) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, k, gl.FLOAT, false, S, at * 4); }, I = (i, k, at, t) => { gl.enableVertexAttribArray(i); gl.vertexAttribIPointer(i, k, t, S, at * 4); }; F(0, 3, 0); I(1, 1, 3, gl.UNSIGNED_INT); F(2, 2, 4); I(3, 1, 6, gl.UNSIGNED_INT); I(4, 1, 7, gl.UNSIGNED_INT); F(5, 2, 8); I(6, 4, 10, gl.UNSIGNED_SHORT); F(7, 4, 12); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    const r = { held: [vao, b], vao, rev: p.rev, tan: p.tan }; m.rests.set(p, r); return r;
+  },
+  // Bend what is waiting, just before it is drawn. A hidden character waits until it is shown.
+  bend() {
+    const { g, gl, m, flat } = this; if (m) m.asked ||= []; if (!m || !flat || !flat.waiting || !flat.waiting.size) return; const list = flat.items.filter(it => flat.waiting.has(it) && !it.hidden); if (!list.length) return; for (const it of list) flat.waiting.delete(it); if (flat.indexChanged) this.sendOrder(0, flat.idx.length);
+    const EACH = 341, count = list.reduce((s, it) => s + it.bones.length + 1, 0), rows = Math.ceil(count / EACH), T = new Float32Array(rows * EACH * 12); let at = 0; for (const it of list) { it.boneAt = at; for (const b of [it.base, ...it.bones]) { const o = at++ * 12; for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) T[o + r * 4 + c] = b[c * 4 + r]; } }
+    if (!m.boneT || m.boneRows < rows) { g.free(m.boneT); m.boneRows = Math.max(rows, 4); m.boneT = g.tex2(EACH * 3, m.boneRows, gl.RGBA32F, 0, 0, null); } this.plainDots(); gl.bindTexture(gl.TEXTURE_2D, m.boneT); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EACH * 3, rows, gl.RGBA, gl.FLOAT, T);
+    const rests = list.map(it => this.restOf(it.prim)), q = g.use('bend'); gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.enable(gl.RASTERIZER_DISCARD); g.set(q, { uBones: m.boneT }); list.forEach((it, i) => { gl.bindVertexArray(rests[i].vao); g.set(q, { uFrom: it.boneAt, uCount: it.bones.length, uTurned: it.flipped ? -1 : 1, uMatNo: it.material, uObjNo: it.object }); gl.bindBufferRange(gl.TRANSFORM_FEEDBACK_BUFFER, 0, m.vbo, it.v * STRIDE * 4, it.n * STRIDE * 4); const ask = gl.createQuery(); gl.beginQuery(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, ask); gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, it.n); gl.endTransformFeedback(); gl.endQuery(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN); m.asked.push([ask, it.n]); });
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null); gl.disable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(null);
+  },
+  // Did the card write every corner it was asked to? Some drivers stop after a while and raise no error (Mesa over Direct3D 12 does, after 128 goes). One question for each mesh: that driver falls over when one spans many. The page then does the bending from there on. Gives whether an answer is still awaited.
+  bentWell() {
+    const { gl, m, flat } = this; if (!m || !m.asked) return false;
+    while (m.asked.length && gl.getQueryParameter(m.asked[0][0], gl.QUERY_RESULT_AVAILABLE)) { const [q, want] = m.asked.shift(), short = gl.getQueryParameter(q, gl.QUERY_RESULT) < want; gl.deleteQuery(q); if (short) { this.bendHere(); return false; } } return m.asked.length > 0;
+  },
+  bendHere() { const { gl, m, flat } = this; this.noBend = true; flat.card = false; for (const [q] of m.asked) gl.deleteQuery(q); m.asked = []; flat.freshen(); if (flat.waiting) flat.waiting.clear(); for (const it of flat.items) if (it.byCard) { it.byCard = false; this.sendCorners(it.v, it.v + it.n); } this.altered(null); },
+  // before a finished picture: bent, and known to be
+  async bentFirst(stop) { this.bend(); if (this.bentWell()) { await this.g.done(); for (let i = 0; i < 500 && this.bentWell(); i++) { await new Promise(k => setTimeout(k, 0)); stop(); } } },
+  // everything is about to be sent from the page's copy, so what the card had bent must be bent again
+  bendAgain() { const { flat, m } = this; if (!flat.waiting) return; for (const it of flat.items) if (it.late) flat.waiting.add(it); if (m && m.rests) { const worn = new Set(flat.items.map(it => it.prim)); for (const [p, r] of m.rests) if (!worn.has(p)) { this.g.free(...r.held); m.rests.delete(p); } } }
+});
+Object.assign(Flat.prototype, {
+  canFold(it) { const n = this.model.nodes[it.node], p = it.prim; return n.skin >= 0 && !!this.model.skins[n.skin] && !!p.joints && !!p.weights && !p.targets.length && !(this.materials[it.material] || {}).volume; },
+  // where each joint has taken its corners: 16 numbers for each
+  jointsOf(it) {
+    const n = this.model.nodes[it.node], sk = this.model.skins[n.skin], W = this.world, own = n.posed; return sk.joints.map((j, k) => { const inv = sk.inverse && sk.inverse.subarray(k * 16, k * 16 + 16); if (own) { const p = M.mul(W[it.node], own.subarray(k * 16, k * 16 + 16)); return inv ? M.mul(p, inv) : p; } return j < 0 ? W[it.node] : inv ? M.mul(W[j], inv) : W[j]; });
+  },
+  // is a character placed by its own node (posed here, or with bones that are not nodes), or by its joints alone, as in a glTF?
+  byNode(n) { return !!n.posed || this.model.skins[n.skin].joints[0] < 0; },
+  turnOver(it, flip) { if (flip === !!it.flipped) return; it.flipped = flip; if (it.hidden) return; for (let k = it.i; k < it.i + it.count; k += 3) { const t = this.idx[k + 1]; this.idx[k + 1] = this.idx[k + 2]; this.idx[k + 2] = t; } this.indexChanged = true; },
+  // a pose for the card: the matrices, and a box that is sure to hold the character
+  fold(it) {
+    const n = this.model.nodes[it.node], own = this.byNode(n), J = it.bones = this.jointsOf(it).map(m => m || M.id()); it.base = own ? this.world[it.node] : M.id(); it.skin = n.skin; this.turnOver(it, own && M.det3(this.world[it.node]) < 0); it.turn = [1, 0, 0, 0, 1, 0, 0, 0, 1]; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30];
+    for (const [k, b] of this.holds(it.prim)) { const m = J[k] || it.base; for (let r = 0; r < 3; r++) { let c = m[12 + r], e = 0; for (let j = 0; j < 3; j++) { c += m[j * 4 + r] * (b[j] + b[3 + j]) / 2; e += Math.abs(m[j * 4 + r]) * (b[3 + j] - b[j]) / 2; } if (c - e < lo[r]) lo[r] = c - e; if (c + e > hi[r]) hi[r] = c + e; } } it.lo = lo; it.hi = hi; it.late = true; (this.waiting ||= new Set).add(it);
+  },
+  // the box round the corners each joint has a hold on. A corner is never outside all the boxes of its joints
+  holds(p) {
+    if (p.held && p.held.rev === p.rev) return p.held.boxes; const boxes = new Map, add = (k, i) => { let b = boxes.get(k); if (!b) boxes.set(k, b = [1e30, 1e30, 1e30, -1e30, -1e30, -1e30]); for (let r = 0; r < 3; r++) { const v = p.pos[i * 3 + r]; if (v < b[r]) b[r] = v; if (v > b[3 + r]) b[3 + r] = v; } }; for (let i = 0; i < p.pos.length / 3; i++) { let any = false; for (let q = 0; q < 4; q++) if (p.weights[i * 4 + q] > 0) { any = true; add(p.joints[i * 4 + q], i); } if (!any) add(-1, i); } p.held = { rev: p.rev, boxes }; return boxes;
+  },
+  // the page's own copy of bent corners, for whatever needs it here. The box is left as it was, so the lamps do not jump
+  freshen(only) { for (const it of only ? [only] : this.items) if (it.late) { const { lo, hi } = it, waits = this.waiting.has(it); this.place(it, this.world, null); it.lo = lo; it.hi = hi; if (waits) this.waiting.add(it); } },
+  dropSkin(i) { const S = this.model.skins, N = this.model.nodes, was = S[i].joints; S[i] = { gone: true, joints: [], inverse: null }; for (const j of was) if (j >= 0 && N[j] && N[j].gone === 'joint' && !S.some(s => s.joints.includes(j))) N[j].gone = true; }
+});
+
+// ---- a small, repeatable physics world for games: solid shapes, triggers, rays, and characters who walk. It needs no page and no engine.
+//   const { createWorld, addBody, step, shapes } = FuseEngine.physics, world = createWorld();
+//   addBody(world, { id: 'floor', shape: shapes.box(20, 1, 20), p: [0, -.5, 0] }); addBody(world, { id: 'ball', kind: 'dynamic', shape: shapes.sphere(.5), p: [0, 4, 0] });
+//   for (const e of step(world)) if (e.type === 'collision') console.log(e.a, 'met', e.b);
+// Lifted from Fuse Forge's play mode. The first half works out where shapes touch; the second moves the world.
+// A body is a { shape, p, R }: a place, a turn as 3 by 3 rows, and one of
+//   { type: 'sphere', r }  { type: 'capsule', r, h }  { type: 'box', h: [x, y, z] }  { type: 'mesh', data }
+// A capsule stands along its own Y and h is half the straight part. A mesh is a shell: only the front of a face is solid.
+// Contacts are { p, n, s }: a world point, the direction from the first body to the second, and the gap (negative when overlapping).
+FuseEngine.physics = (() => {
+const EPS = 1e-9;
+const hypot = (x, y, z = 0) => Math.sqrt(x * x + y * y + z * z); // several times quicker than Math.hypot
+const { dot, sub, cross } = V;
+const along = (p, d, t) => [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t];
+const neg = (a) => [-a[0], -a[1], -a[2]];
+const axis = (R, i) => [R[i], R[3 + i], R[6 + i]];
+const turn = (R, v) => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
+const unturn = (R, v) => [R[0] * v[0] + R[3] * v[1] + R[6] * v[2], R[1] * v[0] + R[4] * v[1] + R[7] * v[2], R[2] * v[0] + R[5] * v[1] + R[8] * v[2]];
+
+// ---- meshes: triangles, which edges stick out, and a tree of boxes to search them
+
+/** Prepares a mesh for collision. `points` are already scaled; `tris` are index triples. Nothing here changes afterwards. */
+function buildMesh(points, tris) {
+  const seen = new Map(), v = [], ids = points.map((p) => {
+    const key = p.map((n) => Math.round(n * 1e5)).join();
+    if (!seen.has(key)) { seen.set(key, v.length / 3); v.push(Math.fround(p[0]), Math.fround(p[1]), Math.fround(p[2])); }
+    return seen.get(key);
+  });
+  const at = (i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]];
+  const tri = [], n = [], edges = new Map();
+  for (const t of tris) {
+    const [a, b, c] = t.map((i) => ids[i]), N = cross(sub(at(b), at(a)), sub(at(c), at(a))), l = hypot(...N);
+    if (l < 1e-12) continue;
+    const index = tri.length / 3;
+    tri.push(a, b, c); n.push(N[0] / l, N[1] / l, N[2] / l);
+    [[a, b], [b, c], [c, a]].forEach(([x, y], k) => { const key = x < y ? `${x}_${y}` : `${y}_${x}`; if (!edges.has(key)) edges.set(key, []); edges.get(key).push([index, k]); });
+  }
+  const count = tri.length / 3, sharp = new Array(count * 3).fill(true); // sharp: an edge that sticks out, or an open border
+  for (const uses of edges.values()) {
+    if (uses.length !== 2) continue;
+    const [[t, k], [u, m]] = uses, far = at(tri[u * 3 + (m + 2) % 3]), near = at(tri[t * 3 + k]);
+    sharp[t * 3 + k] = sharp[u * 3 + m] = dot(n.slice(t * 3, t * 3 + 3), sub(far, near)) < -1e-4;
+  }
+  const corner = new Array(v.length / 3).fill(false); // corners that at least one sharp edge runs into
+  for (let i = 0; i < sharp.length; i++) if (sharp[i]) corner[tri[i]] = corner[i % 3 === 2 ? tri[i - 2] : tri[i + 1]] = true;
+  // The boxes are worked out from the same 32-bit places as the corners, so none is ever a hair too small.
+  const { nodes, order } = buildTree(v, 3, tri, STACK), lo = [0, 0, 0], hi = [0, 0, 0];
+  if (count) for (let k = 0; k < 3; k++) { lo[k] = Infinity; hi[k] = -Infinity; for (const i of tri) { lo[k] = Math.min(lo[k], v[i * 3 + k]); hi[k] = Math.max(hi[k], v[i * 3 + k]); } }
+  return { v, tri, n, sharp, corner, order, nodes, lo, hi };
+}
+
+/** Calls back with each triangle in a leaf whose box passes `test`. A box is three numbers from i, and three from i + 4. */
+function search(mesh, test, found) {
+  const { nodes, order } = mesh;
+  if (!mesh.tri.length) return;
+  const stack = [0];
+  while (stack.length) {
+    const node = stack.pop() * 16;
+    for (let i = node; i < node + 16; i += 8) {
+      if (!test(nodes, i)) continue;
+      const ref = nodes[i + 3];
+      if (ref >= 0) stack.push(ref); else for (let k = 0; k < nodes[i + 7]; k++) found(order[k - ref - 1]);
+    }
+  }
+}
+const near = (lo, hi) => (b, i) => b[i] <= hi[0] && b[i + 4] >= lo[0] && b[i + 1] <= hi[1] && b[i + 5] >= lo[1] && b[i + 2] <= hi[2] && b[i + 6] >= lo[2];
+/** For search(): does a line from o along d, no longer than most(), pass within e of a box? */
+const crosses = (o, d, most, e = [0, 0, 0]) => (q, i) => {
+  let lo = 0, hi = most();
+  for (let k = 0; k < 3; k++) {
+    const a = q[i + k] - e[k], b = q[i + 4 + k] + e[k];
+    if (Math.abs(d[k]) < 1e-12) { if (o[k] < a || o[k] > b) return false; continue; }
+    const x = (a - o[k]) / d[k], y = (b - o[k]) / d[k];
+    lo = Math.max(lo, Math.min(x, y)); hi = Math.min(hi, Math.max(x, y));
+  }
+  return lo <= hi + 1e-9;
+};
+const corners = (mesh, t) => [0, 1, 2].map((k) => { const i = mesh.tri[t * 3 + k] * 3; return [mesh.v[i], mesh.v[i + 1], mesh.v[i + 2]]; });
+
+// ---- closest points
+
+/** Closest point of a triangle: [point, feature], where feature is 0 to 2 a corner, 3 to 5 the edge after that corner, 6 the face. */
+function closestOnTriangle(p, a, b, c) {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return [a, 0];
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return [b, 1];
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return [along(a, ab, d1 / (d1 - d3)), 3];
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return [c, 2];
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return [along(a, ac, d2 / (d2 - d6)), 5];
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return [along(b, sub(c, b), (d4 - d3) / (d4 - d3 + (d5 - d6))), 4];
+  const k = 1 / (va + vb + vc);
+  return [along(along(a, ab, vb * k), ac, vc * k), 6];
+}
+
+/** Gap from a point to a box at the origin, and the way out. */
+function pointBox(p, h) {
+  const q = [clamp(p[0], -h[0], h[0]), clamp(p[1], -h[1], h[1]), clamp(p[2], -h[2], h[2])], d = sub(p, q), l = hypot(d[0], d[1], d[2]);
+  if (l > EPS) return { d: l, n: [d[0] / l, d[1] / l, d[2] / l] };
+  let best = 0, depth = Infinity;
+  for (let k = 0; k < 3; k++) { const e = h[k] - Math.abs(p[k]); if (e < depth) { depth = e; best = k; } }
+  const n = [0, 0, 0]; n[best] = p[best] < 0 ? -1 : 1;
+  return { d: -depth, n };
+}
+
+/** Where a function with a single dip is lowest between 0 and 1. */
+function lowest(f) {
+  let a = 0, b = 1;
+  for (let i = 0; i < 24; i++) { const x = a + (b - a) / 3, y = b - (b - a) / 3; if (f(x) <= f(y)) b = y; else a = x; }
+  return (a + b) / 2;
+}
+
+function closestOnSegments(p1, d1, p2, d2) {
+  const r = sub(p1, p2), a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+  if (a < EPS && e < EPS) return [0, 0];
+  if (a < EPS) return [0, clamp(f / e, 0, 1)];
+  const c = dot(d1, r);
+  if (e < EPS) return [clamp(-c / a, 0, 1), 0];
+  const b = dot(d1, d2), k = a * e - b * b;
+  let s = k > 1e-9 * a * e ? clamp((b * f - c * e) / k, 0, 1) : 0, t = (b * s + f) / e;
+  if (t < 0) { t = 0; s = clamp(-c / a, 0, 1); } else if (t > 1) { t = 1; s = clamp((b - c) / a, 0, 1); }
+  return [s, t];
+}
+
+// ---- pairs of shapes
+
+const spine = (b) => { // the line down the middle of a round shape: its start and its whole length
+  if (b.shape.type === 'sphere') return [b.p, [0, 0, 0]];
+  const u = axis(b.R, 1), h = b.shape.h;
+  return [along(b.p, u, -h), [u[0] * 2 * h, u[1] * 2 * h, u[2] * 2 * h]];
+};
+
+function roundRound(A, B, margin, out) {
+  const [a, da] = spine(A), [b, db] = spine(B), ra = A.shape.r, rb = B.shape.r, tried = [];
+  const add = (s, t) => {
+    const p = along(a, da, s), q = along(b, db, t), d = sub(q, p), l = hypot(d[0], d[1], d[2]), gap = l - ra - rb;
+    if (gap > margin || tried.some(([x, y]) => Math.abs(x - s) < 0.02 && Math.abs(y - t) < 0.02)) return;
+    tried.push([s, t]);
+    const n = l > EPS ? [d[0] / l, d[1] / l, d[2] / l] : [0, 1, 0];
+    out.push({ p: along(p, n, ra + gap / 2), n, s: gap });
+  };
+  const [s, t] = closestOnSegments(a, da, b, db);
+  add(s, t);
+  const la = dot(da, da), lb = dot(db, db);
+  if (la < EPS || lb < EPS || dot(da, db) ** 2 < 0.9 * la * lb) return;
+  for (const k of [0, 1]) { add(k, clamp(dot(sub(along(a, da, k), b), db) / lb, 0, 1)); add(clamp(dot(sub(along(b, db, k), a), da) / la, 0, 1), k); }
+}
+
+function roundBox(A, B, margin, out) {
+  const [a, d] = spine(A), r = A.shape.r, h = B.shape.h, p0 = unturn(B.R, sub(a, B.p)), dir = unturn(B.R, d), long = A.shape.type === 'capsule';
+  const add = (t, best = Infinity) => {
+    const { d: gap, n } = pointBox(along(p0, dir, t), h), s = gap - r;
+    if (s > margin || s > best) return s;
+    const N = neg(turn(B.R, n));
+    out.push({ p: along(along(a, d, t), N, r + s / 2), n: N, s });
+    return s;
+  };
+  if (!long) { add(0); return; }
+  const e0 = add(0), e1 = add(1), t = lowest((x) => pointBox(along(p0, dir, x), h).d);
+  if (t > 0.02 && t < 0.98) add(t, Math.min(e0, e1) - 1e-3);
+}
+
+function roundMesh(A, mesh, margin, out) {
+  const [a, d] = spine(A), r = A.shape.r, reach = r + margin, end = along(a, d, 1), lo = [], hi = [];
+  for (let k = 0; k < 3; k++) { lo[k] = Math.min(a[k], end[k]) - reach; hi[k] = Math.max(a[k], end[k]) + reach; }
+  const lists = [[], [], []], long = A.shape.type === 'capsule';
+  search(mesh, near(lo, hi), (t) => {
+    const c = corners(mesh, t), n = mesh.n.slice(t * 3, t * 3 + 3);
+    const look = (x, list, best = Infinity) => {
+      const p = along(a, d, x);
+      if (dot(sub(p, c[0]), n) < 0) return Infinity; // behind the face
+      const [q, part] = closestOnTriangle(p, ...c), e = sub(p, q), l = hypot(e[0], e[1], e[2]);
+      const feature = l < 1e-7 || dot(e, n) > l * 0.99999 ? 6 : part; // straight above an edge counts as the face
+      if (l <= reach && l < best) lists[list].push({ t, l, feature, q, n: feature === 6 ? n : [e[0] / l, e[1] / l, e[2] / l] });
+      return l;
+    };
+    const e0 = look(0, 0);
+    if (!long) return;
+    const e1 = look(1, 1), x = lowest((k) => { const p = along(a, d, k), q = closestOnTriangle(p, ...c)[0]; return hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); });
+    if (x > 0.02 && x < 0.98) look(x, 2, Math.min(e0, e1) - 1e-3);
+  });
+  // Nearest first. Once a face is touched its own edges and corners say nothing new, which is what stops
+  // a ball catching on the joins between the triangles of a flat floor.
+  for (const list of lists) {
+    const spent = new Set();
+    for (const c of list.sort((x, y) => x.l - y.l || x.t - y.t)) {
+      const id = [0, 1, 2].map((k) => mesh.tri[c.t * 3 + k]), edge = (k) => { const x = id[k], y = id[(k + 1) % 3]; return x < y ? `${x}_${y}` : `${y}_${x}`; };
+      if (c.feature < 3 ? !mesh.corner[id[c.feature]] : c.feature < 6 && !mesh.sharp[c.t * 3 + c.feature - 3]) continue; // a neighbouring face says it better
+      if (c.feature < 6 && spent.has(c.feature < 3 ? id[c.feature] : edge(c.feature - 3))) continue;
+      if (c.feature === 6) for (let k = 0; k < 3; k++) spent.add(id[k]).add(edge(k));
+      else if (c.feature > 2) spent.add(id[c.feature - 3]).add(id[(c.feature - 2) % 3]).add(edge(c.feature - 3));
+      else spent.add(id[c.feature]);
+      out.push({ p: along(c.q, c.n, (c.l - r) / 2), n: neg(c.n), s: c.l - r });
+    }
+  }
+}
+
+/** Cuts a flat polygon to the side of a plane where n.p <= d. */
+function cut(poly, n, d) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], x = dot(n, a) - d, y = dot(n, b) - d;
+    if (x <= 0) out.push(a);
+    if ((x < 0 && y > 0) || (x > 0 && y < 0)) out.push(along(a, sub(b, a), x / (x - y)));
+  }
+  return out;
+}
+const boxAxes = (b) => [axis(b.R, 0), axis(b.R, 1), axis(b.R, 2)];
+const spread = (U, h, n) => Math.abs(dot(U[0], n)) * h[0] + Math.abs(dot(U[1], n)) * h[1] + Math.abs(dot(U[2], n)) * h[2];
+/** The four corners of the face of a box that looks most along n. */
+function boxFace(c, U, h, n) {
+  let k = 0, best = -1;
+  for (let i = 0; i < 3; i++) { const d = Math.abs(dot(U[i], n)); if (d > best + 1e-6) { best = d; k = i; } }
+  const m = along(c, U[k], dot(U[k], n) < 0 ? -h[k] : h[k]), i = (k + 1) % 3, j = (k + 2) % 3;
+  return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([x, y]) => along(along(m, U[i], h[i] * x), U[j], h[j] * y));
+}
+/** Cuts a polygon to the column that rises from face k of a box. */
+function cutToBox(poly, c, U, h, k) {
+  for (let i = 0; i < 3 && poly.length; i++) if (i !== k) { const o = dot(U[i], c); poly = cut(cut(poly, U[i], o + h[i]), neg(U[i]), h[i] - o); }
+  return poly;
+}
+/** Middle of the shortest line between two endless lines. */
+function between(p, d, q, e) {
+  const r = sub(p, q), a = dot(d, d), b = dot(d, e), c = dot(e, e), k = a * c - b * b || EPS;
+  const x = along(p, d, (b * dot(e, r) - c * dot(d, r)) / k), y = along(q, e, (a * dot(e, r) - b * dot(d, r)) / k);
+  return [(x[0] + y[0]) / 2, (x[1] + y[1]) / 2, (x[2] + y[2]) / 2];
+}
+
+function boxBox(A, B, margin, out) {
+  const U = boxAxes(A), V = boxAxes(B), g = A.shape.h, h = B.shape.h, d = sub(B.p, A.p);
+  let faceA = -Infinity, ka = 0, faceB = -Infinity, kb = 0;
+  for (let k = 0; k < 3; k++) {
+    const s = Math.abs(dot(d, U[k])) - g[k] - spread(V, h, U[k]);
+    if (s > margin) return;
+    if (s > faceA + 1e-6) { faceA = s; ka = k; }
+  }
+  for (let k = 0; k < 3; k++) {
+    const s = Math.abs(dot(d, V[k])) - h[k] - spread(U, g, V[k]);
+    if (s > margin) return;
+    if (s > faceB + 1e-6) { faceB = s; kb = k; }
+  }
+  let edge = -Infinity, en = null, ei = 0, ej = 0;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    let n = cross(U[i], V[j]); const l = hypot(n[0], n[1], n[2]);
+    if (l < 0.05) continue;
+    n = [n[0] / l, n[1] / l, n[2] / l];
+    const o = dot(d, n), s = Math.abs(o) - spread(U, g, n) - spread(V, h, n);
+    if (s > margin) return;
+    if (s > edge + 1e-6) { edge = s; en = o < 0 ? neg(n) : n; ei = i; ej = j; }
+  }
+  const face = Math.max(faceA, faceB), slack = 0.005 + 0.02 * Math.min(...g, ...h);
+  if (en && edge > face + slack) {
+    let p = A.p, q = B.p;
+    for (let k = 0; k < 3; k++) { if (k !== ei) p = along(p, U[k], dot(U[k], en) < 0 ? -g[k] : g[k]); if (k !== ej) q = along(q, V[k], dot(V[k], en) < 0 ? h[k] : -h[k]); }
+    out.push({ p: between(p, U[ei], q, V[ej]), n: en, s: edge });
+    return;
+  }
+  const onA = faceA >= faceB - 1e-3; // steady choice, so contacts do not swap sides every step
+  const [c, W, w, k, c2, W2, w2] = onA ? [A.p, U, g, ka, B.p, V, h] : [B.p, V, h, kb, A.p, U, g];
+  const o = onA ? dot(d, W[k]) : -dot(d, W[k]), n = o < 0 ? neg(W[k]) : W[k], top = dot(n, c) + w[k];
+  for (const p of cutToBox(boxFace(c2, W2, w2, neg(n)), c, W, w, k)) {
+    const s = dot(n, p) - top;
+    if (s <= margin) out.push({ p: along(p, n, -s / 2), n: onA ? n : neg(n), s });
+  }
+}
+
+function boxMesh(A, mesh, margin, out) {
+  const U = boxAxes(A), h = A.shape.h, c = A.p, lo = [], hi = [];
+  for (let k = 0; k < 3; k++) { const e = Math.abs(U[0][k]) * h[0] + Math.abs(U[1][k]) * h[1] + Math.abs(U[2][k]) * h[2] + margin; lo[k] = c[k] - e; hi[k] = c[k] + e; }
+  const slack = 0.005 + 0.02 * Math.min(...h);
+  search(mesh, near(lo, hi), (t) => {
+    const T = corners(mesh, t), N = mesh.n.slice(t * 3, t * 3 + 3), height = dot(sub(c, T[0]), N);
+    if (height < 0) return;
+    const flat = height - spread(U, h, N);
+    if (flat > margin) return;
+    // n points out of the triangle and into the box
+    const gap = (n) => dot(c, n) - spread(U, h, n) - Math.max(dot(T[0], n), dot(T[1], n), dot(T[2], n));
+    let side = -Infinity, sn = null, sk = 0;
+    for (let k = 0; k < 3; k++) for (const n of [U[k], neg(U[k])]) { const s = gap(n); if (s > margin) return; if (s > side + 1e-6) { side = s; sn = n; sk = k; } }
+    let edge = -Infinity, en = null, ei = 0, ej = 0;
+    const E = [sub(T[1], T[0]), sub(T[2], T[1]), sub(T[0], T[2])];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const x = cross(U[i], E[j]), l = hypot(x[0], x[1], x[2]);
+      if (l < 0.05 * hypot(...E[j])) continue;
+      for (const f of [1 / l, -1 / l]) { const n = [x[0] * f, x[1] * f, x[2] * f], s = gap(n); if (s > margin) return; if (s > edge + 1e-6) { edge = s; en = n; ei = i; ej = j; } }
+    }
+    const add = (p, n, s) => { if (s <= margin) out.push({ p, n: neg(n), s }); };
+    if (flat >= side - slack && flat >= edge - slack) {
+      let poly = boxFace(c, U, h, neg(N));
+      for (let k = 0; k < 3 && poly.length; k++) { const n = cross(E[k], N); poly = cut(poly, n, dot(n, T[k]) + 1e-6); }
+      for (const p of poly) { const s = dot(sub(p, T[0]), N); add(along(p, N, -s / 2), N, s); }
+      return;
+    }
+    const n = side >= edge - slack ? sn : en;
+    if (dot(n, N) < -0.01) return;
+    // Only edges that stick out can push sideways; the joins inside a flat floor cannot.
+    const reach = T.map((p) => dot(p, n)), most = Math.max(...reach), at = [0, 1, 2].filter((k) => reach[k] > most - 1e-4);
+    const sharp = (k) => mesh.sharp[t * 3 + k];
+    if (at.length === 1 && !sharp(at[0]) && !sharp((at[0] + 2) % 3)) return;
+    if (at.length === 2 && !sharp((at[0] + 1) % 3 === at[1] ? at[0] : at[1])) return;
+    if (n === sn) {
+      const top = dot(c, n) - h[sk];
+      for (const p of cutToBox(T, c, U, h, sk)) { const s = top - dot(p, n); add(along(p, n, s / 2), n, s); }
+    } else {
+      let p = c;
+      for (let k = 0; k < 3; k++) if (k !== ei) p = along(p, U[k], dot(U[k], n) < 0 ? h[k] : -h[k]);
+      add(between(p, U[ei], T[ej], E[ej]), n, edge);
+    }
+  });
+}
+
+/** Keeps at most four contacts for each direction: the deepest, then the ones that spread the load widest. */
+function thin(list) {
+  if (list.length <= 4) return list;
+  const groups = [];
+  for (const c of list) { const g = groups.find((x) => dot(x[0].n, c.n) > 0.98); if (g) g.push(c); else groups.push([c]); }
+  const out = [];
+  for (const g of groups) {
+    if (g.length <= 4) { out.push(...g); continue; }
+    const take = (score) => { let best = 0, top = -Infinity; g.forEach((c, i) => { const v = score(c); if (v > top + 1e-9) { top = v; best = i; } }); return g.splice(best, 1)[0]; };
+    const far = (a, b) => (a.p[0] - b.p[0]) ** 2 + (a.p[1] - b.p[1]) ** 2 + (a.p[2] - b.p[2]) ** 2;
+    const a = take((c) => -c.s), b = take((c) => far(c, a)), area = (c) => dot(cross(sub(b.p, a.p), sub(c.p, a.p)), a.n);
+    const c = take((x) => Math.abs(area(x))), sign = Math.sign(area(c)) || 1, e = take((x) => -sign * area(x));
+    out.push(a, b, c, e);
+  }
+  return out;
+}
+
+const KINDS = ['static', 'dynamic', 'kinematic', 'character'], RANK = { sphere: 0, capsule: 0, box: 1, mesh: 2 };
+/** Contacts between two bodies that are within `margin` of each other. */
+function collide(A, B, margin) {
+  const a = RANK[A.shape.type], b = RANK[B.shape.type];
+  if (a > b) return collide(B, A, margin).map((c) => ({ p: c.p, n: neg(c.n), s: c.s }));
+  const out = [];
+  if (a === 0 && b === 0) roundRound(A, B, margin, out);
+  else if (a === 0 && b === 1) roundBox(A, B, margin, out);
+  else if (a === 1 && b === 1) boxBox(A, B, margin, out);
+  else if (b === 2 && a < 2) { // work in the mesh's own space, which is only moved and turned, so lengths hold
+    const R = A.R, S = B.R, local = { shape: A.shape, p: unturn(S, sub(A.p, B.p)), R: [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => S[i] * R[j] + S[3 + i] * R[3 + j] + S[6 + i] * R[6 + j])) };
+    (a === 0 ? roundMesh : boxMesh)(local, B.shape.data, margin, out);
+    for (const c of out) { const p = turn(S, c.p); c.p = [p[0] + B.p[0], p[1] + B.p[1], p[2] + B.p[2]]; c.n = turn(S, c.n); }
+  }
+  return thin(out);
+}
+
+/** World box around a body, grown by `margin`. */
+function boundsOfBody(b, margin = 0) {
+  const { shape: s, R, p } = b;
+  if (s.type === 'mesh') {
+    const { lo, hi } = s.data, c = turn(R, [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]), h = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2];
+    const e = [0, 3, 6].map((i) => Math.abs(R[i]) * h[0] + Math.abs(R[i + 1]) * h[1] + Math.abs(R[i + 2]) * h[2] + margin);
+    return [p[0] + c[0] - e[0], p[1] + c[1] - e[1], p[2] + c[2] - e[2], p[0] + c[0] + e[0], p[1] + c[1] + e[1], p[2] + c[2] + e[2]];
+  }
+  let x, y, z;
+  if (s.type === 'box') {
+    const h = s.h;
+    x = Math.abs(R[0]) * h[0] + Math.abs(R[1]) * h[1] + Math.abs(R[2]) * h[2];
+    y = Math.abs(R[3]) * h[0] + Math.abs(R[4]) * h[1] + Math.abs(R[5]) * h[2];
+    z = Math.abs(R[6]) * h[0] + Math.abs(R[7]) * h[1] + Math.abs(R[8]) * h[2];
+  } else { const h = s.type === 'capsule' ? s.h : 0; x = Math.abs(R[1]) * h + s.r; y = Math.abs(R[4]) * h + s.r; z = Math.abs(R[7]) * h + s.r; }
+  x += margin; y += margin; z += margin;
+  return [p[0] - x, p[1] - y, p[2] - z, p[0] + x, p[1] + y, p[2] + z];
+}
+
+/** Where a ray (unit direction) first meets a body from outside: { t, n } or null. */
+function rayBody(b, from, dir, max) {
+  const o = unturn(b.R, sub(from, b.p)), d = unturn(b.R, dir), s = b.shape;
+  let t = Infinity, n = null;
+  if (s.type === 'box') {
+    let lo = -Infinity, hi = Infinity, k = 0;
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs(d[i]) < 1e-12) { if (Math.abs(o[i]) > s.h[i]) return null; continue; }
+      const x = (-s.h[i] - o[i]) / d[i], y = (s.h[i] - o[i]) / d[i];
+      if (Math.min(x, y) > lo) { lo = Math.min(x, y); k = i; }
+      hi = Math.min(hi, Math.max(x, y));
+    }
+    if (lo < 0 || lo > hi) return null;
+    t = lo; n = [0, 0, 0]; n[k] = d[k] > 0 ? -1 : 1;
+  } else if (s.type === 'mesh') {
+    const m = s.data;
+    search(m, crosses(o, d, () => Math.min(t, max)), (i) => {
+      const N = m.n.slice(i * 3, i * 3 + 3), k = dot(N, d);
+      if (k >= -1e-12) return;
+      const T = corners(m, i), x = dot(sub(T[0], o), N) / k;
+      if (x < 0 || x >= t) return;
+      const p = along(o, d, x);
+      for (let e = 0; e < 3; e++) if (dot(cross(sub(T[(e + 1) % 3], T[e]), sub(p, T[e])), N) < -1e-9) return;
+      t = x; n = N;
+    });
+  } else {
+    const h = s.type === 'capsule' ? s.h : 0;
+    const inside = hypot(o[0], o[1] - clamp(o[1], -h, h), o[2]) < s.r;
+    if (inside) return null;
+    const ball = (y) => {
+      const q = [o[0], o[1] - y, o[2]], k = dot(q, d), e = k * k - dot(q, q) + s.r * s.r;
+      if (e < 0) return;
+      const x = -k - Math.sqrt(e);
+      if (x >= 0 && x < t) { t = x; const p = along(q, d, x); n = [p[0] / s.r, p[1] / s.r, p[2] / s.r]; }
+    };
+    const a = d[0] * d[0] + d[2] * d[2], k = o[0] * d[0] + o[2] * d[2], e = k * k - a * (o[0] * o[0] + o[2] * o[2] - s.r * s.r);
+    if (h && a > 1e-12 && e >= 0) {
+      const x = (-k - Math.sqrt(e)) / a, p = along(o, d, x);
+      if (x >= 0 && Math.abs(p[1]) <= h) { t = x; n = [p[0] / s.r, 0, p[2] / s.r]; }
+    }
+    if (!n) { ball(h); if (h) ball(-h); }
+  }
+  return n && t <= max ? { t, n: turn(b.R, n) } : null;
+}
+
+// ---- sliding a shape until it meets another. Each is a hard middle (a point, a line, a box or a triangle) with a round skin.
+
+const SKIN = 0.001; // a box has a millimetre of it, so that one resting on a floor still has a gap to measure
+function middleOf(b) {
+  const s = b.shape;
+  if (s.type === 'sphere') return { r: s.r, far: () => b.p };
+  if (s.type === 'capsule') { const u = axis(b.R, 1); return { r: s.r, far: (d) => along(b.p, u, dot(d, u) < 0 ? -s.h : s.h) }; }
+  const U = boxAxes(b), r = Math.min(SKIN, ...s.h.map((x) => x / 2));
+  return { r, far: (d) => { let p = b.p; for (let k = 0; k < 3; k++) p = along(p, U[k], dot(d, U[k]) < 0 ? r - s.h[k] : s.h[k] - r); return p; } };
+}
+const triangleMiddle = (T) => ({ r: 0, far: (d) => { const x = T.map((p) => dot(d, p)); return T[x[0] >= x[1] ? (x[0] >= x[2] ? 0 : 2) : x[1] >= x[2] ? 1 : 2]; } });
+
+const ORIGIN = [0, 0, 0];
+/** The part of up to four points that is nearest the origin: { v, keep: [point], share: [how much of each] }, or null when they go all round it. */
+function nearestOf(S) {
+  if (S.length === 1) return { v: S[0].w, keep: S, share: [1] };
+  if (S.length === 2) { const d = sub(S[1].w, S[0].w), t = clamp(-dot(S[0].w, d) / (dot(d, d) || 1), 0, 1); return t === 0 ? nearestOf([S[0]]) : t === 1 ? nearestOf([S[1]]) : { v: along(S[0].w, d, t), keep: S, share: [1 - t, t] }; }
+  if (S.length === 3) {
+    const [a, b, c] = S, n = cross(sub(b.w, a.w), sub(c.w, a.w));
+    if (dot(n, n) < 1e-24) return [[a, b], [b, c], [c, a]].map(nearestOf).reduce((x, y) => (dot(y.v, y.v) < dot(x.v, x.v) ? y : x));
+    const [v, part] = closestOnTriangle(ORIGIN, a.w, b.w, c.w);
+    if (part < 3) return nearestOf([S[part]]);
+    if (part < 6) return nearestOf([S[part - 3], S[(part - 2) % 3]]);
+    const k = 1 / dot(n, n), y = dot(cross(sub(v, a.w), sub(c.w, a.w)), n) * k, z = dot(cross(sub(b.w, a.w), sub(v, a.w)), n) * k;
+    return { v, keep: S, share: [1 - y - z, y, z] };
+  }
+  let inside = true, best = null;
+  for (let i = 0; i < 4; i++) {
+    const f = S.filter((_, k) => k !== i), n = cross(sub(f[1].w, f[0].w), sub(f[2].w, f[0].w)), here = -dot(n, f[0].w), there = dot(n, sub(S[i].w, f[0].w));
+    if (!(here * there > 1e-18)) inside = false;
+    const x = nearestOf(f);
+    if (!best || dot(x.v, x.v) < dot(best.v, best.v)) best = x;
+  }
+  return inside ? null : best;
+}
+/** The gap between two middles, A moved by `by`: { d, n: from A to B, q: the place on B }, or null when they cross. */
+function gapBetween(A, B, by) {
+  const add = (d) => { const a = A.far(d), q = B.far(neg(d)); return { w: [q[0] - a[0] - by[0], q[1] - a[1] - by[1], q[2] - a[2] - by[2]], q }; };
+  let now = nearestOf([add([1, 0, 0])]);
+  for (let i = 0; i < 48; i++) {
+    const size = dot(now.v, now.v);
+    if (size < 1e-18) return null;
+    const next = add(now.v);
+    if (size - dot(now.v, next.w) <= 1e-11 * size + 1e-16 || now.keep.some((k) => k.w[0] === next.w[0] && k.w[1] === next.w[1] && k.w[2] === next.w[2])) break;
+    const better = nearestOf([...now.keep, next]);
+    if (!better) return null;
+    if (dot(better.v, better.v) >= size) break;
+    now = better;
+  }
+  const d = hypot(...now.v), q = [0, 0, 0];
+  now.keep.forEach((k, i) => { for (let a = 0; a < 3; a++) q[a] += k.q[a] * now.share[i]; });
+  return { d, n: now.v.map((x) => x / d), q };
+}
+/** How far A can go along d before it meets B: { t, n: out of B, p } or null. Between round and straight-sided shapes no step can overshoot. */
+function castMiddle(A, B, d, max) {
+  let t = 0, last = null;
+  for (let i = 0; i < 64; i++) {
+    const g = gapBetween(A, B, [d[0] * t, d[1] * t, d[2] * t]);
+    if (!g) break;
+    const s = g.d - A.r - B.r, closing = dot(d, g.n);
+    if (i === 0 && s < -2 * SKIN) return null; // it starts inside
+    if (closing <= 1e-6) return null; // going past, or away
+    last = { t, n: neg(g.n), p: along(g.q, g.n, -B.r) };
+    if (s <= 1e-6) return last;
+    t += s / closing;
+    if (t > max) return null;
+  }
+  return last;
+}
+function castBody(A, B, d, max) {
+  if (B.shape.type !== 'mesh') return castMiddle(middleOf(A), middleOf(B), d, max);
+  const S = B.R, m = B.shape.data, D = unturn(S, d), local = { shape: A.shape, p: unturn(S, sub(A.p, B.p)), R: [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => S[i] * A.R[j] + S[3 + i] * A.R[3 + j] + S[6 + i] * A.R[6 + j])) };
+  const a = middleOf(local), x = boundsOfBody(local), size = [x[3] - local.p[0], x[4] - local.p[1], x[5] - local.p[2]]; let best = null;
+  search(m, crosses(local.p, D, () => (best ? best.t : max), size.map((e) => e + 1e-3)), (i) => {
+    const N = m.n.slice(i * 3, i * 3 + 3), T = corners(m, i);
+    if (dot(N, D) >= 0 || dot(sub(local.p, T[0]), N) < 0) return; // only the front of a face is solid
+    const hit = castMiddle(a, triangleMiddle(T), D, best ? best.t : max);
+    if (hit && (!best || hit.t < best.t)) best = hit;
+  });
+  return best && { t: best.t, n: turn(S, best.n), p: V.add(turn(S, best.p), B.p) };
+}
+
+// ---- the world. It is plain data (bodies, contacts, clock), so snapshot() and restore() bring it back exactly.
+// Each step finds contacts once, then solves them in four short soft-contact substeps. Contacts are found ahead of
+// time by however far a body can travel in the step, which is what stops fast things passing through thin ones.
+// Boxes turn freely (they are not axis aligned). Things that fall cannot use a mesh collider.
+
+const STEP = 1 / 60;
+const SUBSTEPS = 4, TOUCH = 0.01, SLEEP_AFTER = 0.5, SLEEP_SPEED = 0.05;
+const MOST_TURN = 0.8; // radians a step (about 7.5 turns a second): the contact sums assume small turns
+const DEG = 180 / Math.PI;
+
+// ---- turning
+
+const quatMul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const quatNorm = (q) => { const l = Math.hypot(...q) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; };
+const matrixOf = ([x, y, z, w]) => [
+  1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+  2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+  2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+/** Rotation rows back to degrees: X, then Y, then Z. */
+function eulerOf(R) {
+  const s = Math.max(-1, Math.min(1, -R[6]));
+  if (Math.abs(s) > 0.999999) return { rx: Math.atan2(-R[5], R[4]) * DEG, ry: Math.asin(s) * DEG, rz: 0 };
+  return { rx: Math.atan2(R[7], R[8]) * DEG, ry: Math.asin(s) * DEG, rz: Math.atan2(R[3], R[0]) * DEG };
+}
+/** Degrees, X then Y then Z, to a turn as [x, y, z, w]. */
+function quatOf({ rx = 0, ry = 0, rz = 0 }) {
+  const one = (k, a) => { const q = [0, 0, 0, Math.cos(a / DEG / 2)]; q[k] = Math.sin(a / DEG / 2); return q; };
+  return quatMul(one(2, rz), quatMul(one(1, ry), one(0, rx)));
+}
+// A place is given either way: { t: [x, y, z], r: [x, y, z, w] } as a node has it, or { px, py, pz, rx, ry, rz } with the turn in degrees.
+const byNode = (at) => !!(at.t || at.r);
+
+// ---- the world and what is in it
+
+const caches = new WeakMap(); // look-ups worked out from the bodies; never part of the state
+function lookup(world) {
+  let c = caches.get(world);
+  if (!c || c.version !== world.version || c.bodies !== world.bodies) {
+    c = { version: world.version, bodies: world.bodies, byId: new Map(world.bodies.map((b) => [b.id, b])) };
+    c.fixed = world.bodies.filter((b) => b.kind === 'static').map((b) => ({ b, box: boundsOfBody(b) })).sort((x, y) => x.box[0] - y.box[0]);
+    caches.set(world, c);
+  }
+  return c;
+}
+
+/**
+ * apart: pairs of layers that pass through one another, as { 'one|other': true } with the names in order.
+ * stay: also tell, every step, of whatever is still touching.
+ */
+function createWorld({ gravity = [0, -9.81, 0], apart = null, stay = false } = {}) {
+  return { gravity: [...gravity], apart: apart && { ...apart }, stay, time: 0, left: 0, version: 0, next: 1, bodies: [], contacts: [], touching: [], meshes: {}, warnings: [] };
+}
+
+const meets = (world, a, b) => !world.apart || !world.apart[a.layer < b.layer ? `${a.layer}|${b.layer}` : `${b.layer}|${a.layer}`];
+
+const bodyOf = (world, id) => lookup(world).byId.get(id) || null;
+
+function massOf(shape, mass) {
+  const m = Math.max(mass, 1e-6);
+  let i;
+  if (shape.type === 'box') { const [x, y, z] = shape.h; i = [(y * y + z * z) * m / 3, (x * x + z * z) * m / 3, (x * x + y * y) * m / 3]; }
+  else {
+    const r = shape.r, L = 2 * (shape.h || 0), tube = L * r * r, balls = 4 / 3 * r ** 3, mt = m * tube / (tube + balls), mb = m - mt;
+    const side = mt * (r * r / 4 + L * L / 12) + mb * (0.4 * r * r + L * L / 4 + 0.375 * L * r);
+    i = [side, mt * r * r / 2 + mb * 0.4 * r * r, side];
+  }
+  return { invMass: 1 / m, invInertia: i.map((x) => 1 / Math.max(x, 1e-9)) };
+}
+
+/**
+ * Adds a body and returns it. kind: static | dynamic | kinematic | character. `offset` is from the thing's own middle to
+ * the shape's, before turning. `hold` is the turn a character is drawn with, as its capsule always stands up straight.
+ */
+function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null }) {
+  if (bodyOf(world, id)) throw unsure(`There is already a body for ${id}`);
+  if (!KINDS.includes(kind)) throw unsure(`A body is ${KINDS.join(', ')}, not ${kind}.`);
+  if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule or mesh.');
+  if (kind === 'dynamic' && shape.type === 'mesh') throw unsure('A mesh collider cannot fall. Use a box, sphere or capsule.');
+  if (kind === 'character' && shape.type !== 'capsule') throw unsure('A character needs a capsule.');
+  if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
+  if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
+  const R = matrixOf(q), o = turn(R, offset);
+  const body = {
+    id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
+    v: [0, 0, 0], w: [0, 0, 0], force: [0, 0, 0], ...(kind === 'dynamic' ? massOf(shape, mass) : { invMass: 0, invInertia: [0, 0, 0] }), mass,
+    friction, bounce, gravityScale, lockMove: [...lockMove], lockTurn: [...lockTurn], trigger, layer, asleep: false, still: 0, target: null, driven: false,
+    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node
+  };
+  if (shape.type === 'mesh') world.meshes[id] = shape.data;
+  world.bodies.push(body); world.version++;
+  return body;
+}
+
+function wake(body) { if (body) { body.asleep = false; body.still = 0; } }
+function wakeAround(world, body) {
+  for (const c of world.contacts) { if (c.a === body.n || c.b === body.n) for (const o of world.bodies) if (o.n === c.a || o.n === c.b) wake(o); }
+  const x = boundsOfBody(body, 0.05);
+  for (const o of world.bodies) if (o.asleep) { const y = boundsOfBody(o); if (x[0] <= y[3] && x[3] >= y[0] && x[1] <= y[4] && x[4] >= y[1] && x[2] <= y[5] && x[5] >= y[2]) wake(o); }
+}
+
+function removeBody(world, id) {
+  const body = bodyOf(world, id);
+  if (!body) return false;
+  wakeAround(world, body);
+  world.bodies.splice(world.bodies.indexOf(body), 1); delete world.meshes[id];
+  world.contacts = world.contacts.filter((c) => c.a !== body.n && c.b !== body.n);
+  world.touching = world.touching.filter((c) => c.a !== id && c.b !== id);
+  for (const o of world.bodies) if (o.character?.ground === id) { o.character.ground = null; o.character.grounded = false; }
+  world.version++;
+  return true;
+}
+
+function poseFrom(body, at) {
+  const node = byNode(at), t = node ? at.t || placeOfBody(body).t : [at.px || 0, at.py || 0, at.pz || 0], turned = node ? (at.r ? quatNorm(at.r) : turnOf(body)) : quatOf(at);
+  const q = body.kind === 'character' ? [0, 0, 0, 1] : turned, R = matrixOf(q), o = turn(R, body.offset);
+  return { p: [t[0] + o[0], t[1] + o[1], t[2] + o[2]], q, R, ...(body.hold ? { hold: node ? { q: turned } : { rx: at.rx || 0, ry: at.ry || 0, rz: at.rz || 0 } } : {}) };
+}
+/** Puts a body somewhere at once. Its speed is kept. Scale is fixed when the body is made. */
+function setTransform(world, id, t) {
+  const body = bodyOf(world, id);
+  if (!body) return false;
+  wakeAround(world, body);
+  Object.assign(body, poseFrom(body, t)); body.target = null;
+  wake(body); wakeAround(world, body); if (body.kind === 'static') world.version++;
+  return true;
+}
+/** Carries a kinematic body to a place over the next step, pushing and carrying what it meets. */
+function moveTo(world, id, t) {
+  const body = bodyOf(world, id);
+  if (!body) return false;
+  if (body.kind !== 'kinematic') return setTransform(world, id, t);
+  const { p, q } = poseFrom(body, t);
+  body.target = { p, q };
+  return true;
+}
+
+const turnOf = (b) => (b.hold ? b.hold.q || quatOf(b.hold) : b.q);
+const placeOfBody = (b) => { const o = turn(b.R, b.offset); return { t: [b.p[0] - o[0], b.p[1] - o[1], b.p[2] - o[2]], r: [...turnOf(b)], s: [...b.scale] }; };
+/** Where the thing now is, as a node has it: { t, r, s }. */
+const placeOf = (world, id) => { const b = bodyOf(world, id); return b && placeOfBody(b); };
+/** Where the thing now is, in nine numbers with the turn in degrees. */
+function transformOf(world, id) {
+  const b = bodyOf(world, id);
+  if (!b) return null;
+  const { t, s } = placeOfBody(b), { rx, ry, rz } = b.hold && !b.hold.q ? b.hold : eulerOf(matrixOf(turnOf(b)));
+  return { px: t[0], py: t[1], pz: t[2], rx, ry, rz, sx: s[0], sy: s[1], sz: s[2] };
+}
+/** Turns a character to face a way, in radians about Y, where 0 is +Z. It disturbs nothing, so it can be done every step. */
+function face(world, id, angle) { const b = bodyOf(world, id); if (!b?.hold) return false; b.hold = { q: [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)] }; return true; }
+
+function setVelocity(world, id, v, w) { const b = bodyOf(world, id); if (!b || b.kind === 'static') return false; b.v = [...v]; if (w) b.w = [...w]; b.driven = false; if (b.character && v[1] > 0) b.character.grounded = false; wake(b); return true; }
+/** A push for the whole of the next step, in newtons. */
+function applyForce(world, id, f) { const b = bodyOf(world, id); if (!b?.invMass) return false; for (let k = 0; k < 3; k++) b.force[k] += f[k]; wake(b); return true; }
+/** A sudden knock, in newton seconds, through the middle or at a world point. */
+function applyImpulse(world, id, j, at = null) {
+  const b = bodyOf(world, id);
+  if (!b) return false;
+  if (b.character) { for (let k = 0; k < 3; k++) b.v[k] += j[k] / b.mass; if (j[1] > 0) b.character.grounded = false; return true; }
+  if (!b.invMass) return false;
+  for (let k = 0; k < 3; k++) if (!b.lockMove[k]) b.v[k] += j[k] * b.invMass;
+  if (at) {
+    const r = [at[0] - b.p[0], at[1] - b.p[1], at[2] - b.p[2]], t = unturn(b.R, [r[1] * j[2] - r[2] * j[1], r[2] * j[0] - r[0] * j[2], r[0] * j[1] - r[1] * j[0]]);
+    turn(b.R, t.map((x, k) => x * b.invInertia[k])).forEach((x, k) => { if (!b.lockTurn[k]) b.w[k] += x; });
+  }
+  wake(b);
+  return true;
+}
+/** What a character is trying to do: a speed across the ground in metres a second, and whether to jump. Kept until changed; a jump is used once. */
+function setCharacterInput(world, id, { move, jump } = {}) {
+  const c = bodyOf(world, id)?.character;
+  if (!c) return false;
+  if (move) c.move = [move[0], 0, move.length > 2 ? move[2] : move[1]];
+  if (jump !== undefined) c.wantsJump = !!jump;
+  return true;
+}
+
+const unit = (d) => { const l = hypot(...d); return l > 0 && Number.isFinite(l) ? d.map((x) => x / l) : null; };
+/** Which bodies a question is about: not the ones to ignore, nor triggers unless asked, nor a layer that `layer` passes through. */
+const asked = (world, { ignore = [], triggers = false, layer = null }) => world.bodies.filter((b) => (!b.trigger || triggers) && !ignore.includes(b.id) && (layer === null || meets(world, b, { layer })));
+/** The first thing along a ray: { id, distance, point, normal } or null. Rays that start inside something ignore it. */
+function raycast(world, from, direction, max = 1000, options = {}) {
+  const d = unit(direction);
+  if (!d) return null;
+  let best = null; const far = () => (best ? best.distance : max), passes = crosses(from, d, far);
+  for (const b of asked(world, options)) {
+    const x = boundsOfBody(b);
+    if (!passes([x[0], x[1], x[2], 0, x[3], x[4], x[5]], 0)) continue;
+    const hit = rayBody(b, from, d, far());
+    if (hit && (!best || hit.t < best.distance)) best = { id: b.id, distance: hit.t, point: along(from, d, hit.t), normal: hit.n };
+  }
+  return best;
+}
+/** A shape standing somewhere, for sweep() and overlaps(). at: [x, y, z] or { t, r }. */
+function stood(shape, at) {
+  if (!shape || !(shape.type in RANK) || shape.type === 'mesh') throw unsure('Only a box, a sphere or a capsule can be tried out.');
+  return { shape, p: Array.isArray(at) ? [...at] : at.t || [0, 0, 0], R: matrixOf(quatNorm((!Array.isArray(at) && at.r) || [0, 0, 0, 1])) };
+}
+/** The first thing a shape would meet if it were slid along, without turning: { id, distance, point, normal } or null. One that it starts inside is ignored. */
+function sweep(world, shape, at, direction, max = 1000, options = {}) {
+  const d = unit(direction), A = stood(shape, at);
+  if (!d) return null;
+  const x = boundsOfBody(A), size = [(x[3] - x[0]) / 2, (x[4] - x[1]) / 2, (x[5] - x[2]) / 2];
+  let best = null; const far = () => (best ? best.distance : max), passes = crosses(A.p, d, far, size.map((e) => e + 1e-3));
+  for (const b of asked(world, options)) {
+    const y = boundsOfBody(b);
+    if (!passes([y[0], y[1], y[2], 0, y[3], y[4], y[5]], 0)) continue;
+    const hit = castBody(A, b, d, far());
+    if (hit && (!best || hit.t < best.distance)) best = { id: b.id, distance: hit.t, point: hit.p, normal: hit.n };
+  }
+  return best;
+}
+/** The names of everything a shape would be touching or inside if it stood somewhere. */
+function overlaps(world, shape, at, options = {}) {
+  const A = stood(shape, at), x = boundsOfBody(A);
+  return asked(world, options).filter((b) => { const y = boundsOfBody(b); return x[0] <= y[3] && x[3] >= y[0] && x[1] <= y[4] && x[4] >= y[1] && x[2] <= y[5] && x[5] >= y[2] && collide(A, b, 0).some((c) => c.s <= 0); }).map((b) => b.id);
+}
+
+/** A copy of everything that changes. Mesh colliders never change, so they are shared rather than copied. */
+function snapshot(world) {
+  const bodies = world.bodies.map(({ shape, ...b }) => ({ ...structuredClone(b), shape }));
+  const { meshes, bodies: _, ...rest } = world;
+  return { ...structuredClone(rest), bodies, meshes: { ...meshes } };
+}
+/** Puts a world back exactly as it was. The snapshot can be used again. */
+function restore(world, snap) {
+  for (const k of Object.keys(world)) delete world[k];
+  Object.assign(world, snapshot(snap));
+  caches.delete(world);
+  return world;
+}
+
+// ---- characters: a capsule that is slid along what it meets, in moves too short to pass through anything
+
+function moveCharacter(world, b, dt) {
+  const c = b.character, { r, h } = b.shape, steep = Math.cos(c.maxSlope / DEG), g = world.gravity[1] * b.gravityScale, begin = [...b.p];
+  const hoped = hypot(b.v[0], b.v[1], b.v[2]) + hypot(...c.move) + 20, area = boundsOfBody(b, hoped * dt + c.stepHeight + 0.1);
+  const others = world.bodies.filter((o) => { if (o === b || o.trigger || !meets(world, o, b)) return false; const x = boundsOfBody(o); return x[0] <= area[3] && x[3] >= area[0] && x[1] <= area[4] && x[4] >= area[1] && x[2] <= area[5] && x[5] >= area[2]; });
+  const touches = (margin) => others.flatMap((o) => collide(b, o, margin).map((k) => ({ o, p: k.p, n: [-k.n[0], -k.n[1], -k.n[2]], s: k.s })));
+  const foot = () => b.p[1] - h - r, met = new Set();
+  /** The top of whatever is just beyond a contact, if it is low enough to step on and flat enough to stand on. */
+  const topOf = (k) => {
+    const l = hypot(k.n[0], k.n[2]);
+    if (l < 1e-6) return null;
+    const from = [k.p[0] - k.n[0] / l * 0.02, foot() + c.stepHeight + 0.02, k.p[2] - k.n[2] / l * 0.02], hit = rayBody(k.o, from, [0, -1, 0], c.stepHeight + 0.05);
+    return hit && hit.n[1] >= steep ? from[1] - hit.t : null;
+  };
+  const standable = (k) => k.n[1] >= steep || (k.n[1] > 0.05 && topOf(k) !== null);
+
+  const under = c.ground !== null ? lookup(world).byId.get(c.ground) : null, carry = [0, 0, 0];
+  if (c.grounded && under?.kind === 'kinematic') {
+    const e = [b.p[0] - under.p[0], b.p[1] - under.p[1], b.p[2] - under.p[2]], w = under.w;
+    carry[0] = under.v[0] + w[1] * e[2] - w[2] * e[1]; carry[1] = under.v[1]; carry[2] = under.v[2] + w[0] * e[1] - w[1] * e[0];
+  }
+  const was = c.grounded, rate = (was ? 80 : 25) * dt, dx = c.move[0] - b.v[0], dz = c.move[2] - b.v[2], change = hypot(dx, dz), part = change > rate ? rate / change : 1;
+  b.v[0] += dx * part; b.v[2] += dz * part;
+  const jumping = c.wantsJump && was && g < 0;
+  c.wantsJump = false;
+  let walking = was && !jumping, rise = 0;
+  if (jumping) b.v[1] = Math.sqrt(-2 * g * c.jump) + Math.max(0, carry[1]);
+  else if (walking) b.v[1] = 0;
+  if (!walking) { rise = b.v[1] * dt + g * dt * dt / 2; b.v[1] += g * dt; }
+  const go = [(b.v[0] + carry[0]) * dt, walking ? carry[1] * dt : rise, (b.v[2] + carry[2]) * dt];
+  const pieces = Math.min(512, Math.max(1, Math.ceil(hypot(...go) / (r * 0.5))));
+  let ground = null;
+  const land = (k) => { ground = k; if (b.v[1] < 0) b.v[1] = 0; };
+  for (let i = 0; i < pieces; i++) {
+    for (let k = 0; k < 3; k++) b.p[k] += go[k] / pieces;
+    for (let turnNo = 0; turnNo < 8; turnNo++) {
+      let k = null;
+      for (const x of touches(0)) if (x.s < -1e-5 && (!k || x.s < k.s)) k = x;
+      if (!k) break;
+      met.add(k.o.id);
+      if (standable(k) && (walking || b.v[1] <= 0)) { b.p[1] -= k.s / k.n[1]; land(k); if (go[1] < 0) go[1] = 0; continue; }
+      if (walking) {
+        const top = topOf(k);
+        if (top !== null && top - foot() <= c.stepHeight + 1e-3) {
+          const y = b.p[1];
+          b.p[1] += Math.max(top - foot(), 0) + 1e-3;
+          if (!touches(0).some((x) => x.s < -0.01)) continue;
+          b.p[1] = y;
+        }
+      }
+      let n = k.n, push = -k.s;
+      const flat = hypot(n[0], n[2]);
+      if (walking && n[1] > 0 && flat > 0.05) { n = [n[0] / flat, 0, n[2] / flat]; push /= flat; } // a steep slope is a wall to someone on foot
+      for (let a = 0; a < 3; a++) b.p[a] += n[a] * push;
+      const into = b.v[0] * n[0] + b.v[1] * n[1] + b.v[2] * n[2];
+      if (into < 0) {
+        if (k.o.invMass) { // lean on it: heavy things move slowly
+          const share = Math.min(1, b.mass / (b.mass + 1 / k.o.invMass)), have = -(k.o.v[0] * n[0] + k.o.v[2] * n[2]), more = -into * share - have;
+          if (more > 0) { for (const a of [0, 2]) if (!k.o.lockMove[a]) k.o.v[a] -= n[a] * more; wake(k.o); }
+        }
+        for (let a = 0; a < 3; a++) b.v[a] -= n[a] * into;
+      }
+      const left = go[0] * n[0] + go[1] * n[1] + go[2] * n[2];
+      if (left < 0) for (let a = 0; a < 3; a++) go[a] -= n[a] * left;
+    }
+  }
+  if (touches(0).some((k) => k.s < -r * 0.5)) { b.p = [...begin]; b.v = [0, 0, 0]; } // squeezed: better to stay put than to pop out
+  // Walking down a slope or a step: follow the ground, but only as far as a step.
+  if (walking && !ground) {
+    const y = b.p[1], most = c.stepHeight + 0.02;
+    let gone = 0;
+    for (let i = 0; i < 16 && gone < most; i++) {
+      let free = most - gone;
+      const stops = [];
+      for (const k of touches(free + 0.01)) if (k.n[1] > 0.02) { const s = Math.max(k.s, 0) / k.n[1]; free = Math.min(free, s); if (k.s < 2e-3) stops.push(k); }
+      const on = stops.find(standable);
+      if (on) { ground = on; break; }
+      if (free < 1e-4) break;
+      b.p[1] -= free; gone += free;
+    }
+    if (!ground) { b.p[1] = y; walking = false; }
+  } else if (!ground && b.v[1] <= 0) ground = touches(2e-3).find(standable) || null;
+  c.grounded = !!ground; c.ground = ground ? ground.o.id : null; c.normal = ground ? [...ground.n] : [0, 1, 0];
+  if (ground) met.add(ground.o.id);
+  return met;
+}
+
+// ---- solving. Numbers for each moving thing and each contact sit in flat arrays while a step runs.
+
+const SLOTS = 21; // v3 w3 moved3 turned3 invMass3 invInertia6
+const P = 57; // three directions of [u3 ra×u3 rb×u3 Ia3 Ib3 mass], then gap, three pushes, first speed, most push, friction, bounce, fixed
+let bodyData = new Float64Array(SLOTS * 64), pointData = new Float64Array(P * 256), ends = new Int32Array(512);
+
+function relative(p, v, o, a, b) {
+  return p[o] * (v[b] - v[a]) + p[o + 1] * (v[b + 1] - v[a + 1]) + p[o + 2] * (v[b + 2] - v[a + 2])
+    + p[o + 6] * v[b + 3] + p[o + 7] * v[b + 4] + p[o + 8] * v[b + 5] - p[o + 3] * v[a + 3] - p[o + 4] * v[a + 4] - p[o + 5] * v[a + 5];
+}
+function push(p, v, o, a, b, j) {
+  v[a] -= p[o] * j * v[a + 12]; v[a + 1] -= p[o + 1] * j * v[a + 13]; v[a + 2] -= p[o + 2] * j * v[a + 14];
+  v[a + 3] -= p[o + 9] * j; v[a + 4] -= p[o + 10] * j; v[a + 5] -= p[o + 11] * j;
+  v[b] += p[o] * j * v[b + 12]; v[b + 1] += p[o + 1] * j * v[b + 13]; v[b + 2] += p[o + 2] * j * v[b + 14];
+  v[b + 3] += p[o + 12] * j; v[b + 4] += p[o + 13] * j; v[b + 5] += p[o + 14] * j;
+}
+function direction(o, a, b, x, y, z, ra, rb) {
+  const p = pointData, v = bodyData;
+  p[o] = x; p[o + 1] = y; p[o + 2] = z;
+  const A = p[o + 3] = ra[1] * z - ra[2] * y, B = p[o + 4] = ra[2] * x - ra[0] * z, C = p[o + 5] = ra[0] * y - ra[1] * x;
+  const D = p[o + 6] = rb[1] * z - rb[2] * y, E = p[o + 7] = rb[2] * x - rb[0] * z, F = p[o + 8] = rb[0] * y - rb[1] * x;
+  let i = a + 15;
+  p[o + 9] = v[i] * A + v[i + 1] * B + v[i + 2] * C; p[o + 10] = v[i + 1] * A + v[i + 3] * B + v[i + 4] * C; p[o + 11] = v[i + 2] * A + v[i + 4] * B + v[i + 5] * C;
+  i = b + 15;
+  p[o + 12] = v[i] * D + v[i + 1] * E + v[i + 2] * F; p[o + 13] = v[i + 1] * D + v[i + 3] * E + v[i + 4] * F; p[o + 14] = v[i + 2] * D + v[i + 4] * E + v[i + 5] * F;
+  const k = x * x * (v[a + 12] + v[b + 12]) + y * y * (v[a + 13] + v[b + 13]) + z * z * (v[a + 14] + v[b + 14])
+    + A * p[o + 9] + B * p[o + 10] + C * p[o + 11] + D * p[o + 12] + E * p[o + 13] + F * p[o + 14];
+  p[o + 15] = k > 1e-12 ? 1 / k : 0;
+}
+
+function softness(hertz, h) {
+  const omega = 2 * Math.PI * hertz, a1 = 20 + h * omega, a2 = h * omega * a1, a3 = 1 / (1 + a2);
+  return { rate: omega / a1, mass: a2 * a3, give: a3 };
+}
+
+function solveContacts(count, h, firm, soft, fixed) {
+  const p = pointData, v = bodyData;
+  for (let i = 0; i < count; i++) {
+    const o = i * P, a = ends[i * 2], b = ends[i * 2 + 1], s = p[o + 56] ? fixed : soft;
+    const n1 = o + 16, n2 = o + 32, mu = p[o + 54] * p[o + 49];
+    // Friction first, held to what the contact was carrying.
+    let j1 = p[o + 50] - p[n1 + 15] * relative(p, v, n1, a, b), j2 = p[o + 51] - p[n2 + 15] * relative(p, v, n2, a, b);
+    const l = hypot(j1, j2);
+    if (l > mu) { const k = l > 0 ? mu / l : 0; j1 *= k; j2 *= k; }
+    push(p, v, n1, a, b, j1 - p[o + 50]); push(p, v, n2, a, b, j2 - p[o + 51]); p[o + 50] = j1; p[o + 51] = j2;
+    // The gap now, from how far both ends have come this step.
+    const gap = p[o + 48] + p[o] * (v[b + 6] - v[a + 6]) + p[o + 1] * (v[b + 7] - v[a + 7]) + p[o + 2] * (v[b + 8] - v[a + 8])
+      + p[o + 6] * v[b + 9] + p[o + 7] * v[b + 10] + p[o + 8] * v[b + 11] - p[o + 3] * v[a + 9] - p[o + 4] * v[a + 10] - p[o + 5] * v[a + 11];
+    let bias = 0, mass = 1, give = 0;
+    if (gap > 0) bias = gap / h;
+    else if (firm) { bias = Math.max(s.rate * gap, -3); mass = s.mass; give = s.give; }
+    const old = p[o + 49], j = Math.max(0, old - p[o + 15] * mass * (relative(p, v, o, a, b) + bias) - give * old);
+    push(p, v, o, a, b, j - old); p[o + 49] = j;
+    if (j > p[o + 53]) p[o + 53] = j;
+  }
+}
+
+function tick(world, dt) {
+  const events = [], { fixed } = lookup(world), g = world.gravity;
+  // Kinematic bodies: the speed that brings them to where they were asked to be.
+  for (const b of world.bodies) if (b.kind === 'kinematic') {
+    if (b.target) {
+      const { p, q } = b.target, d = quatMul(q, [-b.q[0], -b.q[1], -b.q[2], b.q[3]]), side = d[3] < 0 ? -1 : 1, l = hypot(d[0], d[1], d[2]), angle = 2 * Math.atan2(l, Math.abs(d[3]));
+      b.v = p.map((x, k) => (x - b.p[k]) / dt); b.w = l > 1e-9 ? [0, 1, 2].map((k) => d[k] / l * side * angle / dt) : [0, 0, 0];
+      b.driven = true;
+    } else if (b.driven) { b.v = [0, 0, 0]; b.w = [0, 0, 0]; b.driven = false; }
+  }
+  const met = [], places = new Map();
+  for (const b of world.bodies) if (b.kind === 'character') {
+    const from = [...b.p];
+    for (const id of moveCharacter(world, b, dt)) met.push([b, id]);
+    places.set(b, b.p);
+    b.shown = b.v; b.v = b.p.map((x, k) => (x - from[k]) / dt); b.p = from; // the solver sees it as something moving at the speed it really went
+  }
+
+  // Pairs that are close enough to matter this step.
+  const movers = [];
+  for (const b of world.bodies) {
+    if (b.kind === 'static') continue;
+    const s = b.shape, size = s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
+    const speed = hypot(b.v[0], b.v[1], b.v[2]), spin = hypot(b.w[0], b.w[1], b.w[2]);
+    const reach = b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? hypot(...g) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt;
+    movers.push({ b, reach, box: boundsOfBody(b, reach), active: b.kind === 'dynamic' ? !b.asleep : speed + spin > 1e-9 });
+  }
+  movers.sort((x, y) => x.box[0] - y.box[0] || x.b.n - y.b.n);
+  const old = new Map(world.contacts.map((c) => [c.a * 67108864 + c.b, c])), contacts = [], inside = [];
+  const consider = (x, y) => {
+    const p = x.box, q = y.box;
+    if (p[1] > q[4] || p[4] < q[1] || p[2] > q[5] || p[5] < q[2]) return;
+    let A = x.b, B = y.b;
+    if (A.n > B.n) [A, B] = [B, A];
+    if (!meets(world, A, B)) return;
+    if (A.trigger || B.trigger) {
+      if (A.trigger && B.trigger) return;
+      const [t, o] = A.trigger ? [A, B] : [B, A];
+      if (collide(A, B, 0).some((c) => c.s <= 0)) inside.push([t, o]);
+      return;
+    }
+    if (A.kind !== 'dynamic' && B.kind !== 'dynamic') return;
+    const before = old.get(A.n * 67108864 + B.n);
+    if (!x.active && !y.active) { if (before) contacts.push({ ...before, A, B }); return; }
+    const found = collide(A, B, x.reach + (y.reach || 0));
+    if (!found.length) return;
+    const points = found.map(({ p: at, n, s }) => {
+      const ra = [at[0] - A.p[0], at[1] - A.p[1], at[2] - A.p[2]], rb = [at[0] - B.p[0], at[1] - B.p[1], at[2] - B.p[2]];
+      let j = 0, j1 = 0, j2 = 0;
+      if (before) { // the same contact as last step carries its load over
+        let best = 0.0025, same = null;
+        for (const o of before.points) {
+          const d = Math.min((o.ra[0] - ra[0]) ** 2 + (o.ra[1] - ra[1]) ** 2 + (o.ra[2] - ra[2]) ** 2, (o.rb[0] - rb[0]) ** 2 + (o.rb[1] - rb[1]) ** 2 + (o.rb[2] - rb[2]) ** 2);
+          if (d < best && o.n[0] * n[0] + o.n[1] * n[1] + o.n[2] * n[2] > 0.95) { best = d; same = o; }
+        }
+        if (same) ({ j, j1, j2 } = same);
+      }
+      return { ra, rb, n, s, j, j1, j2 };
+    });
+    contacts.push({ a: A.n, b: B.n, A, B, points });
+  };
+  for (let i = 0; i < movers.length; i++) {
+    const x = movers[i];
+    for (let k = i + 1; k < movers.length && movers[k].box[0] <= x.box[3]; k++) consider(x, movers[k]);
+    for (const y of fixed) { if (y.box[0] > x.box[3]) break; if (y.box[3] >= x.box[0]) consider(x, y); }
+  }
+
+  // Groups that touch fall asleep and wake together.
+  const parent = new Map(world.bodies.map((b) => [b, b]));
+  const root = (b) => { while (parent.get(b) !== b) { parent.set(b, parent.get(parent.get(b))); b = parent.get(b); } return b; };
+  for (const c of contacts) {
+    if (!c.points.some((p) => p.s <= TOUCH)) continue;
+    if (c.A.invMass && c.B.invMass) parent.set(root(c.A), root(c.B));
+    else { const other = c.A.invMass ? c.B : c.A, mine = c.A.invMass ? c.A : c.B; if (other.kind !== 'static' && hypot(...other.v) + hypot(...other.w) > 0.01) wake(mine); }
+  }
+  const lively = new Set(world.bodies.filter((b) => b.invMass && !b.asleep).map(root));
+  for (const b of world.bodies) if (b.asleep && lively.has(root(b))) b.asleep = false;
+
+  // Load the arrays. Slot 0 is the world itself, which never moves.
+  const h = dt / SUBSTEPS, awake = [], slot = new Map();
+  for (const b of world.bodies) if (b.kind !== 'static' && !(b.kind === 'dynamic' && b.asleep)) { slot.set(b, SLOTS * (awake.length + 1)); awake.push(b); }
+  if (bodyData.length < SLOTS * (awake.length + 1)) bodyData = new Float64Array(SLOTS * (awake.length + 1) * 2);
+  const v = bodyData; v.fill(0, 0, SLOTS);
+  for (const b of awake) {
+    const o = slot.get(b);
+    v.fill(0, o, o + SLOTS);
+    for (let k = 0; k < 3; k++) { v[o + k] = b.v[k]; v[o + 3 + k] = b.w[k]; v[o + 12 + k] = b.lockMove[k] ? 0 : b.invMass; }
+    if (!b.invMass) continue;
+    const R = b.R, I = b.invInertia, at = (i, j) => (b.lockTurn[i] || b.lockTurn[j] ? 0 : R[i * 3] * R[j * 3] * I[0] + R[i * 3 + 1] * R[j * 3 + 1] * I[1] + R[i * 3 + 2] * R[j * 3 + 2] * I[2]);
+    v[o + 15] = at(0, 0); v[o + 16] = at(0, 1); v[o + 17] = at(0, 2); v[o + 18] = at(1, 1); v[o + 19] = at(1, 2); v[o + 20] = at(2, 2);
+  }
+  let count = 0; const live = [];
+  for (const c of contacts) if ((c.A.invMass && slot.has(c.A)) || (c.B.invMass && slot.has(c.B))) { live.push(c); count += c.points.length; }
+  if (pointData.length < P * count) { pointData = new Float64Array(P * count * 2); ends = new Int32Array(count * 4); }
+  const p = pointData; let i = 0;
+  for (const c of live) {
+    const a = slot.get(c.A) || 0, b = slot.get(c.B) || 0, mu = Math.sqrt(c.A.friction * c.B.friction), bounce = Math.max(c.A.bounce, c.B.bounce);
+    for (const k of c.points) {
+      const o = i * P, [x, y, z] = k.n, m = hypot(x, z), tx = m > 0.5 ? z / m : 0, tz = m > 0.5 ? -x / m : 0;
+      // Two directions along the surface, chosen the same way every step.
+      let u = [tx, 0, tz];
+      if (m <= 0.5) { const q = hypot(y, z); u = [0, z / q, -y / q]; }
+      ends[i * 2] = a; ends[i * 2 + 1] = b;
+      direction(o, a, b, x, y, z, k.ra, k.rb); direction(o + 16, a, b, u[0], u[1], u[2], k.ra, k.rb);
+      direction(o + 32, a, b, y * u[2] - z * u[1], z * u[0] - x * u[2], x * u[1] - y * u[0], k.ra, k.rb);
+      p[o + 48] = k.s; p[o + 49] = k.j; p[o + 50] = k.j1; p[o + 51] = k.j2; p[o + 52] = relative(p, v, o, a, b); p[o + 53] = 0; p[o + 54] = mu; p[o + 55] = bounce;
+      p[o + 56] = c.A.invMass && c.B.invMass ? 0 : 1;
+      i++;
+    }
+  }
+
+  const hertz = Math.min(30, 0.25 / h), soft = softness(hertz, h), hard = softness(hertz * 2, h);
+  for (let sub = 0; sub < SUBSTEPS; sub++) {
+    for (let n = 0; n < awake.length; n++) {
+      const b = awake[n], o = SLOTS * (n + 1);
+      if (!b.invMass) continue;
+      const slow = 1 / (1 + 0.01 * h), slower = 1 / (1 + 0.3 * h);
+      for (let k = 0; k < 3; k++) { if (!b.lockMove[k]) v[o + k] = (v[o + k] + (g[k] * b.gravityScale + b.force[k] * b.invMass) * h) * slow; else v[o + k] = 0; v[o + 3 + k] *= b.lockTurn[k] ? 0 : slower; }
+    }
+    for (let n = 0; n < count; n++) { const o = n * P, a = ends[n * 2], b = ends[n * 2 + 1]; push(p, v, o, a, b, p[o + 49]); push(p, v, o + 16, a, b, p[o + 50]); push(p, v, o + 32, a, b, p[o + 51]); }
+    solveContacts(count, h, true, soft, hard);
+    for (let n = 0; n < awake.length; n++) {
+      const b = awake[n], o = SLOTS * (n + 1);
+      if (b.invMass) { const spin = hypot(v[o + 3], v[o + 4], v[o + 5]), most = MOST_TURN / dt; if (spin > most) for (let k = 3; k < 6; k++) v[o + k] *= most / spin; }
+      for (let k = 0; k < 6; k++) v[o + 6 + k] += v[o + k] * h;
+    }
+    solveContacts(count, h, false, soft, hard);
+  }
+  for (let n = 0; n < count; n++) {
+    const o = n * P, a = ends[n * 2], b = ends[n * 2 + 1];
+    if (!p[o + 55] || p[o + 52] > -0.5 || !p[o + 53]) continue;
+    const was = p[o + 49], j = Math.max(0, was - p[o + 15] * (relative(p, v, o, a, b) + p[o + 55] * p[o + 52]));
+    push(p, v, o, a, b, j - was); p[o + 49] = j;
+  }
+
+  // Back to the bodies.
+  for (const b of awake) {
+    const o = slot.get(b);
+    if (b.kind === 'character') { b.p = places.get(b); b.v = b.shown; delete b.shown; continue; }
+    if (b.target) { b.p = b.target.p; b.q = b.target.q; b.R = matrixOf(b.q); b.target = null; continue; }
+    const w = [v[o + 9], v[o + 10], v[o + 11]], angle = hypot(...w);
+    const by = [v[o + 6], v[o + 7], v[o + 8]], far = hypot(...by), core = b.shape.type === 'box' ? Math.min(...b.shape.h) : b.shape.r || 0;
+    if (b.invMass && far > core * 0.5) { // a last guard for fast tumbling things: the middle may not cross a still surface
+      const d = by.map((x) => x / far); let stop = far;
+      for (const y of fixed) { if (y.b.trigger || !meets(world, y.b, b)) continue; const hit = rayBody(y.b, b.p, d, far); if (hit) stop = Math.min(stop, Math.max(0, hit.t - core * 0.5)); }
+      for (let k = 0; k < 3; k++) by[k] = d[k] * stop;
+    }
+    b.p = [b.p[0] + by[0], b.p[1] + by[1], b.p[2] + by[2]];
+    if (angle > 1e-12) { const s = Math.sin(angle / 2) / angle; b.q = quatNorm(quatMul([w[0] * s, w[1] * s, w[2] * s, Math.cos(angle / 2)], b.q)); b.R = matrixOf(b.q); }
+    b.force = [0, 0, 0];
+    if (b.kind !== 'dynamic') continue;
+    b.v = [v[o], v[o + 1], v[o + 2]]; b.w = [v[o + 3], v[o + 4], v[o + 5]];
+    b.still = hypot(...b.v) < SLEEP_SPEED && hypot(...b.w) < SLEEP_SPEED * 2 ? b.still + dt : 0;
+  }
+  const knocks = new Map(); i = 0;
+  for (const c of live) {
+    let speed = 0, hit = false, best = null;
+    for (const k of c.points) {
+      const o = i++ * P;
+      k.j = p[o + 49]; k.j1 = p[o + 50]; k.j2 = p[o + 51];
+      if (p[o + 53] > 0) hit = true;
+      if (!best || k.s < best.s) best = k;
+      speed = Math.max(speed, -p[o + 52]);
+    }
+    knocks.set(c, { speed, hit, best });
+  }
+  const rest = new Map();
+  for (const b of world.bodies) if (b.invMass && !b.asleep) { const r = root(b); rest.set(r, Math.min(rest.get(r) ?? Infinity, b.still)); }
+  for (const b of world.bodies) if (b.invMass && !b.asleep && rest.get(root(b)) >= SLEEP_AFTER) { b.asleep = true; b.v = [0, 0, 0]; b.w = [0, 0, 0]; }
+
+  // Who started and stopped touching.
+  const now = [], names = new Set(), before = new Set(world.touching.map((t) => `${t.kind}|${t.a}|${t.b}`));
+  const note = (kind, a, b, more) => {
+    const key = `${kind}|${a}|${b}`;
+    if (names.has(key)) return;
+    names.add(key); now.push({ kind, a, b });
+    if (before.has(key)) { if (world.stay) events.push({ type: kind === 'trigger' ? 'trigger-stay' : 'collision-stay', a, b }); } else events.push({ type: kind === 'trigger' ? 'trigger-enter' : 'collision', a, b, ...more() });
+  };
+  for (const [t, o] of inside) note('trigger', t.id, o.id, () => ({}));
+  for (const c of contacts) {
+    const k = knocks.get(c), key = `solid|${c.A.id}|${c.B.id}`, near = Math.min(...c.points.map((x) => x.s));
+    if (!(k?.hit || near <= (before.has(key) ? 2 * TOUCH : 0.001))) continue;
+    if (c.A.kind === 'character' || c.B.kind === 'character') continue; // told below, by the character itself
+    note('solid', c.A.id, c.B.id, () => { const at = k?.best || c.points[0]; return { point: at.ra.map((x, n) => x + c.A.p[n]), normal: [...at.n], speed: k?.speed || 0 }; });
+  }
+  for (const [b, id] of met) if (!names.has(`solid|${id}|${b.id}`)) note('solid', b.id, id, () => ({ point: [...b.p], normal: [0, -1, 0], speed: 0 }));
+  for (const t of world.touching) if (!names.has(`${t.kind}|${t.a}|${t.b}`)) events.push({ type: t.kind === 'trigger' ? 'trigger-exit' : 'collision-end', a: t.a, b: t.b });
+  world.touching = now;
+  world.contacts = contacts.map(({ a, b, points }) => ({ a, b, points }));
+  world.time += dt;
+  return events;
+}
+
+/**
+ * Moves the world on and returns what happened, in order. Steps longer than a sixtieth are split, so a long wait cannot upset it.
+ * In a trigger event `a` is the trigger. In a collision, `normal` points from a to b and `speed` is how hard they met.
+ */
+function step(world, dt = STEP) {
+  if (!(dt > 0)) return [];
+  const parts = Math.max(1, Math.ceil(dt / STEP - 1e-6)), events = [];
+  for (let i = 0; i < parts; i++) events.push(...tick(world, dt / parts));
+  return events;
+}
+/**
+ * For a game loop: moves the world on by the real time gone by, in steps of exactly a sixtieth, and keeps what is over in
+ * world.left. each(dt) is called before every step, which is where a character is told what to do. After a long wait at
+ * most `most` steps are taken and the rest is dropped.
+ */
+function advance(world, seconds, { each = null, most = 5 } = {}) {
+  const events = [];
+  world.left += Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  let n = 0;
+  for (; world.left >= STEP - 1e-9 && n < most; n++) { if (each) each(STEP); events.push(...step(world, STEP)); world.left = Math.max(0, world.left - STEP); }
+  if (world.left >= STEP) world.left = 0;
+  return events;
+}
+
+// ---- shapes, and fitting one round a model
+
+const shapes = {
+  box: (x, y = x, z = x) => ({ type: 'box', h: [x / 2, y / 2, z / 2] }),
+  sphere: (r) => ({ type: 'sphere', r }),
+  /** height is the whole of it, round ends and all. */
+  capsule: (r, height) => ({ type: 'capsule', r, h: Math.max(height / 2 - r, 0) }),
+  /** positions: three numbers a corner. indices: three a triangle, or left out when the corners are already in threes. */
+  mesh(positions, indices = null, scale = [1, 1, 1]) {
+    const points = [], tris = [], flip = scale[0] * scale[1] * scale[2] < 0, n = indices ? indices.length : positions.length / 3;
+    for (let i = 0; i < positions.length; i += 3) points.push([positions[i] * scale[0], positions[i + 1] * scale[1], positions[i + 2] * scale[2]]);
+    for (let i = 0; i + 2 < n; i += 3) { const [a, b, c] = indices ? [indices[i], indices[i + 1], indices[i + 2]] : [i, i + 1, i + 2]; tris.push(flip ? [a, c, b] : [a, b, c]); }
+    return { type: 'mesh', data: buildMesh(points, tris) };
+  }
+};
+/** A shape round some geometry: { shape, offset } for addBody. type: box | sphere | capsule | mesh. */
+function fit({ positions, indices = null }, type = 'box', scale = [1, 1, 1]) {
+  if (type === 'mesh') return { shape: shapes.mesh(positions, indices, scale), offset: [0, 0, 0] };
+  if (!(type in RANK)) throw unsure(`There is no shape called ${type}. Use box, sphere, capsule or mesh.`);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i++) { const k = i % 3; if (positions[i] < lo[k]) lo[k] = positions[i]; if (positions[i] > hi[k]) hi[k] = positions[i]; }
+  if (!positions.length) { lo.fill(0); hi.fill(0); }
+  const S = scale.map((x) => Math.max(Math.abs(x), 1e-6)), size = hi.map((x, k) => Math.max(x - lo[k], 0.001)), offset = hi.map((x, k) => (x + lo[k]) / 2 * scale[k]);
+  if (type === 'sphere') return { shape: shapes.sphere(Math.max(...size) / 2 * Math.max(...S)), offset };
+  if (type === 'capsule') { const tall = size[1] * S[1]; return { shape: shapes.capsule(Math.min(Math.max(size[0], size[2]) / 2 * Math.max(S[0], S[2]), tall / 2), tall), offset }; }
+  return { shape: { type: 'box', h: size.map((x, k) => Math.max(x * S[k] / 2, 0.0005)) }, offset };
+}
+
+/** A matrix as a place, a turn and a size. A lean, from uneven sizes above a turned node, is left out. */
+function partsOfMatrix(m) {
+  const s = [0, 4, 8].map((c) => hypot(m[c], m[c + 1], m[c + 2]) || 1e-9); if (M.det3(m) < 0) s[0] = -s[0];
+  const a = (r, c) => m[c * 4 + r] / s[c], k = a(0, 0) + a(1, 1) + a(2, 2); let q;
+  if (k > 0) { const w = Math.sqrt(k + 1) * 2; q = [(a(2, 1) - a(1, 2)) / w, (a(0, 2) - a(2, 0)) / w, (a(1, 0) - a(0, 1)) / w, w / 4]; }
+  else { const i = a(0, 0) > a(1, 1) ? (a(0, 0) > a(2, 2) ? 0 : 2) : a(1, 1) > a(2, 2) ? 1 : 2, j = (i + 1) % 3, l = (i + 2) % 3, w = Math.sqrt(Math.max(1e-12, 1 + a(i, i) - a(j, j) - a(l, l))) * 2; q = [0, 0, 0, (a(l, j) - a(j, l)) / w]; q[i] = w / 4; q[j] = (a(j, i) + a(i, j)) / w; q[l] = (a(l, i) + a(i, l)) / w; }
+  return { t: [m[12], m[13], m[14]], r: quatNorm(q), s };
+}
+/** Nodes added or taken away a moment ago may still be waiting to be put in their places. */
+const settled = (engine) => { if (engine.arrange && !engine.busy) engine.arrange(); };
+/**
+ * Gives a node of the model open in an engine a body, where it stands now. The shape is fitted to its mesh unless
+ * `shape` is one already made. Its name in the world is `id`, or else what it was asked for by.
+ */
+function addNode(world, engine, target, { id = target, shape, kind = 'static', offset, ...rest } = {}) {
+  settled(engine); const { model, world: places } = engine.flat, node = findIn(model.nodes, target, 'node'), { t, r, s } = partsOfMatrix(places[node]), type = shape || (kind === 'character' ? 'capsule' : 'box');
+  let made = typeof type === 'object' ? { shape: type, offset: [0, 0, 0] } : null;
+  if (!made) {
+    const positions = [], indices = [], prims = model.meshes[model.nodes[node].mesh]?.prims;
+    if (!prims) throw unsure(`${target} has no mesh to fit a shape to. Send a shape of its own.`);
+    for (const p of prims) { const at = positions.length / 3; for (const x of p.pos) positions.push(x); for (const i of p.idx) indices.push(i + at); }
+    made = fit({ positions, indices }, type, s);
+  }
+  return addBody(world, { ...rest, id, kind, node, ...made, ...(offset ? { offset } : {}), p: t, q: r, scale: s });
+}
+const drawn = new WeakMap();
+/** Puts the nodes that have bodies where the bodies are now. Only what has moved since the last time is sent. Still ones are left alone. */
+function show(world, engine) {
+  const had = drawn.get(engine) || new Map(); drawn.set(engine, had); let n = 0;
+  settled(engine); const { model } = engine.flat; if (had.model !== model) { had.clear(); had.model = model; }
+  for (const b of world.bodies) {
+    if (b.node === null || b.kind === 'static' || !model.nodes[b.node] || model.nodes[b.node].gone) continue;
+    const { t, r, s } = placeOfBody(b), up = model.nodes[b.node].parent, above = up >= 0 ? engine.flat.world[up] : null, at = M.trs(t, r, s), sign = [...at, ...(above || [])].join();
+    if (had.get(b.node) === sign) continue;
+    engine.setTransform(b.node, above ? M.mul(M.inv(above), at) : at); had.set(b.node, sign); n++;
+  }
+  return n;
+}
+/** Lines round a body, six numbers each in the world, for engine.overlay. most: how many edges of a mesh to give. */
+function outline(b, most = 6000) {
+  const out = [], s = b.shape, at = (p) => V.add(turn(b.R, p), b.p), line = (p, q) => out.push(...at(p), ...at(q));
+  const arc = (f, from = 0, to = 1) => { for (let i = 0; i < 32; i++) { const [x, y] = [i, i + 1].map((k) => (from + (to - from) * k / 32) * Math.PI * 2); line(f(Math.cos(x), Math.sin(x)), f(Math.cos(y), Math.sin(y))); } };
+  if (s.type === 'box') { const [x, y, z] = s.h; for (const i of [-1, 1]) for (const j of [-1, 1]) { line([-x, y * i, z * j], [x, y * i, z * j]); line([x * i, -y, z * j], [x * i, y, z * j]); line([x * i, y * j, -z], [x * i, y * j, z]); } }
+  else if (s.type === 'mesh') { const { v, tri } = s.data, seen = new Set(), p = (i) => v.slice(i * 3, i * 3 + 3); for (let t = 0; t < tri.length && seen.size < most; t++) { const i = tri[t], j = tri[t % 3 === 2 ? t - 2 : t + 1], key = i < j ? `${i}_${j}` : `${j}_${i}`; if (!seen.has(key)) { seen.add(key); line(p(i), p(j)); } } }
+  else {
+    const { r, h = 0 } = s;
+    for (const y of h ? [h, -h] : [0]) arc((c, d) => [c * r, y, d * r]);
+    for (const f of [(x, y) => [x, y, 0], (x, y) => [0, y, x]]) { arc((c, d) => f(c * r, d * r + h), 0, 0.5); arc((c, d) => f(c * r, d * r - h), 0.5, 1); if (h) for (const x of [r, -r]) line(f(x, h), f(x, -h)); }
+  }
+  return out;
+}
+
+// ---- somebody to steer: walking, turning to face, and where the camera stands for each of the three ways of seeing them
+
+const FULL = Math.PI * 2, around = (a) => { const x = (a + Math.PI) % FULL; return (x < 0 ? x + FULL : x) - Math.PI; };
+/**
+ * One step of steering. x is right and y is forwards, -1 to 1, as the camera sees it. heading: the camera's turn. facing:
+ * which way the character looks now. walk: a speed to add, in the world. Angles are radians. Returns { move, facing }.
+ */
+function steer({ x = 0, y = 0, sprint = false, heading = 0, facing = 0, speed = 5, sprintSpeed = 8, view = 'third', turnToFace = true, turnSpeed = 4 * Math.PI, walk = null, dt = STEP }) {
+  const c = Math.cos(heading), s = Math.sin(heading), pace = (sprint ? Math.max(speed, sprintSpeed) : speed) / Math.max(1, hypot(x, y)), [wx, , wz] = walk || [0, 0, 0];
+  const move = [(x * c - y * s) * pace + wx, 0, (-y * c - x * s) * pace + wz], first = view === 'first';
+  const wanted = first ? heading + Math.PI : turnToFace && hypot(move[0], move[2]) > 0.05 ? Math.atan2(move[0], move[2]) : null; // the front of a model is +Z
+  if (wanted !== null) { const off = around(wanted - facing), most = turnSpeed * dt; facing = around(facing + (first ? off : clamp(off, -most, most))); }
+  return { move, facing };
+}
+/** How far behind `at` a camera may stand before something solid is in the way. Things that move about are not in the way, or a ball rolling past would jolt the picture. */
+function roomBehind(world, id, at, back, far) {
+  const hit = raycast(world, at, back, far + 0.3, { ignore: [id, ...world.bodies.filter((b) => b.kind === 'dynamic' || b.kind === 'character').map((b) => b.id)] });
+  return hit ? Math.max(0.3, Math.min(far, hit.distance - 0.3)) : far;
+}
+const VIEWS = { third: { pitch: 0.35, distance: 6 }, first: { pitch: 0, distance: 1 }, top: { pitch: Math.PI / 3, distance: 12 } };
+/**
+ * Steers a character body and says where its camera stands. view: third | first | top. Call step(input) before each
+ * physics step, and camera(seconds) once a frame. input: { x, y, sprint, jump, walk }.
+ */
+function controller(world, id, { view = 'third', yaw, pitch, distance, speed, sprintSpeed = 8, turnToFace = true, turnSpeed, aim = 0.7, eyes = 0.9, nearest = 1.5, furthest } = {}) {
+  if (!VIEWS[view]) throw unsure(`There is no view called ${view}. Use third, first or top.`);
+  const first = bodyOf(world, id); if (!first?.character) throw unsure(`There is no character called ${id}.`);
+  const f = turn(matrixOf(turnOf(first)), [0, 0, 1]);
+  const me = {
+    id, view: null, yaw: 0, pitch: 0, distance: 0, facing: Math.atan2(f[0], f[2]),
+    setView(name, how = {}) {
+      if (!VIEWS[name]) throw unsure(`There is no view called ${name}. Use third, first or top.`);
+      me.view = name; me.yaw = how.yaw ?? (name === 'top' ? 0 : around(me.facing + Math.PI)); me.pitch = how.pitch ?? VIEWS[name].pitch; me.distance = how.distance ?? VIEWS[name].distance; at = room = null;
+    },
+    /** Turns the view, in radians. From above it only turns round. */
+    look(across, up = 0) { me.yaw = around(me.yaw + across); if (me.view !== 'top') me.pitch = clamp(me.pitch + up, -1.55, 1.55); },
+    zoom(by) { if (me.view !== 'first') me.distance = clamp(me.distance * by, nearest, furthest ?? (me.view === 'top' ? 200 : 40)); },
+    step({ x = 0, y = 0, sprint = false, jump = false, walk = null } = {}) {
+      const b = bodyOf(world, id); if (!b) return false;
+      const to = steer({ x, y, sprint, walk, heading: me.yaw, facing: me.facing, speed: speed ?? b.character.speed, sprintSpeed, view: me.view, turnToFace, ...(turnSpeed ? { turnSpeed } : {}) });
+      me.facing = to.facing; face(world, id, to.facing); return setCharacterInput(world, id, { move: to.move, ...(jump ? { jump } : {}) });
+    },
+    /** { position, target } for engine.setCamera(), or null when the character has gone. */
+    camera(seconds = 0) {
+      const b = bodyOf(world, id); if (!b) return null;
+      const { r, h } = b.shape, up = (k) => [b.p[0], b.p[1] + (h + r) * (2 * k - 1), b.p[2]], c = Math.cos(me.pitch), back = [c * Math.sin(me.yaw), Math.sin(me.pitch), c * Math.cos(me.yaw)];
+      if (me.view === 'first') { const eye = up(eyes); return { position: eye, target: sub(eye, back) }; }
+      const to = up(aim), k = seconds ? 1 - Math.exp(-seconds / 0.08) : 1; at = at ? at.map((x, i) => x + (to[i] - x) * k) : to;
+      // In at once, so nothing is ever seen from inside a wall, and out again gently.
+      const free = me.view === 'top' ? me.distance : roomBehind(world, id, at, back, me.distance); room = room === null || free <= room || me.view === 'top' ? free : room + (free - room) * (1 - Math.exp(-seconds / 0.25));
+      return { position: along(at, back, room), target: [...at] };
+    }
+  };
+  let at = null, room = null;
+  me.setView(view, { yaw, pitch, distance });
+  return me;
+}
+
+return { STEP, createWorld, addBody, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
+})();
+
+// ---- what is laid over the picture: lines, handles, rings, faces and outlines for editors. Labels and pictures (78) go on the same layer, beneath these.
+// A list of things kept under names. It only keeps them; the engine draws them.
+class Shelf {
+  constructor(changed = () => { }) { this.items = new Map; this.changed = changed; this.version = 0; this.old = []; }
+  get ids() { return [...this.items.keys()]; }
+  has(id) { return this.items.has(id); }
+  // change some settings of one that is there, and leave the rest
+  update(id, d) { const was = this.items.get(id); if (!was) throw unsure(`There is nothing called ${id} to change: set() it first.`); if (!d || typeof d !== 'object') throw unsure('Say what to change.'); this.items.set(id, this.read(d, was)); this.touch(); return this; }
+  remove(id) { if (!this.items.has(id)) return false; this.shelve(id); this.items.delete(id); this.touch(); return true; }
+  clear() { if (!this.items.size) return; for (const id of this.ids) this.shelve(id); this.items.clear(); this.touch(); }
+  shelve(id) { const it = this.items.get(id); if (it && it.card) this.old.push(it.card); }
+  touch() { this.version++; this.changed(); }
+}
+const DEPTHS = ['test', 'always', 'dim'];
+const inkOf = (c, what = 'colour') => { numbers(c, what, c && c.length === 3 ? 3 : 4); if (c.length < 3 || c.length > 4) throw unsure(`${what} is [r, g, b, a].`); return [c[0], c[1], c[2], c[3] ?? 1]; };
+const pixels = (v, or, what) => { if (v == null) return or; if (!(v > 0 && v < 1e4)) throw unsure(`${what} must be above 0.`); return v; };
+const oneOf = (v, all, what) => { if (!all.includes(v)) throw unsure(`${what} is ${all.map(x => `'${x}'`).join(', ').replace(/, ([^,]*)$/, ' or $1')}.`); return v; };
+const share01 = (v, what) => { if (!(v >= 0 && v <= 1)) throw unsure(`${what} is a number from 0 to 1.`); return v; };
+const DRAWN = { triangles: 3, lines: 2, points: 1 }; // corners in one of each
+
+class Overlay extends Shelf {
+  set(id, d) { if (!d || typeof d !== 'object') throw unsure('Say what to draw: lines, points, triangles, paths, rings, discs or an outline.'); const was = this.items.get(id), it = this.read(d, null); if (was) { it.card = was.card; it.fresh = null; } this.items.set(id, it); this.touch(); return this; }
+  // was: the settings to start from, or null. fresh: which lists the card has yet to be given; null for all of them
+  read(d, was) {
+    const it = { triangles: null, lines: null, points: null, paths: null, rings: null, discs: null, outline: null, colours: null, sizes: null, closed: false, round: false, colour: [1, 1, 1, 1], width: 1, size: 6, units: 'pixels', shape: 'round', edge: null, edgeWidth: 1, depth: 'test', dim: .25, matrix: null, keepSize: false, faceCamera: false, visible: true, card: null, fresh: null, ...was }, given = k => d[k] !== undefined, list = (v, k, each) => v && v.length ? new Float32Array(numbers(v, k, each)) : null;
+    for (const k in DRAWN) if (given(k)) it[k] = list(d[k], k, DRAWN[k] * 3);
+    if (given('paths')) { if (d.paths && !(Array.isArray(d.paths) && d.paths.every(p => p && typeof p === 'object'))) throw unsure('paths is a list of lists, each with three numbers for each place.'); it.paths = d.paths && d.paths.length ? d.paths.map(p => new Float32Array(numbers(p, 'a path', 3))) : null; }
+    for (const k of ['rings', 'discs']) if (given(k)) it[k] = d[k] && d[k].length ? Array.from(d[k], r => { if (!r || !(r.radius > 0 && r.radius < 1e30)) throw unsure(`Each of ${k} needs a centre and a radius above 0.`); const n = r.normal ? V.norm([...numbers(r.normal, 'normal', 3, 1)]) : null; if (n && !V.len(n)) throw unsure('normal must point somewhere.'); return { centre: [...numbers(r.centre || [0, 0, 0], 'centre', 3, 1)], normal: n, radius: r.radius }; }) : null;
+    if (given('outline')) { const t = d.outline == null ? [] : Array.isArray(d.outline) ? d.outline : [d.outline]; if (!t.every(v => typeof v === 'string' || Number.isInteger(v))) throw unsure('outline is a node, or a list of them, by number or name.'); it.outline = t.length ? [...t] : null; }
+    if (given('colours')) it.colours = list(d.colours, 'colours', 4); if (given('sizes')) { it.sizes = list(d.sizes, 'sizes', 1); if (it.sizes && !it.sizes.every(v => v >= 0 && v < 1e6)) throw unsure('sizes must be 0 or more.'); }
+    if (given('colour')) it.colour = inkOf(d.colour || [1, 1, 1, 1]); if (given('edge')) it.edge = d.edge ? inkOf(d.edge, 'edge') : null; for (const [k, or] of [['width', 1], ['edgeWidth', 1], ['size', 6]]) if (given(k)) it[k] = pixels(d[k], or, k);
+    if (given('units')) it.units = oneOf(d.units, ['pixels', 'world'], 'units'); if (given('shape')) it.shape = oneOf(d.shape, ['round', 'ring', 'square'], 'shape'); if (given('depth')) it.depth = oneOf(d.depth || 'test', DEPTHS, 'depth'); if (given('dim')) it.dim = share01(d.dim, 'dim'); if (given('matrix')) it.matrix = d.matrix ? matrixOf(d.matrix) : null; for (const k of ['closed', 'round', 'keepSize', 'faceCamera', 'visible']) if (given(k)) it[k] = !!d[k];
+    if (it.units === 'world' && it.points && !it.sizes && (was ? was.size : d.size) == null) throw unsure('Give the size in metres when units is world.');
+    if (it.sizes && it.points && it.sizes.length !== it.points.length / 3) throw unsure(`sizes must hold one number for each point, ${it.points.length / 3} in all, not ${it.sizes.length}.`);
+    if (it.colours) { const has = [...Object.keys(DRAWN), 'paths'].filter(k => it[k]); if (has.length !== 1 || it.rings || it.discs) throw unsure('colours go with one list only: put other things under another name.'); const n = has[0] === 'paths' ? it.paths.reduce((s, p) => s + p.length / 3, 0) : it[has[0]].length / 3; if (it.colours.length !== n * 4) throw unsure(`colours must hold four numbers for each place, ${n * 4} in all, not ${it.colours.length}.`); }
+    if (was) { it.fresh = was.fresh && new Set(was.fresh); if (it.fresh) { for (const k of ['triangles', 'lines', 'points', 'paths', 'rings', 'discs']) if (given(k) || (given('colours') || given('sizes') && k === 'points') && it[k]) it.fresh.add(k); if (given('closed')) it.fresh.add('paths'); } }
+    return it;
+  }
+  // some nodes have gone, and their numbers may be used again
+  forget(gone) { for (const [id, it] of this.items) if (it.outline && it.outline.some(t => gone.has(t))) { it.outline = it.outline.filter(t => !gone.has(t)); this.touch(); } }
+}
+
+// two directions across a normal, for a ring that lies flat
+const across = n => { const a = V.norm(V.cross(Math.abs(n[1]) < .9 ? [0, 1, 0] : [1, 0, 0], n)); return [a, V.cross(n, a)]; };
+const ROUND = 64;
+// What one list of a mark becomes on the card. Each: { key, kind, data, n, colour, size }, where data has everything about one corner or one line together.
+function setsOf(it, key) {
+  const c = it.colours, weave = (n, ...from) => { let w = 0; for (const [, k] of from) w += k; const o = new Float32Array(n * w); let at = 0; for (const [a, k, step = k, off = 0] of from) { for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) o[i * w + at + j] = a[i * step + off + j]; at += k; } return o; };
+  if (key === 'triangles') { const n = it.triangles.length / 3; return [{ key, kind: 0, n, colour: !!c, data: c ? weave(n, [it.triangles, 3], [c, 4]) : it.triangles }]; }
+  if (key === 'lines') { const n = it.lines.length / 6; return [{ key, kind: 1, n, colour: !!c, data: c ? weave(n, [it.lines, 6], [c, 8]) : it.lines }]; }
+  if (key === 'points') { const n = it.points.length / 3, s = it.sizes, from = [[it.points, 3]]; if (s) from.push([s, 1]); if (c) from.push([c, 4]); return [{ key, kind: 2, n, colour: !!c, size: !!s, data: from.length > 1 ? weave(n, ...from) : it.points }]; }
+  if (key === 'paths') { // every place to the next one
+    const shut = it.closed, w = c ? 14 : 6; let n = 0; for (const p of it.paths) { const k = p.length / 3; n += k < 2 ? k : shut && k > 2 ? k : k - 1; } const o = new Float32Array(n * w); let at = 0, base = 0;
+    for (const p of it.paths) { const k = p.length / 3, m = k < 2 ? k : shut && k > 2 ? k : k - 1; for (let i = 0; i < m; i++, at += w) { const j = k < 2 ? 0 : (i + 1) % k; for (let q = 0; q < 3; q++) { o[at + q] = p[i * 3 + q]; o[at + 3 + q] = p[j * 3 + q]; } if (c) for (let q = 0; q < 4; q++) { o[at + 6 + q] = c[(base + i) * 4 + q]; o[at + 10 + q] = c[(base + j) * 4 + q]; } } base += k; }
+    return n ? [{ key, kind: 3, n, colour: !!c, data: o }] : [];
+  }
+  const out = [], lying = it[key].filter(r => r.normal), facing = it[key].filter(r => !r.normal), ring = key === 'rings'; // rings and discs
+  if (facing.length) out.push({ key: key + ' facing', kind: 2, n: facing.length, size: true, metres: true, shape: ring ? 1 : 0, middle: ring, data: Float32Array.from(facing.flatMap(r => [...r.centre, r.radius * 2])) });
+  if (lying.length) { const each = ring ? 6 : 9, o = new Float32Array(lying.length * ROUND * each); lying.forEach((r, i) => { const [X, Y] = across(r.normal), at = k => { const t = (k % ROUND) / ROUND * 2 * Math.PI, a = Math.cos(t) * r.radius, b = Math.sin(t) * r.radius; return [0, 1, 2].map(j => r.centre[j] + X[j] * a + Y[j] * b); }; for (let k = 0, a = at(0); k < ROUND; k++) { const b = at(k + 1); o.set(ring ? [...a, ...b] : [...r.centre, ...a, ...b], (i * ROUND + k) * each); a = b; } }); out.push({ key: key + ' flat', kind: ring ? 3 : 0, n: lying.length * ROUND * (ring ? 1 : 3), data: o }); }
+  return out;
+}
+
+Object.assign(Engine.prototype, {
+  // a camera and a picture's size, as the layer needs them. dot: dots in one CSS pixel, kx and ky: how much of the camera's picture shows
+  eyeFor(cam, w, h, dot, kx = 1, ky = 1, own = this.camera) {
+    const span = cam.far - cam.near, [n, f] = cam.flat ? [cam.near - span * 4, cam.far + span * 4] : [own.near ? cam.near : Math.min(cam.near, cam.far * 2e-4), own.far ? cam.far : cam.far * 20], P = M.proj(cam.hw, cam.hh, cam.ox, cam.oy, n, f, cam.flat);
+    for (let i = 0; i < 4; i++) { const v = i * 4; P[v] = P[v] / kx + P[v + 3] * (1 / kx - 1); P[v + 1] = P[v + 1] / ky + P[v + 3] * (1 / ky - 1); } return { cam, w, h, dot, VP: M.mul(P, cam.V), px: h / 2 * P[5] };
+  },
+  // metres in one CSS pixel at a place, and how far in front of the camera that is
+  metresAt(E, p) { const z = -M.point(E.cam.V, p)[2]; return { z, size: (E.cam.flat ? 1 : Math.max(z, 1e-9)) * E.dot / E.px }; },
+  // One layer: colour and depth at one size. The layer is laid over the picture whole, so nothing in it touches the picture beneath.
+  layerFor(w, h, L) {
+    const { g, gl } = this; if (L && L.g === g && L.w === w && L.h === h) return L; this.dropLayer(L); const s = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES), ms = s && s.length ? Math.min(4, s[0]) : 0, t = g.tex2(w, h, gl.RGBA8, 0, 0, null, gl.LINEAR), d = g.rb(w, h, gl.DEPTH_COMPONENT24, ms, 4), r = g.rb(w, h, gl.RGBA8, ms, 4), draw = g.fbo([r], d), out = g.fbo([t]); return { g, w, h, t, draw, out, held: [t, d, r, draw, out], key: '', shape: '' };
+  },
+  dropLayer(L) { if (L && L.g === this.g) this.g.free(...L.held); },
+  drawOverlay() {
+    const { g, gl, m, canvas: c, overlay, sprites } = this, W = c.width, H = c.height; for (const s of [overlay, sprites, this.particles]) for (const k of s.old.splice(0)) if (k.g === g) g.free(...k.held);
+    const marks = [...overlay.items.values()].filter(i => i.visible), tags = this.sprites.items.size ? [...sprites.items.values()].filter(i => i.visible) : [], motes = this.traced && this.particles.items.size ? this.particles.shown() : []; if (!marks.length && !tags.length && !motes.length || !m) { this.overDirty = false; return; }
+    const names = [marks.length && 'over', tags.length && 'sprite', motes.length && 'mote', (motes.length || [...marks, ...tags].some(i => i.depth !== 'always')) && 'shadow', marks.some(i => i.outline) && 'mask', marks.some(i => i.outline) && 'around'].filter(Boolean); names.forEach(n => g.start(n)); if (!names.every(n => g.ready(n))) { this.overDirty = true; return; }
+    const L = this.layer = this.layerFor(W, H, this.layer), { cam, kx, ky, w } = this.sight(), E = this.eyeFor(cam, W, H, W / w, kx, ky), shape = this.geometry + ' ' + E.VP.join(), key = shape + ' ' + overlay.version + ' ' + sprites.version + ' ' + (motes.length ? this.particles.version : ''); if (key !== L.key) { this.fillLayer(L, E, tags, marks, shape, motes); L.key = key; }
+    g.flat(null, W, H); this.over(); g.set(g.use('copy'), { uC: L.t, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); this.overDirty = false;
+  },
+  over() { const { gl } = this; gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); },
+  // Everything on the layer: the depth of the model first where it is wanted, then outlines, labels from the back, and marks in their own order.
+  fillLayer(L, E, tags, marks, shape, motes = [], from = this) {
+    this.bend(); const { g, gl, m, flat } = this, { w, h, VP } = E; gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0);
+    if (L.shape !== shape && (motes.length || [...tags, ...marks].some(i => i.depth !== 'always'))) { L.shape = shape; gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); g.set(g.use('shadow'), { uVP: VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); if (flat.solidCount) gl.drawElements(gl.TRIANGLES, flat.solidCount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); } // glass hides nothing
+    gl.depthMask(false); const round = marks.filter(i => i.outline), lined = round.length && this.outlines(L, E, round);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.clear(gl.COLOR_BUFFER_BIT); this.over(); if (lined) { gl.disable(gl.DEPTH_TEST); g.set(g.use('copy'), { uC: L.edges.t[2], uBox: [0, 0, 1, 1] }); g.tri(); }
+    if (motes.length) this.layMotes(E, motes, from); if (tags.length) this.drawSprites(E, tags); for (const it of marks) this.drawMark(E, it); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); this.settleLayer(L, L.out);
+  },
+  settleLayer(L, to) { const { gl } = this; gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, L.draw); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to); gl.blitFramebuffer(0, 0, L.w, L.h, 0, 0, L.w, L.h, gl.COLOR_BUFFER_BIT, gl.NEAREST); },
+  // how a thing is drawn against the model: [compare, strength] for each go
+  goes(it) { const { gl } = this; return it.depth === 'always' ? [[0, 1]] : it.depth === 'dim' ? [[gl.GREATER, it.dim], [gl.LEQUAL, 1]] : [[gl.LEQUAL, 1]]; },
+  compare(f) { const { gl } = this; if (f) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(f); } else gl.disable(gl.DEPTH_TEST); },
+  drawMark(E, it) {
+    const { g, gl } = this, card = this.markOnCard(it); if (!card.sets.size) return; const { cam, dot } = E; let W = it.matrix, grow = 1; if (it.keepSize || it.faceCamera) { const B = W || M.id(), at = [B[12], B[13], B[14]], k = it.keepSize ? this.metresAt(E, at) : { z: 1, size: 1 }; if (it.keepSize && !cam.flat && k.z <= 0) return; W = [...B]; for (let i = 0; i < 3; i++) { const l = Math.hypot(B[i * 4], B[i * 4 + 1], B[i * 4 + 2]); for (let j = 0; j < 3; j++) W[i * 4 + j] = (it.faceCamera ? cam.m[i * 4 + j] * l : B[i * 4 + j]) * k.size; } }
+    if (W) grow = Math.max(...[0, 4, 8].map(i => Math.hypot(W[i], W[i + 1], W[i + 2]))); const q = g.use('over'), SHAPES = ['round', 'ring', 'square'], near = it.depth === 'always' ? 0 : cam.flat ? 2e-4 : 2e-3; g.set(q, { uVP: W ? M.mul(E.VP, W) : E.VP, uHalf: [E.w / 2, E.h / 2], uNear: near, uDot: dot });
+    for (const [f, k] of this.goes(it)) { this.compare(f); for (const edge of it.edge ? [it.edgeWidth * dot, 0] : [0]) { const c = edge ? it.edge : it.colour; for (const s of card.sets.values()) {
+      if (edge && !s.kind) continue; const half = it.width * dot / 2 + edge, metres = s.metres || it.units === 'world'; g.set(q, { uCol: [c[0], c[1], c[2], c[3] * k * (edge ? it.colour[3] : 1)], uPlain: !!edge, uKind: s.kind === 1 && it.round ? 3 : s.kind, uShape: s.shape ?? SHAPES.indexOf(it.shape), uWide: half, uMore: s.middle ? half : edge, uPx: s.kind === 2 && metres ? E.px * grow : 0 });
+      gl.bindVertexArray(s.vao); gl.vertexAttrib1f(4, it.size); gl.vertexAttrib4f(2, 1, 1, 1, 1); gl.vertexAttrib4f(3, 1, 1, 1, 1); if (s.kind) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.n); else gl.drawArrays(gl.TRIANGLES, 0, s.n);
+    } } } gl.bindVertexArray(null);
+  },
+  // Give the card what has changed. Lists that keep their kind keep their buffer, so a mark can be sent again every frame.
+  markOnCard(it) {
+    const { g, gl } = this, KEYS = ['triangles', 'discs', 'lines', 'paths', 'rings', 'points']; let card = it.card; if (!card || card.g !== g) { card = it.card = { g, held: [], sets: new Map }; it.fresh = null; } if (it.fresh && !it.fresh.size) return card;
+    const next = new Map; for (const key of KEYS) { if (it.fresh && !it.fresh.has(key)) { for (const [k, s] of card.sets) if (s.key.split(' ')[0] === key) next.set(k, s); continue; } if (!it[key]) continue; for (const s of setsOf(it, key)) { const was = card.sets.get(s.key), same = was && was.kind === s.kind && !!was.colour === !!s.colour && !!was.size === !!s.size; if (same) { s.vao = was.vao; s.buffer = was.buffer; } else { s.vao = g.hold('VertexArray', gl.createVertexArray(), 0); s.buffer = g.hold('Buffer', gl.createBuffer(), 0); }
+      gl.bindVertexArray(same ? null : s.vao); gl.bindBuffer(gl.ARRAY_BUFFER, s.buffer); gl.bufferData(gl.ARRAY_BUFFER, s.data, gl.DYNAMIC_DRAW); const h = g.held.get(s.buffer); if (h) { g.bytes += s.data.byteLength - h.bytes; h.bytes = s.data.byteLength; }
+      if (!same) { const size = s.kind === 0 || s.kind === 2 ? 3 : 6, all = (size + (s.size ? 1 : 0) + (s.colour ? size === 6 ? 8 : 4 : 0)) * 4, put = (i, n, at) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, all, at * 4); gl.vertexAttribDivisor(i, s.kind ? 1 : 0); }; put(0, 3, 0); if (size === 6) put(1, 3, 3); if (s.size) put(4, 1, 3); const at = size + (s.size ? 1 : 0); if (s.colour) { put(2, 4, at); if (size === 6) put(3, 4, at + 4); } gl.bindVertexArray(null); }
+      s.data = null; next.set(s.key, s); } }
+    for (const [k, s] of card.sets) if (!next.has(k) || next.get(k).vao !== s.vao) g.free(s.vao, s.buffer); card.sets = next; card.held = [...next.values()].flatMap(s => [s.vao, s.buffer]); it.fresh = new Set; return card;
+  },
+  // Outlines round nodes. Each asks for the shape of its nodes, then how far every dot near it is from that shape.
+  outlines(L, E, list) {
+    const { g, gl, m, flat } = this, { w, h, dot } = E, N = flat.model.nodes; let any = false; if (!L.edges) { const t = [0, 1, 2].map(() => g.tex2(w, h, gl.RGBA8, 0, 0, null, gl.LINEAR)), fb = t.map(x => g.fbo([x])); L.edges = { t, fb }; L.held.push(...t, ...fb); }
+    const [shapeT, rowT] = L.edges.t, [shapeF, rowF, outF] = L.edges.fb; gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, outF); gl.clear(gl.COLOR_BUFFER_BIT);
+    for (const it of list) {
+      const under = new Set; for (const t of it.outline) { const i = typeof t === 'number' ? t : N.findIndex(n => n.name === t); if (N[i] && !N[i].gone) for (const k of flat.under(i)) under.add(k); } const mine = flat.items.filter(o => !o.hidden && under.has(o.node)); if (!mine.length) continue;
+      const wide = Math.min(it.width * dot, 24), pad = Math.ceil(wide) + 2, box = [w, h, 0, 0]; let whole = false; for (const o of mine) for (let i = 0; i < 8; i++) { const [x, y, z] = [i & 1 ? o.hi[0] : o.lo[0], i & 2 ? o.hi[1] : o.lo[1], i & 4 ? o.hi[2] : o.lo[2]], P = E.VP, W = P[3] * x + P[7] * y + P[11] * z + P[15]; if (W <= 1e-6) { whole = true; break; } const X = ((P[0] * x + P[4] * y + P[8] * z + P[12]) / W + 1) / 2 * w, Y = ((P[1] * x + P[5] * y + P[9] * z + P[13]) / W + 1) / 2 * h; box[0] = Math.min(box[0], X); box[1] = Math.min(box[1], Y); box[2] = Math.max(box[2], X); box[3] = Math.max(box[3], Y); }
+      const x0 = whole ? 0 : clamp(Math.floor(box[0]) - pad, 0, w), y0 = whole ? 0 : clamp(Math.floor(box[1]) - pad, 0, h), x1 = whole ? w : clamp(Math.ceil(box[2]) + pad, 0, w), y1 = whole ? h : clamp(Math.ceil(box[3]) + pad, 0, h); if (x1 <= x0 || y1 <= y0) continue; any = true;
+      gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.clear(gl.COLOR_BUFFER_BIT); g.set(g.use('mask'), { uVP: E.VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes }); gl.bindVertexArray(m.vao); const shapes = () => { for (const o of mine) gl.drawElements(gl.TRIANGLES, o.count, gl.UNSIGNED_INT, o.i * 4); };
+      gl.colorMask(true, false, false, false); this.compare(0); shapes(); if (it.depth !== 'always') { gl.colorMask(false, true, false, false); this.compare(gl.LEQUAL); shapes(); } gl.colorMask(true, true, true, true); gl.disable(gl.DEPTH_TEST); this.settleLayer(L, shapeF);
+      const q = g.use('around'); g.set(q, { uWide: wide, uDim: it.depth === 'always' ? 1 : it.depth === 'dim' ? it.dim : 0, uCol: it.colour }); gl.enable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, rowF); g.set(q, { uC: shapeT, uDown: false }); gl.scissor(x0, Math.max(0, y0 - pad), x1 - x0, Math.min(h, y1 + pad) - Math.max(0, y0 - pad)); g.tri(); gl.bindFramebuffer(gl.FRAMEBUFFER, outF); gl.scissor(x0, y0, x1 - x0, y1 - y0); this.over(); g.set(q, { uC: rowT, uDown: true }); g.tri(); gl.disable(gl.SCISSOR_TEST);
+    } gl.disable(gl.BLEND); return any;
+  }
+});
+
+// ---- sound that comes from somewhere: from a place or a node, heard by a listener that follows the camera, in groups that each have a volume.
+//   const sound = FuseEngine.sound({ engine }); sound.add('hum', 'hum.ogg');
+//   sound.play('hum', { node: 'Fridge', loop: true });          // then sound.update() once a frame
+// Grown from Fuse Forge's play mode. Where there is no Web Audio every call still works, and nothing is heard.
+
+/** How a sound at a place is heard: { gain, pan }. ear is { eye, right }. Full up to a quarter of the range or a metre, whichever is less, and nothing at `range`. */
+function heardFrom(at, ear, range = 20) {
+  const d = V.sub(at, ear.eye), far = V.len(d), near = Math.min(1, range / 4), k = far <= near ? 1 : Math.max(0, 1 - (far - near) / Math.max(1e-6, range - near));
+  return { gain: k * k, pan: far < .01 ? 0 : clamp(V.dot(d, ear.right) / Math.max(far, near), -.8, .8) };
+}
+/** A camera, as engine.getCamera() gives it, as an ear. { eye, right } is let through. */
+function earOf(c) {
+  if (c.eye) return { eye: c.eye, right: c.right || [1, 0, 0] };
+  const m = c.matrix || (c.position ? M.look(c.position, c.target || [0, 0, 0], c.up) : M.id()); return { eye: [m[12], m[13], m[14]], right: V.norm([m[0], m[1], m[2]]) };
+}
+/** Notes made on the spot, so there is no file to fetch. Each is [wave, from (Hz), to (Hz), starts at, lasts (seconds), loudness]. Gives a function that ends them at a time on the audio clock. */
+function playNotes(audio, notes, { loop, out, done }) {
+  const all = notes.map(([wave, from, to, at, long, loud]) => {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at; o.type = wave; o.frequency.setValueAtTime(from, t); if (to !== from) o.frequency.exponentialRampToValueAtTime(to, t + long);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(loud, t + .006); o.connect(g); g.connect(out); o.start(t); if (loop) return o; // until it is stopped
+    g.gain.setValueAtTime(loud, t + long * .6); g.gain.linearRampToValueAtTime(0, t + long); o.stop(t + long + .02); return o;
+  });
+  let left = all.length; for (const o of all) o.onended = () => { if (!--left) done(); }; return t => { for (const o of all) try { o.stop(t); } catch { /* over already */ } };
+}
+
+FuseEngine.heardFrom = heardFrom;
+/**
+ * One game's sound. groups: the volume groups and how loud each begins. engine: lets a sound go with a node, and the ear with the camera.
+ * page: where the first tap is listened for. context: an AudioContext of your own, or a function that makes one. most: how many may sound at once.
+ */
+FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = typeof document === 'undefined' ? null : document, context } = {}) => {
+  const G = typeof globalThis === 'undefined' ? {} : globalThis, Make = G.AudioContext || G.webkitAudioContext, make = typeof context === 'function' ? context : context ? () => context : Make ? () => new Make : null;
+  const levels = { music: 1, effects: 1, ...groups }, clips = new Map, live = new Set, outs = {}, problems = [], off = [];
+  let audio = null, main = null, music = null, over = false, held = false, muted = false, tapped = false, ear = { eye: [0, 0, 0], right: [1, 0, 0] }, dead = !make;
+  const level = v => Math.max(0, Number.isFinite(+v) ? +v : 0), slide = (param, v, s = .03) => param.setTargetAtTime(v, audio.currentTime, s), quiet = p => { if (p && p.catch) p.catch(() => {}); };
+  const problem = text => { if (!problems.includes(text)) problems.push(text); };
+  function open() { // the way out is made the first time it is needed
+    if (over || dead) return false; if (audio) return true;
+    try { audio = make(); main = audio.createGain(); main.gain.value = muted ? 0 : level(volume); main.connect(audio.destination); for (const g of Object.keys(levels)) group(g); return true; } catch (e) { audio = null; dead = true; problem('This browser would not start its sound: ' + e.message); return false; }
+  }
+  function group(name) { if (!outs[name]) { const g = outs[name] = audio.createGain(); g.gain.value = level(levels[name] ??= 1); g.connect(main); } return outs[name]; }
+  const wake = () => { if (audio && !held && !over && audio.state !== 'running') quiet(audio.resume()); };
+  // Browsers keep a page quiet until somebody has tapped it or pressed a key.
+  const allowed = () => tapped || !!(audio && audio.state === 'running') || !!(G.navigator && G.navigator.userActivation && G.navigator.userActivation.hasBeenActive);
+  const tap = () => { tapped = true; if (open()) wake(); };
+  if (page && page.addEventListener && !dead) for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown']) { page.addEventListener(type, tap, { capture: true, passive: true }); off.push(() => page.removeEventListener(type, tap, { capture: true })); }
+
+  function decode(c) { // once for each sound, when it is first wanted
+    return c.ready ||= (async () => {
+      try {
+        let s = c.source; if (s && typeof s.getChannelData === 'function') return s;
+        if (typeof s === 'string') { const r = await fetch(s); if (!r.ok) throw Error('the file could not be fetched (' + r.status + ')'); s = await r.arrayBuffer(); } else if (s && typeof s.arrayBuffer === 'function') s = await s.arrayBuffer();
+        return await audio.decodeAudioData(ArrayBuffer.isView(s) ? s.buffer.slice(s.byteOffset, s.byteOffset + s.byteLength) : s.slice(0)); // it keeps the bytes it is given, so it gets a copy
+      } catch (e) { problem(`${c.name} could not be opened: ${e.message}`); return null; }
+    })();
+  }
+  /** Where a sound is now: [x, y, z], null when what it came from has gone, undefined when it is not anywhere. */
+  function whereIs(v) {
+    if (v.node != null) { const f = engine && engine.flat; if (!f || !f.world) return null; if (v.index === undefined || v.model !== f.model) { v.model = f.model; v.index = typeof v.node === 'number' ? v.node : f.model.nodes.findIndex(n => n && n.name === v.node); } const m = f.world[v.index]; return m && !(f.model.nodes[v.index] || {}).gone ? [m[12], m[13], m[14]] : null; }
+    const p = typeof v.at === 'function' ? v.at() : v.at; return p == null ? (typeof v.at === 'function' ? null : undefined) : p;
+  }
+  const dud = () => ({ get playing() { return false; }, stop() {}, volume() {}, move() {} });
+  function begin(c, how, name) {
+    const gain = audio.createGain(), pan = audio.createStereoPanner ? audio.createStereoPanner() : null, v = { clip: c.name, from: how.from ?? how.node ?? null, node: how.node ?? null, at: how.at, range: how.range ?? 20, loud: level(how.volume ?? 1), own: c.volume, loop: !!how.loop, group: name, gain, pan, ended: false, halt() {} };
+    const p = whereIs(v), h = p ? heardFrom(p, ear, v.range) : null; gain.gain.value = p === null ? 0 : v.loud * v.own * (h ? h.gain : 1); if (pan) { if (h) pan.pan.value = h.pan; gain.connect(pan); pan.connect(group(name)); } else gain.connect(group(name));
+    const done = () => { v.ended = true; live.delete(v); gain.disconnect(); if (pan) pan.disconnect(); }, rate = how.rate > 0 ? how.rate : 1;
+    v.stop = (fade = .03) => { if (v.ended) return; v.ended = true; live.delete(v); const t = audio.currentTime, end = t + Math.max(.005, fade); gain.gain.cancelScheduledValues(t); gain.gain.setValueAtTime(gain.gain.value, t); gain.gain.linearRampToValueAtTime(0, end); v.halt(end); };
+    v.handle = { get playing() { return !v.ended; }, stop: v.stop, volume(x) { v.loud = level(x); if (!v.ended && whereIs(v) === undefined) slide(gain.gain, v.loud * v.own); }, move(at) { v.at = at; v.node = null; } };
+    live.add(v); if (c.notes) v.halt = playNotes(audio, c.notes, { loop: v.loop, out: gain, done });
+    else decode(c).then(b => { if (v.ended || over || !b) return done(); const n = audio.createBufferSource(); n.buffer = b; n.loop = v.loop; n.playbackRate.value = rate; n.connect(gain); n.onended = done; n.start(); v.halt = t => { try { n.stop(t); } catch { /* over already */ } }; });
+    return v;
+  }
+  const find = name => clips.get(String(name)) || null;
+  const api = {
+    /** False where nothing can ever be heard. */
+    get supported() { return !dead; },
+    /** True while the browser is waiting for a tap or a key before it will make a sound: the time to show "Tap for sound". */
+    get waiting() { return !dead && !over && !allowed(); },
+    /** What went wrong, in plain sentences. */
+    problems, volumes: levels,
+    /** Names a sound. source: an address, a File or Blob, bytes, an AudioBuffer, or { notes: [...] }. Nothing is fetched until it is wanted. */
+    add(name, source, { volume: v = 1 } = {}) { if (!source) throw unsure(`${name} needs a sound: an address, a file, its bytes, or notes.`); clips.set(String(name), { name: String(name), source, notes: Array.isArray(source.notes) ? source.notes : null, volume: level(v) }); return api; },
+    has: name => clips.has(String(name)),
+    remove(name) { api.stop({ name }); if (music && music.clip === String(name)) api.music(null); return clips.delete(String(name)); },
+    /** Fetches and opens sounds ahead of time: the ones named, or all. */
+    async load(...names) { if (!open()) return false; const all = await Promise.all((names.length ? names.map(find) : [...clips.values()]).map(c => c ? c.notes || decode(c) : null)); return all.every(Boolean); },
+    /**
+     * Starts a sound, and gives { playing, stop(fade), volume(v), move(at) }, or null when there is none of that name. at: [x, y, z] or a function that gives one.
+     * node: a node of the engine's model. from: whose sound it is, for stop(). A loop that is going round already, from the same one, carries on.
+     */
+    play(name, how = {}) {
+      const c = find(name); if (!c) return null; if (!how.loop && (held || !allowed()) || !open()) return dud(); wake(); // a short sound asked for before the first tap is let go, or they would all come at once
+      const from = how.from ?? how.node ?? null; if (how.loop) for (const v of live) if (v !== music && v.loop && v.clip === c.name && v.from === from && (from !== null || v.at === how.at)) return v.handle;
+      let n = 0, first = null; for (const v of live) if (v !== music) { n++; first ||= v; } if (n >= most) first.stop(); return begin(c, how, how.group || 'effects').handle;
+    },
+    /** Stops one sound, everything from one thing, a whole group, or with nothing said all but the music. */
+    stop({ name = null, from = null, group: g = null, fade } = {}) { for (const v of [...live]) if (v !== music && (name === null || v.clip === String(name)) && (from === null || v.from === from) && (g === null || v.group === g)) v.stop(fade); },
+    /** One piece of music at a time. The same one again carries on, and null stops it. */
+    music(name, { volume: v = .6, loop = true, seconds = 1 } = {}) {
+      const c = name == null ? null : find(name); if (name != null && !c) return null; if (c && !open() || !audio) return dud();
+      if (c && music && !music.ended && music.clip === c.name) return music.handle; if (music) { music.stop(Math.max(.03, seconds)); music = null; } if (!c) return dud(); wake(); music = begin(c, { volume: v, loop }, 'music'); return music.handle;
+    },
+    /** How loud a group is, from 0 up; 'all' is everything. A name not seen before makes a group. */
+    setVolume(name, v) { if (name === 'all') { volume = level(v); if (audio && !muted) slide(main.gain, volume, .02); return; } levels[name] = level(v); if (audio) slide(group(name).gain, levels[name], .02); },
+    mute(on = true) { muted = !!on; if (audio) slide(main.gain, muted ? 0 : level(volume), .02); },
+    /** Once a frame: moves the ear and the sounds. camera: as engine.getCamera() gives it, or { eye, right }. A loop ends with the thing it came from; a short sound is left to finish where it was. */
+    update(camera = engine && engine.getCamera()) {
+      if (camera) ear = earOf(camera); if (!audio || over) return;
+      for (const v of [...live]) { const p = whereIs(v); if (p === undefined) continue; if (p === null) { if (v.loop) v.stop(.1); else { v.node = null; v.at = v.last; } continue; } v.last = p; const h = heardFrom(p, ear, v.range); slide(v.gain.gain, h.gain * v.loud * v.own); if (v.pan) slide(v.pan.pan, h.pan); }
+    },
+    /** Holds everything where it is while the game is paused, and lets it go on again. */
+    pause(on = true) { held = !!on; if (!audio) return; if (held) quiet(audio.suspend()); else wake(); }, resume() { api.pause(false); },
+    /** Call it from a click of your own if the page's taps do not reach `page`, such as in another frame. */
+    unlock: tap,
+    /** For tests and tools: what is sounding. */
+    playing: () => [...live].map(v => ({ name: v.clip, music: v === music, group: v.group, from: v.from, loop: v.loop, gain: +v.gain.gain.value.toFixed(3) })),
+    dispose() { over = true; off.splice(0).forEach(f => f()); live.clear(); music = null; if (audio && !(context && typeof context !== 'function')) quiet(audio.close()); audio = null; }
+  };
+  return api;
+};
+
+// ---- a scene that is built while it is open: nodes, meshes, materials and pictures put in, taken out, changed and hung elsewhere, without load().
+// Things keep their numbers when others go. A number that has been freed is given to the next thing added.
+const GONE_NODE = () => ({ gone: true, name: null, children: [], parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], m: null, mesh: -1, skin: -1, w: null, light: null, camera: null });
+const putIn = (list, x) => { let i = list.findIndex(q => !q || q.gone === true); if (i < 0) i = list.length; list[i] = x; return i; };
+const NUMBERS = ['metallic', 'roughness', 'normalScale', 'occlusion', 'alphaCutoff', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'specular', 'subsurface', 'sheenRoughness', 'attenuationDistance', 'index'], TINTS = ['emission', 'sheen', 'specularColour', 'attenuation'], SLOTS = ['colour', 'normal', 'rough', 'emission', 'occlusion'];
+// What a material is to be, checked. pictures: those it can name
+function checkMaterial(d, pictures, was) {
+  if (!d || typeof d !== 'object') throw unsure('Say what the material is like: colour, roughness and so on.'); const o = {}, plain = MATERIAL();
+  for (const k in d) { const v = d[k]; if (v === undefined) continue;
+    if (k === 'colour') o.colour = inkOf(v); else if (TINTS.includes(k)) o[k] = [...numbers(v, k, 3, 1)]; else if (NUMBERS.includes(k)) { if (typeof v !== 'number' || Number.isNaN(v) || v !== Infinity && !Number.isFinite(v) || v === Infinity && k !== 'attenuationDistance') throw unsure(`${k} must be a number.`); o[k] = v; }
+    else if (k === 'alphaMode') o[k] = oneOf(v, ['OPAQUE', 'MASK', 'BLEND'], k); else if (k === 'name') o.name = String(v); else if (k === 'volume') o.volume = v;
+    else if (k === 'tex') { o.tex = { ...(was && was.tex) }; for (const s in v) { if (!SLOTS.includes(s)) throw unsure(`A material has no picture called ${s}: it has ${SLOTS.join(', ')}.`); const t = v[s]; if (t == null) { delete o.tex[s]; continue; } const own = typeof t === 'object' ? t : { picture: t }; o.tex[s] = { ...PLAIN(0), ...own, picture: findIn(pictures, own.picture, 'picture') }; } }
+    else if (typeof plain[k] === 'boolean') o[k] = !!v; else throw unsure(`A material has no setting called ${k}.`); } return o;
+}
+function checkCorners(d) { // one part of a mesh
+  if (!d || typeof d !== 'object' || !d.positions) throw unsure('A mesh needs positions.'); const n = numbers(d.positions, 'positions', 3).length / 3, I = d.indices; if (!n) throw unsure('A mesh needs at least one triangle.'); if (d.normals) numbers(d.normals, 'normals', 3, n); if (d.uvs) numbers(d.uvs, 'uvs', 2, n); if (d.colours) numbers(d.colours, 'colours', d.colours.length === n * 3 ? 3 : 4, n);
+  if (I) { if (!I.length || I.length % 3) throw unsure('indices must hold three numbers for each triangle.'); for (let i = 0; i < I.length; i++) if (!(I[i] >= 0 && I[i] < n) || I[i] % 1) throw unsure(`indices points at a corner that is not there, at ${i}.`); } else if (n % 3) throw unsure('Without indices, corners are taken in threes.');
+  const c = cornersFrom(d); return { pos: c.pos, nrm: c.nrm || null, tan: null, uv: c.uv || null, uv1: null, col: c.col, joints: null, weights: null, ...bonesOf(d, n), idx: c.idx, targets: [] };
+}
+function lampFrom(l, scale) { // as in a glTF, KHR_lights_punctual; colour will do for color
+  if (l == null) return null; const kind = l.type === 'sun' ? 'directional' : l.type; oneOf(kind, ['point', 'spot', 'directional'], 'The type of a light'); const v = l.intensity ?? 1; if (!(v >= 0 && v < 1e30)) throw unsure('intensity must be 0 or more.'); return { type: kind, color: [...numbers(l.color || l.colour || [1, 1, 1], 'colour', 3, 1)], intensity: v / scale, spot: kind === 'spot' ? { innerConeAngle: 0, outerConeAngle: Math.PI / 4, ...l.spot } : undefined };
+}
+const lensFrom = c => { if (c == null) return null; if (!(c.perspective && c.perspective.yfov > 0 || c.orthographic && c.orthographic.ymag > 0)) throw unsure('camera is { perspective: { yfov, znear } } or { orthographic: { ymag, znear } }, as in a glTF.'); return JSON.parse(JSON.stringify(c)); };
+// eight-bit dots of any picture that has loaded
+function dotsFrom(p) { if (!isPicture(p)) throw unsure('That is not a picture that has loaded: give an image, a canvas, an ImageBitmap, or { width, height, data }.'); const w = p.naturalWidth || p.videoWidth || p.width, h = p.naturalHeight || p.videoHeight || p.height; if (p.data) { if (p.data.length !== w * h * 4) throw unsure('The picture has the wrong number of dots.'); return { width: w, height: h, data: new Uint8ClampedArray(p.data) }; } try { return { width: w, height: h, data: stillOf(p, w, h).getContext('2d').getImageData(0, 0, w, h).data }; } catch { throw unsure('The picture cannot be read. One from another website must be served with permission to use it.'); } }
+
+Object.assign(Engine.prototype, {
+  // an empty scene, ready to be built in
+  clear(opt = {}) { return this.load({ name: opt.name || 'Scene', meshes: [] }, { frame: false, ...opt }); },
+  // Several changes as one: the lists are laid out again once, at the end.
+  batch(fn) { this.holding = (this.holding || 0) + 1; try { return fn(this); } finally { if (!--this.holding) this.arrange(); } },
+  opened() { if (this.dead) this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first, or clear() for an empty scene.'); if (!this.busy && !this.holding) this.arrange(); return this.flat; },
+  // One change. what: items (what is drawn has changed), pictures, materials, deep (the light has other surfaces to meet)
+  change(what, fn) { const flat = this.flat; this.edit(() => { if (fn && fn() === false) return; const d = this.due && this.due.flat === flat ? this.due : this.due = { flat }; Object.assign(d, what); if (!this.holding) this.arrange(); }); },
+  // Do what is owed. Everything that needs the lists in order calls this first; it costs nothing when nothing is owed.
+  arrange() {
+    const d = this.due; if (!d || this.busy) return; this.due = null; if (d.flat !== this.flat || this.dead) return; const { flat, g, m } = this; flat.materials = flat.model.materials.slice(); const fog = flat.volumes.length;
+    if (d.items) { flat.restack(); flat.model.materials = flat.materials.slice(); } else flat.stand(...flat.last);
+    if (this.onCard) { if (d.items) this.sendAll(); if (d.pictures) { g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.colours, m.data); m.colours = m.data = null; this.pictures(); } if (d.items || d.pictures || d.materials) this.materials(); if (fog || flat.volumes.length) { g.free(m.grid); m.grid = null; m.volKey = null; } }
+    this.shadowKey = null; this.fileLights(); Object.assign(this.info, this.makeFacts()); if (d.items || d.deep) this.altered(d.items ? 'now' : null); else this.touch();
+  },
+
+  addTexture(image, { name = '' } = {}) { const flat = this.opened(), dots = dotsFrom(image), i = putIn(flat.pictures, { name: String(name), bitmap: dots, own: true }); this.change({}); return i; },
+  addMaterial(d = {}) { const flat = this.opened(), all = flat.model.materials, o = checkMaterial(d, flat.pictures), i = putIn(all, null); all[i] = materialFrom({ ...o, colour: o.colour || [1, 1, 1, 1] }, `Material ${i + 1}`); this.change({ materials: true, pictures: !!d.tex }); return i; },
+  setMaterial(target, d) {
+    const flat = this.opened(), all = flat.model.materials, i = findIn(all, target, 'material'), q = all[i], o = checkMaterial(d, flat.pictures, q), clear = clearOf({ ...q, ...o }) !== clearOf(q); if ('volume' in o) { const v = volumeOf(o.volume); if (v) Object.assign(o, { ...volumeMaterial(v, o.name ?? q.name), index: o.index ?? q.index }); else delete o.volume; }
+    const what = { materials: true }; if (o.tex) what.pictures = true; if (clear || o.volume || o.tex && o.tex.normal && !q.tex.normal) what.items = true; if (['alphaMode', 'alphaCutoff', 'transmission', 'emission', 'subsurface', 'tex'].some(k => k in o)) what.deep = true; this.change(what, () => { if (q.gone) return false; Object.assign(q, o); });
+  },
+  // take a material out. One that is in use has to be let go of first
+  removeMaterial(target) { const flat = this.opened(), all = flat.model.materials, i = findIn(all, target, 'material'); if (flat.model.meshes.some(m => m.prims.some(p => p.material === i))) throw unsure(`${all[i].name} is in use: give the meshes that wear it another with useMaterial() first.`); this.change({ materials: true, deep: true }, () => { all[i] = { ...MATERIAL(), name: null, gone: true }; if (flat.plain === i) flat.plain = -1; }); },
+
+  addMesh(d) {
+    const flat = this.opened(), all = flat.model.meshes, prims = (d && d.parts || [d]).map(p => ({ ...checkCorners(p), material: p.material ?? d.material ?? -1 })); if (!prims.length) throw unsure('A mesh needs at least one part.'); for (const p of prims) if (p.material !== -1) p.material = findIn(flat.model.materials, p.material, 'material'); const i = putIn(all, null); all[i] = { name: d.name != null ? String(d.name) : `Mesh ${i + 1}`, weights: null, prims }; return i;
+  },
+  useMaterial(mesh, material, part) {
+    const flat = this.opened(), i = findIn(flat.model.meshes, mesh, 'mesh'), k = material == null ? -1 : findIn(flat.model.materials, material, 'material'), all = flat.model.meshes[i], prims = part == null ? all.prims : [all.prims[part]]; if (!prims[0]) throw unsure(`${all.name} has no part ${part}.`); this.change({ items: true }, () => { for (const p of prims) p.material = k; });
+  },
+  // take a mesh out, and off any node that shows it
+  removeMesh(target) { const flat = this.opened(), all = flat.model.meshes, i = findIn(all, target, 'mesh'); this.change({ items: true }, () => { all[i] = { gone: true, name: null, weights: null, prims: [] }; for (const n of flat.model.nodes) if (n.mesh === i) { n.mesh = -1; n.skin = -1; } }); },
+
+  addNode(d = {}) {
+    const flat = this.opened(), { nodes, meshes, roots } = flat.model, scale = flat.model.lightScale, mesh = d.mesh == null ? -1 : findIn(meshes, d.mesh, 'mesh'), skin = d.skin == null ? -1 : findIn(flat.model.skins, d.skin, 'skin'), parent = d.parent == null ? -1 : findIn(nodes, d.parent, 'node'), base = { ...GONE_NODE(), gone: false }, light = lampFrom(d.light, scale), camera = lensFrom(d.camera), place = d.matrix || d.translation || d.rotation || d.scale != null ? placeOf(base, d) : {};
+    if (mesh >= 0 && meshes[mesh].prims.reduce((s, p) => s + p.pos.length / 3, flat.vertices) > 2e7) throw new FuseError('too-big', 'That would make the scene too big: the limit is ten million triangles.');
+    if (skin >= 0) { if (mesh < 0) throw unsure('A skin goes with a mesh: say which.'); fitsBones(meshes[mesh], flat.model.skins[skin], 'that skin'); } const i = putIn(nodes, null); nodes[i] = { ...base, ...place, name: d.name != null ? String(d.name) : `Node ${i + 1}`, parent, mesh, skin, light, camera, index: d.index || 0, part: partOf(d), hidden: d.visible === false }; if (parent < 0) roots.push(i); else nodes[parent].children.push(i); this.change(mesh >= 0 ? { items: true } : {}); return i;
+  },
+  // name, mesh, light, camera, place, parent and whether it shows, any of them
+  setNode(target, d) {
+    if (!d || typeof d !== 'object') throw unsure('Say what to change.'); const flat = this.opened(), { nodes, meshes, lightScale } = flat.model, i = findIn(nodes, target, 'node'), n = nodes[i], o = {}; if (d.name != null) o.name = String(d.name); if (d.mesh !== undefined) { o.mesh = d.mesh == null ? -1 : findIn(meshes, d.mesh, 'mesh'); if (o.mesh !== n.mesh) o.skin = -1; } if (d.skin !== undefined) { o.skin = d.skin == null ? -1 : findIn(flat.model.skins, d.skin, 'skin'); if (o.skin >= 0) { const k = o.mesh ?? n.mesh; if (k < 0) throw unsure('A skin goes with a mesh: say which.'); fitsBones(meshes[k], flat.model.skins[o.skin], 'that skin'); } } if (o.skin != null && o.skin !== n.skin) o.posed = null; if (d.light !== undefined) o.light = lampFrom(d.light, lightScale); if (d.camera !== undefined) o.camera = lensFrom(d.camera); if (d.index != null) o.index = d.index; if (d.holdout !== undefined || d.shadowCatcher !== undefined) o.part = partOf(d);
+    const moves = d.matrix || d.translation || d.rotation || d.scale != null; if (moves) placeOf(n, d); if (d.parent !== undefined && d.parent !== null) findIn(nodes, d.parent, 'node');
+    this.batch(() => { if (Object.keys(o).length) this.change('mesh' in o || 'part' in o || 'skin' in o ? { items: true } : {}, () => { if (n.gone) return false; Object.assign(n, o); }); if (d.parent !== undefined) this.setParent(i, d.parent, { keepPlace: !moves }); if (moves) this.setTransform(i, d.matrix || { translation: d.translation, rotation: d.rotation, scale: d.scale }); if (d.visible !== undefined) this.setVisible(i, d.visible); });
+  },
+  // take a node out, with everything under it. Its meshes and materials stay, to be used again: see dropUnused()
+  removeNode(target) {
+    const flat = this.opened(), M0 = flat.model, N = M0.nodes, i = findIn(N, target, 'node'), what = {}; this.change(what, () => {
+      if (N[i].gone) return false; const under = flat.under(i), names = new Set([...under].map(k => N[k].name)), p = N[i].parent; if (p >= 0) N[p].children = N[p].children.filter(k => k !== i); M0.roots = M0.roots.filter(k => k !== i); if ([...under].some(k => N[k].mesh >= 0)) what.items = true;
+      for (const k of under) N[k] = GONE_NODE(); for (const s of M0.skins) if (s.joints.some(j => under.has(j))) for (const j of s.joints) if (under.has(j)) N[j].gone = 'joint'; /* a skin still counts on this number */ for (const a of M0.animations) a.tracks = a.tracks.filter(t => !under.has(t.node)); for (const n of N) if (n && n.name != null) names.delete(n.name); for (const s of [this.overlay, this.sprites, this.particles]) if (s) s.forget(under, names);
+    });
+  },
+  // Hang a node from another, or from nothing with null. keepPlace: it stays where it is in the world; otherwise its own place is kept, and it goes along with its new parent.
+  setParent(target, parent, { keepPlace = true } = {}) {
+    const flat = this.opened(), N = flat.model.nodes, i = findIn(N, target, 'node'), to = parent == null ? -1 : findIn(N, parent, 'node'); for (let k = to; k >= 0; k = N[k].parent) if (k === i) throw unsure(`${N[i].name} cannot hang from ${to === i ? 'itself' : 'something under it'}.`);
+    this.edit(() => {
+      const top = k => { while (N[k].parent >= 0) k = N[k].parent; return flat.model.roots.includes(k); }; this.arrange(); if (N[i].gone || to >= 0 && N[to].gone) return; const was = N[i].parent, W = flat.world[i], seen = top(i); if (was >= 0) N[was].children = N[was].children.filter(k => k !== i); else flat.model.roots = flat.model.roots.filter(k => k !== i);
+      N[i].parent = to; if (to >= 0) N[to].children.push(i); else flat.model.roots.push(i); if (keepPlace) { const P = to >= 0 ? flat.world[to] : M.id(); if (M.det3(P)) { const m = M.mul(M.inv(P), W); Object.assign(N[i], { m, ...untrs(m) }); } }
+      if (top(i) !== seen) this.change({ items: true }); else { flat.know(); if (this.reveal().length) this.altered('now'); this.movedNode(i); }
+    });
+  },
+  // meshes no node shows, materials no mesh wears, and pictures no material uses. Returns how many of each went
+  dropUnused() {
+    const flat = this.opened(), M0 = flat.model, out = { meshes: 0, materials: 0, textures: 0 }; if (this.busy) throw unsure('Wait for the picture that is being drawn first.'); this.arrange(); const worn = new Set(M0.nodes.filter(n => !n.gone).map(n => n.mesh)); M0.meshes.forEach((m, i) => { if (!m.gone && !worn.has(i)) { M0.meshes[i] = { gone: true, name: null, weights: null, prims: [] }; out.meshes++; } });
+    const used = new Set(M0.meshes.flatMap(m => m.prims.map(p => p.material))), shown = new Set; M0.materials.forEach((m, i) => { if (m.gone) return; if (!used.has(i)) { M0.materials[i] = { ...MATERIAL(), name: null, gone: true }; if (flat.plain === i) flat.plain = -1; out.materials++; } else for (const t of Object.values(m.tex)) if (t) shown.add(t.picture); });
+    M0.skins.forEach((s, i) => { if (!s.gone && !M0.nodes.some(n => !n.gone && n.skin === i)) flat.dropSkin(i); }); flat.pictures.forEach((p, i) => { if (p && !shown.has(i)) { if (p.bitmap && p.bitmap.close) p.bitmap.close(); flat.pictures[i] = null; out.textures++; } }); if (out.materials || out.textures) this.change({ materials: true, pictures: !!out.textures, deep: true }); return out;
+  },
+  // Open another file into this scene, under a node of its own. Returns the numbers of what came.
+  async append(source, opt = {}) {
+    const flat = this.opened(); if (opt.parent != null) findIn(flat.model.nodes, opt.parent, 'node'); const from = await readModel(source, opt); if (this.flat !== flat || this.dead) throw new FuseError('abort', 'Another model was opened instead.');
+    return this.batch(() => {
+      const M0 = flat.model, group = this.addNode({ ...opt, name: opt.name || from.name, mesh: null, light: null, camera: null }), size = from.meshes.reduce((s, m) => s + m.prims.reduce((a, p) => a + p.pos.length / 3, 0), flat.vertices); if (size > 2e7) { this.removeNode(group); throw new FuseError('too-big', 'That would make the scene too big: the limit is ten million triangles.'); }
+      const pics = from.pictures.map(p => p && putIn(flat.pictures, p)), mats = from.materials.map(q => { for (const k in q.tex) if (q.tex[k]) q.tex[k] = { ...q.tex[k], picture: pics[q.tex[k].picture] }; return putIn(M0.materials, q); }), meshes = from.meshes.map(q => { for (const p of q.prims) p.material = mats[p.material] ?? -1; return putIn(M0.meshes, q); }), nodes = from.nodes.map(n => putIn(M0.nodes, n)), skins = from.skins.map(s => M0.skins.push({ ...s, joints: s.joints.map(j => nodes[j]) }) - 1), k = from.lightScale / M0.lightScale;
+      from.nodes.forEach(n => { n.children = n.children.map(c => nodes[c]); n.parent = n.parent < 0 ? -1 : nodes[n.parent]; if (n.mesh >= 0) n.mesh = meshes[n.mesh] ?? -1; if (n.skin >= 0) n.skin = skins[n.skin] ?? -1; if (n.light) n.light = { ...n.light, intensity: (n.light.intensity ?? 1) * k }; }); for (const r of from.roots) { from.nodes[r].parent = group; M0.nodes[group].children.push(nodes[r]); }
+      const animations = from.animations.map(a => M0.animations.push({ ...a, tracks: a.tracks.map(t => ({ ...t, node: nodes[t.node] })) }) - 1); M0.warnings.push(...from.warnings); this.change({ items: true, materials: true, pictures: pics.some(p => p != null) }); return { node: group, nodes, meshes, materials: mats, animations };
+    });
+  }
+});
+
+Object.assign(Flat.prototype, {
+  // The list of objects again, after something came, went or changed its material. What was there already is copied across as it is.
+  restack() {
+    const was = new Map; for (const it of this.items) { let q = was.get(it.prim); if (!q) was.set(it.prim, q = new Map); q.set(it.node, it); } const { idx, u } = this, ids = new Set, fresh = [], kept = new Map;
+    const items = this.gather().map(n => { const o = was.has(n.prim) && was.get(n.prim).get(n.node); if (!o || o.n !== n.prim.pos.length / 3 || o.count !== n.count) { fresh.push(n); return n; } kept.set(o, [o.v, o.i, o.material !== n.material]); ids.add(o.object); o.material = n.material; o.clear = n.clear; o.name = n.name; return o; });
+    let id = 0; for (const it of fresh) { while (ids.has(id)) id++; it.object = id++; it.hidden = this.hides(it.node); } this.items = items; this.number(); this.room(); const redo = new Set(fresh);
+    for (const it of items) { const k = kept.get(it); if (!k) { this.join(it); this.dress(it); continue; } const [v, i, dress] = k, by = it.v - v; this.u.set(u.subarray(v * STRIDE, (v + it.n) * STRIDE), it.v * STRIDE); if (by) for (let j = 0; j < it.count; j++) this.idx[it.i + j] = idx[i + j] + by; else this.idx.set(idx.subarray(i, i + it.count), it.i); if (dress) this.dress(it); if (this.bent.has(it.prim) || it.skin !== this.model.nodes[it.node].skin) redo.add(it); }
+    this.know(); const L = this.stand(...this.last); for (const it of redo) this.place(it, this.world, L[it.node].w); for (const it of items) if (!!it.hidden !== this.hides(it.node)) { it.hidden = !it.hidden; this.join(it); } this.measure();
+  }
+});
+
+// ---- labels, pictures and bars that stand in the scene: name tags, signs, health bars. They face the camera or lie still, in pixels or in metres.
+const FACINGS = ['camera', 'upright', 'fixed'], isPicture = p => !!p && typeof p === 'object' && (p.width > 0 || p.naturalWidth > 0 || p.videoWidth > 0) && (p.height > 0 || p.naturalHeight > 0 || p.videoHeight > 0);
+const cssOf = c => { const f = v => { v = clamp(v, 0, 1); return Math.round((v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055) * 255); }; return `rgba(${f(c[0])},${f(c[1])},${f(c[2])},${clamp(c[3], 0, 1)})`; };
+const TEXT = ['text', 'font', 'fontSize', 'weight', 'align', 'colour', 'background', 'edge', 'edgeWidth', 'padding', 'corner'];
+let prints = 0; // each picture handed over counts as a new one, even the same canvas drawn on again
+const stillOf = (p, w = p.width, h = p.height) => { const c = blankCanvas(); c.width = w; c.height = h; c.getContext('2d').drawImage(p, 0, 0, w, h); return c; };
+class Sprites extends Shelf {
+  set(id, d) { if (!d || typeof d !== 'object') throw unsure('Say what to show: text, an image or a bar.'); const was = this.items.get(id), it = this.read(d, null); if (was) it.card = was.card; this.items.set(id, it); this.touch(); return this; }
+  read(d, was) {
+    const it = { text: null, image: null, bar: null, font: 'system-ui, sans-serif', fontSize: 16, weight: 600, align: 'centre', colour: [1, 1, 1, 1], background: null, edge: null, edgeWidth: 2, padding: 0, corner: 0, nearest: false, node: null, position: [0, 0, 0], rotation: [0, 0, 0, 1], size: null, units: 'pixels', facing: 'camera', anchor: [.5, .5], offset: [0, 0], opacity: 1, depth: 'test', dim: .25, visible: true, card: null, print: 0, ...was }, given = k => d[k] !== undefined;
+    const kinds = ['text', 'image', 'bar'].filter(k => given(k) && d[k] != null); if (kinds.length > 1) throw unsure('A sprite shows one thing: text, an image or a bar.'); if (kinds.length) it.text = it.image = it.bar = null;
+    if (kinds[0] === 'text') it.text = String(d.text); if (kinds[0] === 'image') { if (!isPicture(d.image)) throw unsure('image must be a picture that has already loaded: an image, a canvas, an ImageBitmap, or { width, height, data }.'); if (d.image.data && d.image.data.length !== d.image.width * d.image.height * 4) throw unsure('The image has the wrong number of dots.'); it.image = d.image.close ? stillOf(d.image) : d.image; it.print = ++prints; }
+    if (kinds[0] === 'bar') { const b = { ...(was && was.bar), ...d.bar }; it.bar = { value: share01(b.value ?? 1, 'value'), colour: inkOf(b.colour || [.1, .8, .2, 1]), back: inkOf(b.back || [0, 0, 0, .6], 'back') }; } if (it.text == null && !it.image && !it.bar) throw unsure('Say what to show: text, an image or a bar.');
+    for (const k of ['font', 'weight']) if (given(k)) it[k] = String(d[k]); for (const k of ['fontSize', 'edgeWidth']) if (given(k)) it[k] = pixels(d[k], k === 'fontSize' ? 16 : 2, k); for (const k of ['padding', 'corner']) if (given(k)) { if (!(d[k] >= 0 && d[k] < 1e4)) throw unsure(`${k} is in pixels, 0 or more.`); it[k] = d[k]; }
+    if (given('align')) it.align = oneOf(d.align, ['left', 'centre', 'right'], 'align'); if (given('colour')) it.colour = inkOf(d.colour || [1, 1, 1, 1]); for (const k of ['background', 'edge']) if (given(k)) it[k] = d[k] ? inkOf(d[k], k) : null;
+    if (given('node')) { if (d.node != null && typeof d.node !== 'string' && !Number.isInteger(d.node)) throw unsure('node is a number or a name.'); it.node = d.node; } for (const [k, n] of [['position', 3], ['rotation', 4], ['anchor', 2], ['offset', 2]]) if (given(k)) it[k] = [...numbers(d[k], k, n, 1)];
+    if (given('size')) { const s = d.size; if (s != null && !(typeof s === 'number' ? s > 0 && s < 1e6 : s.length === 2 && s[0] > 0 && s[1] > 0)) throw unsure('size is a height, or [width, height], above 0.'); it.size = s == null || typeof s === 'number' ? s ?? null : [...s]; }
+    if (given('units')) it.units = oneOf(d.units, ['pixels', 'world'], 'units'); if (given('facing')) it.facing = oneOf(d.facing, FACINGS, 'facing'); if (given('depth')) it.depth = oneOf(d.depth, DEPTHS, 'depth'); if (given('dim')) it.dim = share01(d.dim, 'dim'); if (given('opacity')) it.opacity = share01(d.opacity, 'opacity'); for (const k of ['nearest', 'visible']) if (given(k)) it[k] = !!d[k]; return it;
+  }
+  // the nodes they hung from have gone, so they go too
+  forget(gone, names) { for (const [id, it] of [...this.items]) if (it.node != null && (gone.has(it.node) || names.has(it.node))) this.remove(id); }
+}
+
+// Words on a canvas of their own, k dots to a pixel.
+function writeText(it, k, most) {
+  const c = blankCanvas(), x = c.getContext('2d'), lines = it.text.split('\n'), rim = it.edge ? it.edgeWidth : 0, face = s => `${it.weight} ${it.fontSize * s}px ${it.font}`; x.font = face(1); const wide = Math.max(1, ...lines.map(l => x.measureText(l).width)), step = it.fontSize * 1.25, W = wide + 2 * (it.padding + rim), H = lines.length * step + 2 * (it.padding + rim), s = Math.min(k, most / W, most / H);
+  c.width = Math.max(1, Math.ceil(W * s)); c.height = Math.max(1, Math.ceil(H * s)); if (it.background) { x.fillStyle = cssOf(it.background); const r = Math.min(it.corner * s, c.width / 2, c.height / 2); if (r && x.roundRect) { x.beginPath(); x.roundRect(0, 0, c.width, c.height, r); x.fill(); } else x.fillRect(0, 0, c.width, c.height); }
+  x.font = face(s); x.textBaseline = 'middle'; x.lineJoin = 'round'; x.textAlign = it.align === 'centre' ? 'center' : it.align; const at = it.align === 'left' ? (it.padding + rim) * s : it.align === 'right' ? c.width - (it.padding + rim) * s : c.width / 2; lines.forEach((l, i) => { const y = (it.padding + rim + (i + .5) * step) * s; if (rim) { x.strokeStyle = cssOf(it.edge); x.lineWidth = rim * 2 * s; x.strokeText(l, at, y); } x.fillStyle = cssOf(it.colour); x.fillText(l, at, y); }); return { canvas: c, w: c.width / s, h: c.height / s };
+}
+
+Object.assign(Engine.prototype, {
+  // the sprite's picture on the card, made again only when what it shows has changed
+  spriteOnCard(it, dot) {
+    const { g, gl } = this, soft = it.units === 'world' || Array.isArray(it.size) || it.size || it.facing !== 'camera', k = soft ? Math.max(dot, 64 / it.fontSize) : dot, key = it.text != null ? JSON.stringify([k, ...TEXT.map(n => it[n])]) : `picture ${it.print} ${it.nearest}`; let q = it.card; if (q && q.g === g && q.key === key && q.of === (it.image || null)) return q;
+    let src, w, h, W, H; if (it.text != null) { const t = writeText(it, k, Math.min(4096, g.max)); src = t.canvas; w = src.width; h = src.height; W = t.w; H = t.h; } else { const p = it.image; W = w = p.videoWidth || p.naturalWidth || p.width; H = h = p.videoHeight || p.naturalHeight || p.height; if (w > g.max || h > g.max) throw new FuseError('too-big', `A sprite's picture can be ${g.max} dots across at most here.`); src = p; if (!p.data || p.close) { src = stillOf(p, w, h); } } // through a canvas, as bitmaps differ in whether alpha is already multiplied in
+    const lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (!q || q.g !== g || q.w !== w || q.h !== h || q.nearest !== it.nearest) { if (q && q.g === g) g.free(...q.held); const t = g.tex2(w, h, gl.RGBA8, 0, 0, null, it.nearest ? gl.NEAREST : gl.LINEAR, lv); q = it.card = { g, t, w, h, nearest: it.nearest, held: [t] }; }
+    gl.bindTexture(gl.TEXTURE_2D, q.t); this.plainDots(); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); try { if (src.data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, ArrayBuffer.isView(src.data) ? src.data : Uint8Array.from(src.data)); else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src); } finally { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); } if (lv > 1) gl.generateMipmap(gl.TEXTURE_2D); return Object.assign(q, { key, of: it.image || null, W, H });
+  },
+  // Where a sprite is: one corner and its two sides in the world, or null when it is not to be seen.
+  spriteAt(E, it, W0, H0) {
+    const { flat } = this, { cam } = E; let B = null; if (it.node != null) { const N = flat.model.nodes, i = typeof it.node === 'number' ? it.node : N.findIndex(n => n.name === it.node); if (!N[i] || N[i].gone || flat.hides(i)) return null; B = flat.world[i]; } const at = B ? M.point(B, it.position) : it.position, k = this.metresAt(E, at); if (it.facing === 'camera' && !cam.flat && k.z <= 0) return null;
+    const s = it.size, h = s == null ? it.units === 'world' ? .25 : H0 : Array.isArray(s) ? s[1] : s, w = Array.isArray(s) ? s[0] : h * W0 / H0, u = it.units === 'pixels' ? k.size : 1; let X = cam.m.slice(0, 3), Y = cam.m.slice(4, 7), full = 1; if (it.facing === 'upright') { const to = cam.flat ? V.mul(cam.fwd, -1) : V.sub(cam.eye, at), x = V.cross([0, 1, 0], to); X = V.len(x) > 1e-9 ? V.norm(x) : X; Y = [0, 1, 0]; } else if (it.facing === 'fixed') { const R = M.trs([0, 0, 0], it.rotation.map(v => v / (Math.hypot(...it.rotation) || 1)), [1, 1, 1]), m = B ? M.mul(B, R) : R; X = m.slice(0, 3); Y = m.slice(4, 7); if (it.units === 'pixels') { X = V.norm(X); Y = V.norm(Y); } full = 0; }
+    X = V.mul(X, w * u); Y = V.mul(Y, h * u); const o = it.offset, by = V.add(V.mul(cam.m.slice(0, 3), o[0] * k.size), V.mul(cam.m.slice(4, 7), o[1] * k.size)); return { corner: V.add(V.sub(V.sub(at, V.mul(X, it.anchor[0])), V.mul(Y, it.anchor[1])), by), X, Y, z: k.z, crisp: !!full && it.facing === 'camera' && it.units === 'pixels' && s == null && it.text != null, w, h };
+  },
+  drawSprites(E, list) {
+    const { g, gl } = this, P = E.VP, spot = (p, w) => [0, 1, 2, 3].map(i => P[i] * p[0] + P[4 + i] * p[1] + P[8 + i] * p[2] + P[12 + i] * w), q0 = []; for (const it of list) { let pic = null; if (!it.bar) try { pic = this.spriteOnCard(it, E.dot); } catch (e) { if (gl.isContextLost()) throw e; it.visible = false; this.emit('error', e instanceof FuseError ? e : unsure('A sprite was left out, as its picture could not be read. One from another website must be served with permission to use it.')); continue; } const at = this.spriteAt(E, it, pic ? pic.W : 60, pic ? pic.H : 6); if (at) q0.push({ it, pic, at }); } q0.sort((a, b) => b.at.z - a.at.z); const q = g.use('sprite');
+    for (const { it, pic, at } of q0) {
+      const C = spot(at.corner, 1), X = spot(at.X, 0), Y = spot(at.Y, 0); if (at.crisp) { const [w, h] = [C[3] * 2 / E.w, C[3] * 2 / E.h]; C[0] = Math.round((C[0] / C[3] + 1) / 2 * E.w) * w - C[3]; C[1] = Math.round((C[1] / C[3] + 1) / 2 * E.h) * h - C[3]; X[0] = pic.w * w; Y[1] = pic.h * h; } // letters fall on whole dots
+      for (const [f, k] of this.goes(it)) { this.compare(f); g.set(q, { uAt: C, uX: X, uY: Y, uNear: it.depth === 'always' ? 0 : E.cam.flat ? 2e-4 : 2e-3, uC: pic && pic.t, uBar: !!it.bar, uFill: it.bar ? it.bar.value : 0, uBack: it.bar ? it.bar.back : [0, 0, 0, 0], uCol: it.bar ? it.bar.colour : it.image ? it.colour : [1, 1, 1, 1], uFade: it.opacity * k }); gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+    }
+  },
+  // The sprites alone (with the particles, for Rendered) at the size of a finished picture, for render(): bottom row first, alpha multiplied in. Done in squares, so a big picture needs no big layer.
+  spritesFor(s, w, h, all, motes) {
+    const { camera } = s; if (!all.length && !motes.length || ['equirect', 'fisheye'].includes(camera.projection)) return null; const { gl } = this, c = this.canvas, S = 1024, cam = this.view(camera, w, h, null), E = this.eyeFor(cam, w, h, c.clientHeight ? h / c.clientHeight : 1, 1, 1, camera), out = new Uint8Array(w * h * 4); let L = null; try {
+      for (let y = 0; y < h; y += S) for (let x = 0; x < w; x += S) { const tw = Math.min(S, w - x), th = Math.min(S, h - y), P = [...E.VP]; for (let i = 0; i < 4; i++) { const v = i * 4; P[v] = P[v] * w / tw + P[v + 3] * ((w - 2 * x) / tw - 1); P[v + 1] = P[v + 1] * h / th + P[v + 3] * ((h - 2 * y) / th - 1); }
+        L = this.layerFor(tw, th, L); L.shape = ''; this.fillLayer(L, { ...E, VP: P, w: tw, h: th }, all, [], 'once', motes, s); const d = new Uint8Array(tw * th * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, L.out); gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, d); for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * w + x) * 4); }
+    } finally { this.dropLayer(L); } return out;
+  },
+  layOver(px, top, raw) { if (top) for (let i = 0; i < px.length; i += 4) { const a = top[i + 3] / 255; if (a || top[i] || top[i + 1] || top[i + 2]) for (let k = 0; k < 4; k++) { const v = top[i + k] / 255; px[i + k] = (k < 3 && raw ? a ? lin(Math.min(1, v / a)) * a : lin(v) : v) + px[i + k] * (1 - a); } } return px; }
+});
+
+// ---- particles: fire, smoke, sparks, dust, rain and snow. Only a particle's start is worked out here. Where it is now follows from its start and the time, on the card, so thousands cost next to nothing,
+// any moment can be gone to at once, and the same seed and the same times always give the same picture.
+const EACH = 512, SPARE = 1e5; // particles in a row of the table, and the most one emitter holds unless told otherwise
+const MOTES = {
+  fire: { rate: 70, life: [.5, 1.1], speed: [.5, 1.3], angle: .28, radius: .16, gravity: [0, 1.4, 0], drag: .9, size: [.18, .34, .2, .06], vary: .5, colour: [[6, 2.6, .6, 0], [5, 1.5, .25, .4], [2.4, .4, .05, .3], [.3, .03, .01, 0]], blend: 'add', wander: .05, soft: .15 },
+  smoke: { rate: 16, life: [2.4, 4.4], speed: [.35, .7], angle: .3, radius: .12, gravity: [0, .12, 0], drag: .3, size: [.2, .7, 1.2], vary: .4, colour: [[.22, .22, .23, 0], [.25, .25, .26, .3], [.32, .32, .33, .16], [.4, .4, .4, 0]], spin: .5, wander: .12, soft: .35 },
+  sparks: { rate: 45, life: [.4, 1], speed: [2, 4.5], angle: .6, gravity: -9.8, drag: .5, size: [.03, .015], vary: .5, colour: [[12, 7, 2.5, 1], [8, 2.6, .4, 1], [3, .5, .05, 0]], blend: 'add', stretch: .03, soft: 0 },
+  dust: { shape: 'box', box: [6, 2.5, 6], rate: 40, life: [5, 9], speed: [.01, .06], angle: Math.PI, size: .018, vary: .6, colour: [[1, .95, .85, 0], [1, .95, .85, .55], [1, .95, .85, .55], [1, .95, .85, 0]], wander: .18, soft: .05, warm: true },
+  rain: { shape: 'box', box: [10, 0, 10], position: [0, 6, 0], rotation: [1, 0, 0, 0], rate: 1200, life: .75, speed: [8, 9.5], angle: .02, size: .014, vary: .4, colour: [.65, .75, .9, .4], stretch: .035, soft: 0, warm: true },
+  snow: { shape: 'box', box: [10, 0, 10], position: [0, 6, 0], rotation: [1, 0, 0, 0], rate: 160, life: [6, 8], speed: [.8, 1.1], angle: .15, size: .05, vary: .5, colour: [[1, 1, 1, 0], [1, 1, 1, .9], [1, 1, 1, .9], [1, 1, 1, .9], [1, 1, 1, 0]], wander: .3, soft: .05, warm: true }
+};
+// a number from 0 to 1 that depends on nothing but these four: whole numbers only, so it is the same on every machine
+const chance = (seed, stream, n, k) => { let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b); for (const v of [stream, n, k]) { h ^= Math.imul(v | 0, 0xcc9e2d51); h = Math.imul(h << 13 | h >>> 19, 5) + 0xe6546b64 | 0; h ^= h >>> 16; h = Math.imul(h, 0xc2b2ae35); } h ^= h >>> 13; h = Math.imul(h, 0x27d4eb2f); return ((h ^ h >>> 15) >>> 0) / 4294967296; };
+const nameSeed = id => { let h = 7; for (const c of String(id)) h = Math.imul(h, 31) + c.charCodeAt(0) | 0; return h; };
+const spanOf = (v, what, least) => { const p = typeof v === 'number' ? [v, v] : [...numbers(v, what, 2, 1)]; if (!(p[0] >= least && p[1] >= p[0])) throw unsure(`${what} is a number, or [least, most], from ${least} up.`); return p; };
+
+class Particles extends Shelf {
+  // hold: runs a change now, or after the picture that is being drawn. where: the matrix an emitter stands at, or null when its node is hidden or gone
+  constructor(changed, hold = f => f(), where = it => M.trs(it.position, it.rotation, [1, 1, 1])) { super(changed); this.hold = hold; this.where = where; this.clock = 0; }
+  get time() { return this.clock; }
+  get presets() { return Object.keys(MOTES); }
+  set(id, d) { if (!d || typeof d !== 'object') throw unsure('Say what kind of particles: a preset, or a rate, a life and so on.'); if (this.items.has(id)) this.shelve(id); const it = this.read(d, null, id); this.items.set(id, it); this.begin(it, this.clock); this.advance(it, this.clock); this.touch(); return this; }
+  // the card's things belong to the run, which every version of an emitter shares
+  shelve(id) { const r = this.items.get(id).run; if (r.card) this.old.push(r.card); r.card = null; }
+  read(d, was, id) {
+    let from = d; if (d.preset != null) { oneOf(d.preset, Object.keys(MOTES), 'preset'); from = { ...MOTES[d.preset], ...d }; }
+    const it = { node: null, position: [0, 0, 0], rotation: [0, 0, 0, 1], space: 'world', shape: 'cone', angle: .3, radius: 0, box: [1, 1, 1], rate: 0, bursts: [], duration: Infinity, max: SPARE, life: [1, 1], speed: [1, 1], gravity: [0, 0, 0], wind: [0, 0, 0], drag: 0, wander: 0, size: [.1], vary: 0, spin: 0, stretch: 0, colour: [[1, 1, 1, 1]], image: null, print: 0, blend: 'blend', soft: .1, sort: null, seed: nameSeed(id), warm: false, visible: true, run: null, ...was }, given = k => from[k] !== undefined, old = was ? was.rate : 0;
+    if (given('node')) { if (d.node != null && typeof d.node !== 'string' && !Number.isInteger(d.node)) throw unsure('node is a number or a name.'); it.node = from.node; } for (const [k, n] of [['position', 3], ['rotation', 4], ['wind', 3]]) if (given(k)) it[k] = [...numbers(from[k], k, n, 1)]; if (given('box')) it.box = [...numbers(from.box, 'box', 3, 1)].map(Math.abs); { const l = Math.hypot(...it.rotation); if (!l) throw unsure('rotation must be a quaternion: x, y, z, w.'); it.rotation = it.rotation.map(v => v / l); }
+    if (given('gravity')) it.gravity = typeof from.gravity === 'number' ? [0, ...numbers([from.gravity], 'gravity', 1), 0] : [...numbers(from.gravity, 'gravity', 3, 1)]; if (given('space')) it.space = oneOf(from.space, ['world', 'local'], 'space'); if (given('shape')) it.shape = oneOf(from.shape, ['cone', 'sphere', 'box'], 'shape'); if (given('blend')) it.blend = oneOf(from.blend, ['blend', 'add'], 'blend');
+    for (const [k, most] of [['angle', Math.PI], ['radius', 1e6], ['rate', 1e6], ['drag', 1e4], ['wander', 1e6], ['spin', 1e4], ['stretch', 1e3], ['soft', 1e6], ['vary', 1], ['duration', Infinity]]) if (given(k)) { if (!(from[k] >= 0 && from[k] <= most)) throw unsure(`${k} is a number from 0${most < 1e3 ? ' to ' + +most.toFixed(3) : ' up'}.`); it[k] = +from[k]; }
+    if (given('max')) { if (!(from.max >= 1 && from.max <= 1e6)) throw unsure('max is how many there may be at once, from 1 to a million.'); it.max = Math.floor(from.max); } if (given('life')) { it.life = spanOf(from.life, 'life', 0); if (!(it.life[0] > 0 && it.life[1] < 1e5)) throw unsure('life is in seconds, above 0.'); } if (given('speed')) it.speed = spanOf(from.speed, 'speed', 0);
+    if (given('size')) { it.size = typeof from.size === 'number' ? [from.size] : [...from.size]; numbers(it.size, 'size', 1); if (!it.size.length || it.size.length > 8 || it.size.some(v => v < 0)) throw unsure('size is a number of metres, or up to eight of them, spread over a life.'); }
+    if (given('colour')) { const c = from.colour; it.colour = c && c.length && typeof c[0] === 'object' ? Array.from(c, q => inkOf(q)) : [inkOf(c)]; if (it.colour.length > 8) throw unsure('colour is one colour, or up to eight, spread over a life.'); }
+    if (given('bursts')) it.bursts = Array.from(from.bursts || [], b => { if (!b || !(b.count >= 1 && b.count <= 1e6) || !((b.time ?? 0) >= 0) || b.every != null && !(b.every > 0)) throw unsure('Each of bursts is { time, count, every }: seconds from the start, how many, and how often after that.'); return { time: b.time ?? 0, count: Math.floor(b.count), every: b.every || 0 }; });
+    if (given('image')) { const p = from.image; if (p != null && !isPicture(p)) throw unsure('image must be a picture that has already loaded: an image, a canvas, an ImageBitmap, or { width, height, data }.'); if (p && p.data && p.data.length !== p.width * p.height * 4) throw unsure('The image has the wrong number of dots.'); it.image = p ? p.close ? stillOf(p) : p : null; it.print = ++prints; }
+    if (given('seed')) { if (!Number.isInteger(from.seed)) throw unsure('seed is a whole number.'); it.seed = from.seed; } if (given('sort')) it.sort = from.sort == null ? null : !!from.sort; for (const k of ['warm', 'visible']) if (given(k)) it[k] = !!from[k];
+    if (was) { const r = it.run; if (it.rate !== old) { r.from = this.clock + (old > 0 && it.rate > 0 ? Math.max(0, r.from + r.k / old - this.clock) * old / it.rate : 0); r.k = 0; r.stream++; } /* the wait for the next one is stretched, not begun again */ if (given('bursts')) r.b = it.bursts.map(b => b.every ? Math.max(0, Math.ceil((this.clock - r.at - b.time) / b.every)) : r.at + b.time < this.clock ? 1 : 0); } return it;
+  }
+  // Start an emitter at a moment, with nothing in the air yet.
+  begin(it, at) { const card = it.run && it.run.card, early = it.warm ? it.life[1] : 0; it.run = { at, from: at - early, base: at - early, t: null, k: 0, stream: 0, hand: 0, b: it.bursts.map(() => 0), cap: 0, head: 0, tail: 0, sent: 0, data: null, place: null, order: null, card }; }
+  // Go on by some seconds, or to a moment. Going to before an emitter was added takes it to have begun at 0, so a film can be drawn from the start.
+  step(seconds) { if (!(seconds >= 0 && seconds < 1e9)) throw unsure('step() takes the seconds since the last one, 0 or more. To go back, use seek().'); this.hold(() => { this.clock += seconds; for (const it of this.items.values()) this.advance(it, this.clock); if (this.items.size) this.touch(); }); return this; }
+  seek(time) { if (!Number.isFinite(time)) throw unsure('seek() takes a time in seconds.'); this.hold(() => { this.clock = time; for (const it of this.items.values()) { this.begin(it, it.run.at <= time ? it.run.at : Math.min(0, time)); this.advance(it, time); } if (this.items.size) this.touch(); }); return this; }
+  // some more at once, now
+  burst(id, count = 20) { if (!this.items.has(id)) throw unsure(`There are no particles called ${id}: set() them first.`); if (!(count >= 1 && count <= 1e6)) throw unsure('burst() takes how many, 1 or more.'); this.hold(() => { const it = this.items.get(id); if (!it) return; const m = this.where(it), r = it.run; if (!m) return; for (let i = 0; i < Math.floor(count); i++) this.start(it, this.clock, 7919, r.hand++, m); this.touch(); }); return this; }
+  update(id, d) { const it = this.items.get(id); if (it) this.hold(() => this.advance(it, this.clock)); return super.update(id, d); }
+  // how many are in the air
+  count(id) { const n = it => { const r = it.run; let c = 0; for (let i = r.tail; i < r.head; i++) { const o = i % r.cap * 12, t = this.clock - r.base - r.data[o + 3]; if (t >= 0 && t < r.data[o + 7]) c++; } return c; }; if (id === undefined) return [...this.items.values()].reduce((s, it) => s + n(it), 0); return this.items.has(id) ? n(this.items.get(id)) : 0; }
+  // where each of them is now, three numbers for each, in the world (or the emitter's own space when that is local). For games that want to know, and for tests
+  positions(id) { const it = this.items.get(id); if (!it) return new Float32Array(0); const r = it.run, out = [], p = [0, 0, 0]; for (let i = r.tail; i < r.head; i++) if (this.spot(it, i % r.cap, this.clock, p)) out.push(...p); return Float32Array.from(out); }
+  forget(gone, names) { for (const [id, it] of [...this.items]) if (it.node != null && (gone.has(it.node) || names.has(it.node))) this.remove(id); }
+  shown() { return [...this.items.values()].filter(it => it.visible && it.run.head > it.run.tail); }
+
+  // Every particle that set off up to now. Its moment and its numbers come from how many went before it, not from how long the steps are.
+  advance(it, to) {
+    const r = it.run, m = this.where(it), long = it.life[1], first = to - long, due = [], from = r.t; if (to - r.base > 1000) this.rebase(r, to); if (from !== null && to < from) return;
+    if (it.rate > 0) { const end = Math.min(to, r.at + it.duration); if (r.from + r.k / it.rate < first) r.k = Math.ceil((first - r.from) * it.rate); for (let t; (t = r.from + r.k / it.rate) <= end; r.k++) if (t >= first) due.push([t, r.stream, r.k]); }
+    it.bursts.forEach((b, j) => { if (b.every && r.at + b.time + r.b[j] * b.every < first) r.b[j] = Math.ceil((first - r.at - b.time) / b.every); for (let t; (t = r.at + b.time + r.b[j] * b.every) <= to && (b.every || !r.b[j]) && t <= r.at + it.duration; r.b[j]++) if (t >= first) for (let c = 0; c < b.count; c++) due.push([t, 1000 + j, r.b[j] * b.count + c]); }); if (it.bursts.length) due.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const was = r.place; r.t = to; r.place = m; if (m && due.length) { const goes = was && from !== null && to > from && it.space === 'world' && [12, 13, 14].some(k => was[k] !== m[k]); for (const [t, stream, k] of due) { let at = m; if (goes && t > from) { const f = (t - from) / (to - from); at = [...m]; for (const q of [12, 13, 14]) at[q] = was[q] + (m[q] - was[q]) * f; } this.start(it, t, stream, k, at); } } // one that follows a node leaves an even trail
+    while (r.tail < r.head) { const o = r.tail % r.cap * 12; if (r.base + r.data[o + 3] + r.data[o + 7] > to) break; r.tail++; }
+  }
+  // times are kept from a moment not long ago, as the card's numbers are only good to seven figures
+  rebase(r, to) { const by = to - r.base; for (let i = r.tail; i < r.head; i++) r.data[i % r.cap * 12 + 3] -= by; r.base = to; r.sent = r.tail; }
+  start(it, time, stream, n, m) {
+    const r = it.run, R = k => chance(it.seed, stream, n, k); let p = [0, 0, 0], d; if (r.head - r.tail >= r.cap) this.grow(it, r);
+    const up = 1 - R(0) * (1 - Math.cos(it.angle)), side = Math.sqrt(Math.max(0, 1 - up * up)), turn = R(1) * 2 * Math.PI; d = [side * Math.cos(turn), up, side * Math.sin(turn)];
+    if (it.shape === 'box') p = [0, 1, 2].map(k => (R(2 + k) - .5) * it.box[k]); else if (it.shape === 'sphere') { const y = 1 - 2 * R(2), s = Math.sqrt(Math.max(0, 1 - y * y)), a = R(3) * 2 * Math.PI, q = it.radius * Math.cbrt(R(4)); d = [s * Math.cos(a), y, s * Math.sin(a)]; p = d.map(v => v * q); } else if (it.radius) { const q = it.radius * Math.sqrt(R(2)), a = R(3) * 2 * Math.PI; p = [q * Math.cos(a), 0, q * Math.sin(a)]; }
+    if (it.space === 'world') { p = M.point(m, p); d = V.norm([0, 1, 2].map(k => m[k] * d[0] + m[4 + k] * d[1] + m[8 + k] * d[2])); } const v = it.speed[0] + (it.speed[1] - it.speed[0]) * R(5), D = r.data, o = r.head++ % r.cap * 12; for (let k = 0; k < 3; k++) { D[o + k] = p[k]; D[o + 4 + k] = d[k] * v; D[o + 8 + k] = R(7 + k); } D[o + 3] = time - r.base; D[o + 7] = it.life[0] + (it.life[1] - it.life[0]) * R(6); D[o + 11] = R(10);
+  }
+  // twice the room, or, at the most there may be, the oldest makes way
+  grow(it, r) { if (r.cap >= it.max) { r.tail++; return; } const cap = Math.min(it.max, Math.max(64, r.cap * 2, Math.ceil(it.rate * it.life[1] * 1.1) + 16)), D = new Float32Array(cap * 12), n = r.head - r.tail; for (let i = 0; i < n; i++) { const o = (r.tail + i) % r.cap * 12; D.set(r.data.subarray(o, o + 12), i * 12); } r.data = D; r.cap = cap; r.tail = 0; r.head = n; r.sent = 0; }
+  // the same sum as on the card: where one is, or false when it has not set off or is done
+  spot(it, i, time, out) {
+    const r = it.run, D = r.data, o = i * 12, t = time - r.base - D[o + 3]; if (t < 0 || t >= D[o + 7]) return false; const k = it.drag, f = k < 1e-3 ? t : (1 - Math.exp(-k * t)) / k, h = k < 1e-3 ? t * t / 2 : (t - f) / k; for (let j = 0; j < 3; j++) out[j] = D[o + j] + D[o + 4 + j] * f + (it.gravity[j] + k * it.wind[j]) * h;
+    if (it.wander) { const a = D[o + 10] * 2 * Math.PI, b = D[o + 11] * 2 * Math.PI, s = 2.1 * t; out[0] += it.wander * (Math.sin(a + s * (.7 + .6 * D[o + 11])) - Math.sin(a)); out[2] += it.wander * (Math.sin(b + s * (.7 + .6 * D[o + 10])) - Math.sin(b)); } return true;
+  }
+}
+
+Object.assign(Engine.prototype, {
+  moteAt(it) { let B = null; if (it.node != null) { const { flat } = this; if (!flat) return null; const N = flat.model.nodes, i = typeof it.node === 'number' ? it.node : N.findIndex(n => n.name === it.node); if (!N[i] || N[i].gone || flat.hides(i)) return null; B = flat.world[i]; } const m = M.trs(it.position, it.rotation, [1, 1, 1]); return B ? M.mul(B, m) : m; },
+  motesFor(s) { return s.motes || this.particles.shown(); },
+  // programs a mode will need besides its own
+  moreFor(mode) { const out = [], k = this.lookFor({ options: this.options }), dots = this.particles.shown().length; if (dots) out.push('mote'); if (k) { out.push(...(mode === 'rendered' ? ['grade', 'join2'] : ['join2'])); if (k.bloom > 0) out.push('glow'); } else if (dots) out.push('join2'); return out; },
+  // Particles over a picture in linear light: into a target of their own, with the depth the model left behind.
+  drawMotes(F, s, cam, VP, list, soft) {
+    const { g, gl } = this, { w, h } = F; if (!F.moteT) { F.moteT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.moteF = g.fbo([F.moteT], F.ms ? null : F.d); } gl.bindFramebuffer(gl.FRAMEBUFFER, F.ms ? F.draw : F.moteF); gl.viewport(0, 0, w, h); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+    this.over(); this.putMotes(cam, VP, list, { uInk: false, uClear: !s.back[3], uGeo: soft ? F.geoT : null }, soft); gl.depthMask(true); gl.disable(gl.BLEND); if (F.ms) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.draw); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, F.moteF); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST); } return F.moteT;
+  },
+  // Particles on the layer over a traced picture, which has no depth of its own: the tone curve goes on here, and edges are not soft.
+  layMotes(E, list, s) { const { gl } = this, o = s.options; gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); this.over(); this.putMotes(E.cam, E.VP, list, { uInk: true, uClear: s.back ? !s.back[3] : false, uExp: 2 ** o.exposure, uView: viewNo(o.view) }, false); },
+  putMotes(cam, VP, list, vals, soft) {
+    const { g, gl } = this, clock = this.particles.clock, all = []; for (const it of list) { const m = it.space === 'local' ? this.moteAt(it) : M.id(); if (!m) continue; const c = it.space === 'local' ? m : it.run.place || M.id(); all.push({ it, m, z: V.dot(V.sub([c[12], c[13], c[14]], cam.eye), cam.fwd) }); } all.sort((a, b) => b.z - a.z); if (!all.length) return; const cards = all.map(({ it }) => this.moteOnCard(it)), q = g.use('mote');
+    g.set(q, { ...vals, uVP: VP, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uX: cam.m.slice(0, 3), uY: cam.m.slice(4, 7) });
+    all.forEach(({ it, m }, i) => {
+      const r = it.run, card = cards[i], n = r.head - r.tail, sort = it.sort ?? it.blend === 'blend'; let pull = [0, 1, 2].map(k => it.gravity[k] + it.drag * it.wind[k]); if (it.space === 'local') { const l = [0, 4, 8].map(c => m[c] ** 2 + m[c + 1] ** 2 + m[c + 2] ** 2 || 1); pull = [0, 4, 8].map((c, k) => (m[c] * pull[0] + m[c + 1] * pull[1] + m[c + 2] * pull[2]) / l[k]); } // it falls down in the world, however the emitter is turned
+      if (sort) this.sortMotes(it, m, cam, card, clock, pull); const cols = new Float32Array(32), sizes = new Float32Array(8); it.colour.forEach((c, k) => cols.set(c, k * 4)); sizes.set(it.size);
+      g.set(q, { uD: card.t, uAt: m, uPull: pull, uNow: clock - r.base, uDrag: it.drag, uStretch: it.stretch, uSpin: it.spin, uWander: it.wander, uVary: it.vary, uFirst: r.tail % r.cap, uCap: r.cap, uSorted: sort, uCols: cols, uColN: it.colour.length, uSizes: sizes, uSizeN: it.size.length, uC: card.pic, uPic: !!card.pic, uAdd: it.blend === 'add', uSoft: soft ? it.soft : 0 }); gl.bindVertexArray(sort ? card.vao : g.vao); if (!sort) gl.vertexAttribI4ui(7, 0, 0, 0, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }); gl.bindVertexArray(null);
+  },
+  // the far ones first: put in order by distance, in a thousand steps, which is plenty for things this soft
+  sortMotes(it, m, cam, card, clock, pull) {
+    const { gl } = this, r = it.run, n = r.head - r.tail, key = `${clock} ${r.head} ${r.tail} ${cam.eye} ${cam.fwd} ${it.space === 'local' ? m : ''}`; if (card.sorted === key) return; card.sorted = key; const K = 1024; if (!r.order || r.order.length < n) { r.order = new Uint32Array(r.cap); r.far = new Float32Array(r.cap); r.box = new Uint32Array(K + 1); } const { far, box, order } = r, p = [0, 0, 0], as = it.space === 'local' ? { ...it, gravity: pull, wind: [0, 0, 0] } : it, f = cam.fwd; let lo = Infinity, hi = -Infinity;
+    const X = [0, 4, 8, 12].map(c => m[c] * f[0] + m[c + 1] * f[1] + m[c + 2] * f[2]); for (let i = 0; i < n; i++) { const z = far[i] = this.particles.spot(as, (r.tail + i) % r.cap, clock, p) ? X[0] * p[0] + X[1] * p[1] + X[2] * p[2] + X[3] : NaN; if (z < lo) lo = z; if (z > hi) hi = z; }
+    const k = hi > lo ? (K - 1) / (hi - lo) : 0, at = i => far[i] === far[i] ? (hi - far[i]) * k | 0 : K - 1; box.fill(0); for (let i = 0; i < n; i++) box[at(i) + 1]++; for (let i = 0; i < K; i++) box[i + 1] += box[i]; for (let i = 0; i < n; i++) order[box[at(i)]++] = (r.tail + i) % r.cap; gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, card.b); gl.bufferData(gl.ARRAY_BUFFER, order.subarray(0, n), gl.DYNAMIC_DRAW);
+  },
+  // the table of particles, where only the rows with new ones in are sent, and the picture
+  moteOnCard(it) {
+    const { g, gl } = this, r = it.run; let c = r.card; if (!c || c.g !== g || c.cap !== r.cap) { const pic = c && c.g === g ? c.pic : null; if (c && c.g === g) g.free(c.t, c.b, c.vao); const t = g.tex2(EACH * 3, Math.ceil(r.cap / EACH), gl.RGBA32F, 0, 0, null), b = g.hold('Buffer', gl.createBuffer(), 0), vao = g.hold('VertexArray', gl.createVertexArray(), 0); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(7); gl.vertexAttribIPointer(7, 1, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(7, 1); gl.bindVertexArray(null); c = r.card = { g, cap: r.cap, t, b, vao, pic, print: pic ? c.print : 0, held: [] }; r.sent = r.tail; }
+    const from = Math.max(r.sent, r.tail); if (from < r.head) { this.plainDots(); gl.bindTexture(gl.TEXTURE_2D, c.t); const row = (y, n) => { for (let k = y; k < y + n; k++) { const wide = Math.min(EACH, r.cap - k * EACH); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, k, wide * 3, 1, gl.RGBA, gl.FLOAT, r.data, k * EACH * 12); } }, a = from % r.cap, b = (r.head - 1) % r.cap, last = Math.floor((r.cap - 1) / EACH), A = Math.floor(a / EACH), B = Math.floor(b / EACH); if (r.head - from >= r.cap || a > b && A <= B) row(0, last + 1); else if (a <= b) row(A, B - A + 1); else { row(A, last - A + 1); row(0, B + 1); } r.sent = r.head; }
+    if (it.print !== c.print) { g.free(c.pic); c.pic = null; c.print = it.print; if (it.image) { const p = it.image, w = p.videoWidth || p.naturalWidth || p.width, h = p.videoHeight || p.naturalHeight || p.height, lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (w > g.max || h > g.max) throw new FuseError('too-big', `A particle's picture can be ${g.max} dots across at most here.`); c.pic = g.tex2(w, h, gl.SRGB8_ALPHA8, 0, 0, null, gl.LINEAR, lv); this.plainDots(); gl.bindTexture(gl.TEXTURE_2D, c.pic); if (p.data && !p.close) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, ArrayBuffer.isView(p.data) ? p.data : Uint8Array.from(p.data)); else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, stillOf(p, w, h)); if (lv > 1) gl.generateMipmap(gl.TEXTURE_2D); } }
+    c.held = [c.t, c.b, c.vao, c.pic]; return c;
   }
 });
 

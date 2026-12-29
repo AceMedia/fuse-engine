@@ -132,12 +132,25 @@ void main(){
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
  o=vec4(r*c.a,c.a); }`);
-// lines, dots and triangles laid over the scene. A line is a strip as wide as asked for, facing the camera, cut where it goes behind it.
-const OVER_VS = HEAD + `layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; uniform mat4 uVP; uniform vec2 uHalf; uniform float uKind,uWide,uNear; out vec2 vP;
-void main(){ vec4 a=uVP*vec4(aA,1.),p=a; vP=vec2(0.); if(uKind>.5){ vec4 b=uVP*vec4(aB,1.); vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; float da=a.z+a.w,db=b.z+b.w; if(da<0.&&db<0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
- if(da<0.)a=mix(a,b,da/(da-db)); else if(db<0.)b=mix(b,a,db/(db-da)); vec2 d=(b.xy/b.w-a.xy/a.w)*uHalf,t=uKind>1.5||length(d)<1e-6?vec2(1.,0.):normalize(d); p=uKind>1.5||c.x<0.?a:b; p.xy+=(uKind>1.5?c:vec2(-t.y,t.x)*c.y)*uWide/uHalf*p.w; vP=c; }
- p.z-=uNear*(p.w-p.z); gl_Position=p; }`;
-const OVER_FS = HEAD + `in vec2 vP; out vec4 o; uniform vec4 uCol; uniform float uKind; void main(){ float r=length(vP),w=fwidth(r); o=uCol*(uKind>1.5?1.-smoothstep(1.-w,1.,r):1.); }`;
+// Lines, dots and triangles laid over the scene. Kind 0: triangles, 1: a line as a strip facing the camera, 2: a dot, a ring or a square, 3: a line with round ends. Anything that goes behind the camera is cut there.
+// Places on the screen are worked out here in full (w is 1), so what the next part is given runs evenly over the screen.
+const INK = `vec4 ink(vec4 c){ c=clamp(c,0.,1.); return vec4(mix(c.rgb*12.92,1.055*pow(max(c.rgb,vec3(1e-5)),vec3(1./2.4))-.055,step(vec3(.0031308),c.rgb))*c.a,c.a); }`;
+const OVER_VS = HEAD + INK + `layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; layout(location=2) in vec4 aCa; layout(location=3) in vec4 aCb; layout(location=4) in float aS; uniform mat4 uVP; uniform vec2 uHalf; uniform vec4 uCol; uniform float uKind,uWide,uNear,uMore,uDot,uPx; uniform bool uPlain; out vec2 vP; out vec4 vC; flat out vec2 vL;
+void main(){ vec4 a=uVP*vec4(aA,1.),ca=uPlain?vec4(1.):aCa,cb=uPlain?vec4(1.):aCb; vP=vL=vec2(0.); vC=ink(ca*uCol); if(uKind<.5){ a.z-=uNear*(a.w-a.z); gl_Position=a; return; }
+ vec4 b=uKind==2.?a:uVP*vec4(aB,1.); vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; float da=a.z+a.w,db=b.z+b.w; if(da<0.&&db<0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+ if(da<0.){ float t=da/(da-db); a=mix(a,b,t); ca=mix(ca,cb,t); } else if(db<0.){ float t=db/(db-da); b=mix(b,a,t); cb=mix(cb,ca,t); }
+ vec3 A=a.xyz/a.w,B=b.xyz/b.w,p=A; if(uKind==2.){ float r=aS*.5*(uPx>0.?uPx/a.w:uDot)+uMore; vP=c*(r+1.); p.xy+=vP/uHalf; vL=vec2(r,uWide); }
+ else { vec2 d=(B.xy-A.xy)*uHalf; float l=length(d); vec2 t=l<1e-6?vec2(1.,0.):d/l,q=vec2(-t.y,t.x); if(c.x>0.){ p=B; ca=cb; } vC=ink(ca*uCol); if(uKind<2.)p.xy+=q*c.y*uWide/uHalf; else { float w=uWide+1.; p.xy+=(t*c.x+q*c.y)*w/uHalf; vP=vec2(c.x<0.?-w:l+w,c.y*w); vL=vec2(l,uWide); } }
+ p.z-=uNear*(1.-p.z); gl_Position=vec4(p,1.); }`;
+const OVER_FS = HEAD + `in vec2 vP; in vec4 vC; flat in vec2 vL; out vec4 o; uniform float uKind; uniform int uShape; void main(){ float a=1.; if(uKind==2.){ float r=length(vP); a=uShape==1?vL.y+.5-abs(r-vL.x+vL.y):vL.x+.5-(uShape==2?max(abs(vP.x),abs(vP.y)):r); } else if(uKind>2.)a=vL.y+.5-length(vec2(vP.x-clamp(vP.x,0.,vL.x),vP.y)); o=vC*clamp(a,0.,1.); }`;
+// The outline of an object: its shape alone (MASK), then how far each dot is from the nearest dot of it, along the rows and then down the columns (AROUND). Red counts all of the shape, green the part that can be seen.
+const MASK_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; void main(){ if(mt(vM,3).x==1.){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(1.); }`;
+const AROUND_FS = HEAD + INK + `in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform float uWide,uDim; uniform bool uDown; uniform vec4 uCol;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy),s=textureSize(uC,0); float K=uWide+2.; int n=int(ceil(uWide))+1; vec2 d=vec2(K); for(int i=-n;i<=n;i++){ ivec2 q=p+(uDown?ivec2(0,i):ivec2(i,0)); if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,s)))continue; vec2 t=texelFetch(uC,q,0).rg; if(uDown){ t*=K; d=min(d,sqrt(float(i*i)+t*t)); } else d=min(d,mix(vec2(K),float(abs(i))+1.-t,step(.01,t))); }
+ if(!uDown){ o=vec4(d/K,0.,1.); return; } vec2 a=clamp(uWide+1.-d,0.,1.); o=ink(uCol)*clamp(d.x,0.,1.)*max(a.y,a.x*uDim); }`;
+// a label, a picture or a bar: one corner and two sides, already placed
+const SPRITE_VS = HEAD + `uniform vec4 uAt,uX,uY; uniform float uNear; out vec2 vUv; void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1); vUv=vec2(c.x,1.-c.y); vec4 p=uAt+uX*c.x+uY*c.y; p.z-=uNear*(p.w-p.z); gl_Position=p; }`;
+const SPRITE_FS = HEAD + INK + `in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform vec4 uCol,uBack; uniform float uFill,uFade; uniform bool uBar; void main(){ o=ink(uCol); if(uBar)o=mix(ink(uBack),o,clamp((uFill-vUv.x)/max(fwidth(vUv.x),1e-6)+.5,0.,1.)); else o*=texture(uC,vUv); o*=uFade; }`;
 const COPY_FS = FULLFRAG(`uniform sampler2D uC; uniform vec4 uBox; void main(){ o=texture(uC,uBox.xy+vUv*uBox.zw); }`);
 const RESIZE_FS = FULLFRAG(`uniform sampler2D uC; uniform float uLod; void main(){ o=textureLod(uC,vUv,uLod); }`);
 const SPEC_FS = FULLFRAG(GGX + `uniform sampler2D uEnv; uniform float uRough,uTop; uniform vec2 uN;
@@ -273,3 +286,39 @@ const CLEAN_FS = FULLFRAG(`uniform sampler2D uC,uN; uniform float uCount,uK; uni
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy),z=textureSize(uC,0); vec4 c=texelFetch(uC,p,0),n=texelFetch(uN,p,0)/uCount; float nl=length(n.xyz),l=lum(c.rgb),va=0.; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)va+=(x==0?2.:1.)*(y==0?2.:1.)*texelFetch(uC,clamp(p+ivec2(x,y),ivec2(0),z-1),0).a; float sd=uK*sqrt(va/16.)+1e-5,w=1.,gz=max(abs(dFdx(n.w)),abs(dFdy(n.w))); vec4 s=c;
  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ if(x==0&&y==0)continue; ivec2 q=p+ivec2(x,y)*uStep; if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,z)))continue; vec4 d=texelFetch(uC,q,0),m=texelFetch(uN,q,0)/uCount; float k=(x==0?.375:abs(x)==1?.25:.0625)*(y==0?.375:abs(y)==1?.25:.0625)/.140625,ml=length(m.xyz),a=nl<.05||ml<.05?(abs(nl-ml)<.05?1.:0.):pow(max(0.,dot(n.xyz,m.xyz)/(nl*ml)),64.),b=exp(-abs(m.w-n.w)/(.004+gz*float(uStep)*length(vec2(x,y)))),e=exp(-abs(lum(d.rgb)-l)/sd); k*=a*b*e; s+=vec4(d.rgb*k,d.a*k*k); w+=k; } o=vec4(s.rgb/w,s.a/(w*w)); }`);
 const SHOW_FS = FULLFRAG(VIEW + `uniform sampler2D uX1,uX2; uniform bool uCaught; uniform sampler2D uS,uS2,uA,uC; uniform vec4 uCount; uniform float uClean; uniform vec4 uBack; void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 s=(texelFetch(uS,p,0)+texelFetch(uS2,p,0))/(uCount.x+uCount.y); vec3 c=s.rgb; if(uClean>0.)c=mix(c,texelFetch(uC,p,0).rgb*(texelFetch(uA,p,0).rgb/uCount.z+.05),uClean); float a=clamp(s.a,0.,1.); if(uCaught){ vec4 w=texelFetch(uX1,p,0),q=texelFetch(uX2,p,0); vec3 l=vec3(.2126,.7152,.0722); float k=dot(q.rgb,l),d=k>0.?(w.a/(uCount.x+uCount.y))*(1.-clamp(dot(w.rgb,l)/k,0.,1.)):0.; if(a>.999)c*=1.-d; a=min(a+d,1.); } if(uBack.a>.5){ c+=uBack.rgb*(1.-a); a=1.; } o=uView==4?vec4(c,a):vec4(look(c/max(a,1e-4))*a,a); }`);
+// The same finish with bloom and grading in it. These are programs of their own, so a picture that asks for neither is drawn exactly as before.
+const MORE = VIEW.replace('vec3 look(vec3 c){', 'vec3 plain(vec3 c){') + `
+uniform bool uGrade; uniform sampler2D uGlow; uniform vec3 uTone,uTint; uniform vec4 uSpot; uniform float uGlowK; float aura=0.; // a page lays pictures over each other in display colours, so a glow on a clear background needs more cover than it has light
+vec4 bloom(vec4 c){ if(uGlowK<=0.)return c; vec3 b=texture(uGlow,uSpot.xy+vUv*uSpot.zw).rgb*uGlowK; float g=min(1.,max(b.r,max(b.g,b.b))*uExp),k=1.-c.a; aura=k*(pow(g,1./2.2)-g); return vec4(c.rgb+b,c.a+k*g); }
+vec3 look(vec3 c){ if(!uGrade||uView==4)return plain(c); c=max(c,vec3(0.))*uExp*uTint; c=.18*pow(max(c,vec3(1e-6))/.18,vec3(uTone.x)); c=max(mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,uTone.y),vec3(0.)); c*=1.-uTone.z*smoothstep(.25,1.05,length((uSpot.xy+vUv*uSpot.zw)*2.-1.)*.7071); return plain(c/uExp); }
+`;
+const put1 = (s, a, b) => { if (!s.includes(a)) throw Error('A shader has changed: ' + a); return s.replace(a, () => b); };
+const JOIN2_FS = put1(put1(put1(JOIN_FS, VIEW, MORE + 'uniform sampler2D uP;'), ' c=c+(1.-c.a)*bg; vec3 r=', ' { vec4 p=texture(uP,vUv); c=p+(1.-p.a)*c; } c=bloom(c+(1.-c.a)*bg); vec3 r='), ' o=vec4(r*c.a,c.a); }', ' c.a=min(1.,c.a+aura); o=vec4(r*c.a,c.a); }'); // uP: particles, which go in front of soft corners and behind nothing
+const GRADE_FS = FULLFRAG(MORE + `uniform sampler2D uC; void main(){ vec4 c=bloom(texelFetch(uC,ivec2(gl_FragCoord.xy),0)); vec3 r=look(c.rgb/max(c.a,1e-4)); c.a=min(1.,c.a+aura); o=vec4(r*c.a,c.a); }`);
+// Spreading light. Step 0 keeps what is brighter than the threshold, 1 goes to half the size (13 looks), 2 comes back up (9 looks). After Jimenez, "Next generation post processing in Call of Duty", 2014.
+const GLOW_FS = FULLFRAG(`uniform sampler2D uC; uniform vec2 uE,uBox; uniform vec3 uCut; uniform int uStep;
+vec3 at(float x,float y){ vec3 c=texture(uC,clamp(vUv*uBox+vec2(x,y)*uE,vec2(0.),uBox-uE*.5)).rgb; if(uStep==0){ if(!(c.r>=0.&&c.g>=0.&&c.b>=0.))return vec3(0.); float l=max(c.r,max(c.g,c.b))*uCut.y,k=uCut.x*.2,s=clamp(l-uCut.x+k,0.,2.*k); s=s*s/(4.*k+1e-5); c*=max(s,l-uCut.x)/max(l,1e-5)*min(1.,uCut.z/max(l,1e-5)); } return c; }
+void main(){ if(uStep==0){ o=vec4((at(-.5,-.5)+at(.5,-.5)+at(-.5,.5)+at(.5,.5))*.25,1.); return; }
+ if(uStep==1){ vec3 c=at(0.,0.)*.125+(at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))*.125+(at(-2.,-2.)+at(2.,-2.)+at(-2.,2.)+at(2.,2.))*.03125+(at(0.,-2.)+at(-2.,0.)+at(2.,0.)+at(0.,2.))*.0625; o=vec4(c,1.); return; }
+ o=vec4((at(0.,0.)*4.+(at(-1.,0.)+at(1.,0.)+at(0.,-1.)+at(0.,1.))*2.+at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))/16.*uCut.x,1.); }`);
+// Particles. Each is three texels: where it began and when, how it set off and how long it lives, and four numbers of its own. Where it is now follows from those, so any moment can be drawn without the ones before it.
+const MOTE_VS = HEAD + `layout(location=7) in uint aI; uniform sampler2D uD; uniform mat4 uVP,uAt; uniform vec4 uEye; uniform vec3 uX,uY,uFwd,uPull; uniform float uNow,uDrag,uStretch,uSpin,uWander,uVary; uniform int uFirst,uCap,uColN,uSizeN; uniform bool uSorted; uniform vec4 uCols[8]; uniform float uSizes[8]; out vec2 vUv; out vec4 vC; out float vZ;
+void main(){ gl_Position=vec4(2.,2.,2.,1.); vUv=vec2(0.); vC=vec4(0.); vZ=0.; int i=uSorted?int(aI):(uFirst+gl_InstanceID)%uCap; ivec2 q=ivec2((i&511)*3,i>>9); vec4 a=texelFetch(uD,q,0),b=texelFetch(uD,q+ivec2(1,0),0),r=texelFetch(uD,q+ivec2(2,0),0);
+ float t=uNow-a.w; if(t<0.||t>=b.w)return; float f=uDrag<1e-3?t:(1.-exp(-uDrag*t))/uDrag,h=uDrag<1e-3?t*t*.5:(t-f)/uDrag; vec3 p=a.xyz+b.xyz*f+uPull*h,v=b.xyz*(1.-uDrag*f)+uPull*f; vec2 w=r.zw*6.2831853,s=2.1*t*(.7+.6*r.wz); p+=uWander*vec3(sin(w.x+s.x)-sin(w.x),0.,sin(w.y+s.y)-sin(w.y));
+ float l=t/b.w,k=l*float(uColN-1); int j=min(int(k),7); vC=mix(uCols[j],uCols[min(j+1,uColN-1)],k-float(j)); k=l*float(uSizeN-1); j=min(int(k),7); float z=mix(uSizes[j],uSizes[min(j+1,uSizeN-1)],k-float(j))*(1.-uVary*r.x); if(z<=0.||vC.a<=0.)return;
+ p=(uAt*vec4(p,1.)).xyz; v=mat3(uAt)*v; vZ=dot(p-uEye.xyz,uFwd); if(uEye.w>.5){ if(vZ<=0.)return; vC.a*=clamp(vZ/z-.25,0.,1.); }
+ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1); vUv=vec2(c.x,1.-c.y); c-=.5; vec2 e; if(uStretch>0.){ vec2 d=vec2(dot(v,uX),dot(v,uY)); float n=length(d); d=n<1e-6?vec2(0.,1.):d/n; e=vec2(d.y,-d.x)*c.x*z+d*c.y*(z+n*uStretch); } else { float g=uSpin!=0.?r.y*6.2831853+uSpin*(r.w*2.-1.)*t:0.; vec2 d=vec2(cos(g),sin(g)); e=z*vec2(d.x*c.x-d.y*c.y,d.y*c.x+d.x*c.y); }
+ vec4 P=uVP*vec4(p+uX*e.x+uY*e.y,1.); P.z=clamp(P.z,-P.w,P.w); gl_Position=P; }`; // the near and far edges fit the model, and particles may be outside them
+const MOTE_FS = HEAD + VIEW + `in vec2 vUv; in vec4 vC; in float vZ; out vec4 o; uniform sampler2D uC,uGeo; uniform bool uPic,uInk,uAdd,uClear; uniform float uSoft;
+void main(){ vec4 c=vC; if(uPic)c*=texture(uC,vUv); else { vec2 p=vUv*2.-1.; float d=1.-dot(p,p); if(d<=0.)discard; c.a*=d*d; }
+ if(uSoft>0.){ float g=abs(texelFetch(uGeo,ivec2(gl_FragCoord.xy),0).w),k=g-vZ; if(g>0.&&k>-.1*uSoft)c.a*=clamp(k/uSoft,0.,1.); } // further behind than that, it is seen through glass
+ vec3 l=uInk?look(c.rgb):c.rgb; l*=c.a; o=vec4(l,uAdd?(uClear?min(1.,max(l.r,max(l.g,l.b))):0.):c.a); }`;
+// Bones: a corner at rest in, the same corner bent out, in the form of the list everything is drawn from.
+const BEND_VS = HEAD + UNPACK + `layout(location=0) in vec3 aP; layout(location=1) in uint aN; layout(location=2) in vec2 aU; layout(location=3) in uint aT; layout(location=4) in uint aC; layout(location=5) in vec2 aV; layout(location=6) in uvec4 aJ; layout(location=7) in vec4 aW; uniform sampler2D uBones; uniform int uFrom,uCount,uMatNo,uObjNo; uniform float uTurned;
+out vec3 oP; flat out uint oN; out vec2 oU; flat out uint oT,oC; out vec2 oV; flat out uint oM,oO;
+uint packed(vec3 v,float s){ v/=max(abs(v.x)+abs(v.y)+abs(v.z),1e-30); vec2 e=v.xy; if(v.z<0.)e=(1.-abs(v.yx))*vec2(v.x<0.?-1.:1.,v.y<0.?-1.:1.); ivec2 q=ivec2(round(e*32767.)); return uint(q.x&65535)|uint((q.y&65534)|(s<0.?1:0))<<16; }
+void bone(int j,float w,inout vec4 a,inout vec4 b,inout vec4 c){ int i=uFrom+j; ivec2 q=ivec2(i%341*3,i/341); a+=w*texelFetch(uBones,q,0); b+=w*texelFetch(uBones,q+ivec2(1,0),0); c+=w*texelFetch(uBones,q+ivec2(2,0),0); }
+void main(){ vec4 a=vec4(0.),b=a,c=a; float s=0.; for(int i=0;i<4;i++){ int j=int(aJ[i]); if(aW[i]>0.&&j<uCount){ s+=aW[i]; bone(j+1,aW[i],a,b,c); } } if(s>0.){ a/=s; b/=s; c/=s; } else bone(0,1.,a,b,c);
+ vec4 p=vec4(aP,1.); oP=vec3(dot(a,p),dot(b,p),dot(c,p)); vec3 n=unDir(aN); oN=packed(uTurned*vec3(dot(cross(b.xyz,c.xyz),n),dot(cross(c.xyz,a.xyz),n),dot(cross(a.xyz,b.xyz),n)),1.); if(aT==0u)oT=0u; else { vec3 t=unDir(aT); oT=packed(vec3(dot(a.xyz,t),dot(b.xyz,t),dot(c.xyz,t)),uTurned*unSign(aT)); }
+ oU=aU; oV=aV; oC=aC; oM=uint(uMatNo); oO=uint(uObjNo); gl_Position=vec4(0.); }`;
+const NONE_FS = HEAD + 'void main(){}';

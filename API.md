@@ -407,6 +407,21 @@ Setting a sheet again with the same id swaps the picture. `removeSheet(id)` is r
 
 **`scene2d.setLayer(name, settings)`**: `order` (lower is further back), `parallax` (1 stays in the world, 0 stays with the camera, or `[x, y]`), `sort: 'y'` to put what is lower down in front, `depth`, `opacity`, `colour`, `visible`, and `snap`, steps to a unit. A layer given as a number needs no setting up. In front goes by layer, then `order`, then height or depth where that is asked for, then whichever was set last.
 
+**Writing.** A font is part of a sheet, and `scene2d.set('score', { sheet: 'digits', text: '1,250' })` writes with it. The letters are squares from the sheet, so everything written with one font is one draw, however many texts there are. Use it for damage numbers, pixel fonts and speech. For name tags and other words in the page's own fonts, `engine.sprites` is simpler.
+
+The sheet's `font` is one of these:
+
+- `{ chars: 'ABC...', first, fixed, gap, space, kerning, line }` for letters in a grid, cut by the sheet's `tile`. `chars` is the letters in order, from frame `first` (0). Each is as wide as what is drawn in it, with `gap` dots between (1). With `fixed: true` they are all as wide as the grid. `space` is how wide a space is, and `kerning` is pairs with how far to move the second, in dots: `{ 'AV': -1 }`.
+- `{ data }` for a font made by BMFont or a tool like it: the `.fnt` file as text, XML or JSON, with all its letters in one picture. Kerning is taken from it. A file that says it is a distance field is drawn as one.
+- `{ css: '600 40px sans-serif', chars, range }`, and no `image`, to make a distance field here from any font the page has loaded. It stays sharp at any size. The letters are those of western Europe unless you give `chars`, and `range` (8) is how many dots the field goes across an edge. Making it takes a moment, so do it once.
+
+`outline: { width, colour }` puts a line round the letters of a distance field, up to half its range wide. It belongs to the font. A small letter with no picture uses its capital, and anything else that is missing uses `?`.
+
+Text takes all the settings of a sprite but flips, `slice` and `dissolve` on a distance field, and these: `size` (how high a line is, in units), `align` (`'left'`, `'centre'`, `'right'`), `wrap` (how wide the lines may be, in units), `lineHeight` (1), `spacing` (dots more between letters) and `reveal` (how many letters to show, for speech that comes a letter at a time: nothing moves as it does). `pivot` is of the whole block. `scene2d.textSize(id)` gives `{ width, height, lines, letters }`. With a pixel-perfect camera every dot of a letter covers whole dots of the screen.
+
+    s.setSheet('digits', { image, tile: [6, 8], font: { chars: '0123456789', fixed: true } });
+    s.set('hit', { sheet: 'digits', text: String(damage), position: [x, y], colour: [1, 0.3, 0.1, 1] });
+
 Neighbours in that order that share a sheet, a layer's tint and a `depth` are one draw, however many there are. So keep things that overlap on as few sheets as you can. `engine.drawn2d` says how many sprites and draws the last picture took.
 
 **A sprite as a node.** `engine.addNode({ name: 'Hero', translation: [0, 1, 0], sprite: { sheet: 'hero', play: 'run' } })` makes one that is moved, parented, hidden and removed like any other node. `setNode(node, { sprite: { frame: 3 } })` changes it, and `sprite: null` takes it off. Its id is `node ` and the node's number.

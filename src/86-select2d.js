@@ -6,7 +6,7 @@ Object.assign(Engine.prototype, {
   pickBox2d(x0, y0, x1, y1, { whole = false, ignore = [] } = {}) {
     numbers([x0, y0, x1, y1], 'The box', 4, 1); if (this.dead || !this.flat) return []; const S = this.scene2d, { cam } = this.sight(), box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)], out = [], all = S.sorted(it => this.spot2d(cam, it, S.layerOf(it.layer)), p => V.dot(V.sub(p, cam.eye), cam.fwd));
     for (let i = all.length - 1; i >= 0; i--) {
-      const { it, L, on, tiles } = all[i]; if (!on || tiles || it.repeat || ignore.includes(it.id)) continue; const s = it.sheet == null ? null : S.sheets.get(it.sheet), f = s ? s.frames[it.frame] : { trim: [0, 0, 1, 1], pivot: [.5, .5] }; if (!this.stand2d(cam, it, L, f, s)) continue;
+      const { it, L, on, tiles } = all[i]; if (!on || tiles || it.repeat || ignore.includes(it.id)) continue; const s = it.sheet == null ? null : S.sheets.get(it.sheet), f = frameOf(it, s); if (!this.stand2d(cam, it, L, f, s)) continue;
       const { o, x, y } = T2, q = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => this.project([0, 1, 2].map(k => o[k] + x[k] * a + y[k] * b))); if (!cam.flat && q.some(p => p.distance <= 0)) continue;
       if (whole ? q.every(p => p.x >= box[0] && p.x <= box[2] && p.y >= box[1] && p.y <= box[3]) : meetsBox(q, box)) out.push({ type: 'sprite', id: it.id, node: it.node, frame: s ? f.name : null });
     } return out;

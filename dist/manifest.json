@@ -56,6 +56,18 @@
    "sha256": "3bab440bd7747705e13f37ef0dc60d2fdfd682c8da7c10a2a5540f85761df958"
   },
   {
+   "name": "fuse-character.js",
+   "bytes": 28000,
+   "integrity": "sha384-zqkuyHjJvSG+dgTXkJdNb0rBuAu+DIfEVeMzHiRSVR9QGbEHSvse6bXm+hhN2ZrT",
+   "sha256": "fadbe4082c563fa820304cdb913e92e059b15ebef332a5c6d2ce2dc8f3a975f3"
+  },
+  {
+   "name": "fuse-character.mjs",
+   "bytes": 27836,
+   "integrity": "sha384-IeIYHEye23f1zPE21g/N0jNaWZ4ybkh82kwmJEQO0akYOSe1Icy1i804pMOUyPbm",
+   "sha256": "bd02be99651f882b0dd41378429ca6c04650926dcffc1efa608eca3f42ad1d69"
+  },
+  {
    "name": "embed.html",
    "bytes": 746811,
    "integrity": "sha384-bryKu3nskvN84Ub8Rq0vPV43mZKhfdGQZZ3+eumVr7Kpc9xLDbbLEEjOTD4LIAOn",

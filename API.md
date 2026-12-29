@@ -686,6 +686,42 @@ New in 0.10.0. A file of its own (`import FuseSpace from 'fuse-engine/space'`). 
 
 On a Raspberry Pi 5, 32 moving sounds take 0.2 to 0.4 ms of each frame on the page. The browser's own sound work is about 9% of one core for simple panning, 21% with 8 on HRTF, 31 to 36% with walls and a room as well, and 43 to 52% with all 32 on HRTF, so keep `most` low on phones.
 
+### Moves for characters: `FuseCharacter`, in `dist/fuse-character.js`
+
+A file of its own (`import FuseCharacter from 'fuse-engine/character'`), so pages without it load nothing more. It gives a character in the game physics the moves of the player in Fuse Quest.
+
+    const { physics } = FuseEngine, world = physics.createWorld();
+    physics.addBody(world, { id: 'me', kind: 'character', shape: physics.shapes.capsule(0.3, 1.7), p: [0, 0.85, 0] });
+    const hero = FuseCharacter.create(physics, world, 'me', { preset: 'parkour', height: 1.7 });
+    const view = physics.controller(world, 'me'), keys = FuseCharacter.controls(canvas, { touch: false });
+    physics.advance(world, seconds, { each: dt => hero.step({ ...keys.read(), heading: view.yaw }, dt) });
+    engine.setCamera(view.camera(seconds));
+
+| Move | How it is asked for | Its numbers (for a character 0.86 m tall) |
+| --- | --- | --- |
+| `walk` | `x`, `y` | `speed` 1.56, `slow` 0.585 at the lightest lean, `grip` |
+| `run` | `sprint` while moving | `speed` 2.652 |
+| `step` | walking into something low | `height` 0.55; feet that just miss a ledge in the air catch it by as much |
+| `jump` | `jump`, from the ground or the water | `speed` 6.3 (0.90 m high), `hold` 0.12 s (held: 1.66 m), `carry` 0.35, `fade` |
+| `vault` | `climb`, or running at it (`auto`) | `low` 0.2, `high` 1.05, `deep` 0.8, `tuck` 0.55, `reach` 1.1, `time` 0.82 s |
+| `mantle` | `climb` | `low` 0.3, `high` 1.8, `reach` 1.1, `time` 1.05 s |
+| `roll` | `roll` | `time` 1.167 s, `height` 0.56 while it lasts |
+| `slide` | `roll` while running | `time` 1.533 s, `height` 0.56 |
+| `landRoll` | `roll` just before landing | `drop` 1.6, `window` 0.4 s, `time` 1.8 s, `height` |
+| `swim` | water deeper than `deep` | `deep` 1.02, `blend` 0.2, `speed` 0.62 and `wade` 0.42 of the pace on land |
+
+`fall` holds the pull (22) and the fastest fall (18). It has its own pull, whatever the world's is. There is no double jump, wall run or ledge hang.
+
+- **Sets of moves.** `preset: 'parkour'` has them all. `'walk'`, called Walk and run, has run, step, jump and swim. `height` makes the lengths, speeds and pulls fit a character of that size; times stay. Then your own: `{ preset: 'walk', vault: true, jump: { speed: 8 }, step: false }`. `FuseCharacter.settings(how)` gives every number, and `hero.change({ slide: false })` changes some while it plays.
+- **Each step.** `hero.step({ x, y, sprint, jump, roll, climb, cancel, heading, walk, face }, dt)` comes before each physics step and returns what happened: `{ type: 'start' | 'end', move, how, over, done }` and `{ type: 'land', drop, speed }`. `done` is false for one that turned back. Use it in place of `controller().step()`; the controller's camera still works.
+- **What it is doing.** `hero.now` is `{ move, how, time, long, progress, facing, grounded, speed, rise, swim }`. `move` is also `stand` or `fall`. `how` is `step-over` or `tucked` for a vault. Play your own clip at `progress`: the file has no pictures or clips. `hero.ahead()` says `'vault'` or `'mantle'` when there is one in front, for a prompt. `hero.face(angle)` turns it at once, and `hero.reset()` forgets what it was doing.
+- **What can be climbed.** Anything still with a flat top and an upright face: boxes and exact meshes. Things that fall and things on the move are not. `avoid: 'glass'` leaves out a layer. A vault needs the far side to be level with the near one, and `room` (1.3) of clear height all the way. The whole way is checked before it sets off. `roll` or `cancel` early on goes back, and so does a way that shuts.
+- **Water** is a box trigger with `layer: 'water'`. The floor under it is the bed.
+- **Low.** A roll or a slide makes the body shorter, so it goes under things. Where there is no room to stand up it stays down and creeps. For a slide that is only for show, as in Fuse Quest, give `height` the character's own.
+- **Going back.** What it remembers is on the body, so `physics.snapshot()` holds it, in the middle of a vault too.
+
+`FuseCharacter.controls(element, { keys, pad, dead, lean, touch })` listens for WASD or the arrows, Shift, Space, C to roll and R to climb, and for a gamepad: the left stick, which runs when it is pushed all the way, A, B and RB. `touch: true` draws a stick and three buttons. `press(name, on)` and `stick(x, y)` are for buttons of your own. The element has to be able to take the keyboard: `tabIndex = 0`. Any other input will do, as `step()` only wants the values.
+
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
 second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and

@@ -51,7 +51,7 @@ Not released yet
 * backdrop puts a plain colour, a fade or a simple sky and ground behind the model in the live view, without changing the light. floor can be only a shadow on the ground, with shadow: true.
 * Fixed: a label on a node with no surfaces stayed where it was when that node moved.
 * The live Rendered style shows Preview while a character is being posed, and starts afresh a quarter of a second after it stops. Finished pictures always show the pose exactly.
-* Fuse Character, a file of its own, gives characters the moves of the player in Fuse Quest: run, step up, jump, vault, mantle, roll, slide, roll out of a fall, and swim. Each is a switch and a few numbers, there are two sets to begin from, Parkour and Walk and run, and the numbers fit themselves to how tall a character is. It works with keys, a gamepad and touch.
+* Fuse Character, a file of its own, gives characters the moves of the player in Fuse Quest: run, step up, jump, vault, mantle, roll, slide, roll out of a fall, and swim. It can also run along a wall, hang from a ledge, go along it and jump again in the air, which that player cannot. Each is a switch and a few numbers, there are two sets to begin from, Parkour and Walk and run, and the numbers fit themselves to how tall a character is. It works with keys, a gamepad and touch.
 
 = 0.9.0 =
 Release Date: 28 December 2026

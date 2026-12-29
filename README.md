@@ -126,7 +126,7 @@ The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&t
 - `camera(seconds)` gives `{ position, target }`. The third-person one comes in front of walls that are in the way.
 - The front of a model is +Z. The parts are there too: `steer()`, `roomBehind()`, `setCharacterInput(world, id, { move: [x, 0, z], jump })` and `face(world, id, angle)`.
 
-**Parkour.** `dist/fuse-character.js` is a file of its own, 10 KB compressed: run, jump, vault, mantle, roll, slide, roll out of a fall and swim, each with a switch and numbers. The moves are those of the player in Fuse Quest. See `FuseCharacter` in `API.md`.
+**Parkour.** `dist/fuse-character.js` is a file of its own, 13 KB compressed: run, jump, vault, mantle, roll, slide, roll out of a fall and swim, a wall run, a ledge to hang from and go along, and a double jump, each with a switch and numbers. All but the last four are those of the player in Fuse Quest. See `FuseCharacter` in `API.md`.
 
 **Going back.** `snapshot(world)` and `restore(world, snapshot)` bring everything back exactly. The same start and the same steps give the same end, to the last digit, in the same browser. Two different browsers may differ in the last digits of a sine, so do not count on it between players.
 `outline(body)` gives lines round a body for `engine.overlay.set(id, { lines })`, to see what the physics really uses.

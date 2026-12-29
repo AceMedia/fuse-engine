@@ -1,12 +1,13 @@
 // Fuse Character, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
-// ---- Fuse Character: how a character in the game physics moves about. Walk, run, step up, jump, vault, mantle, roll, slide, roll out of a fall, and swim.
+// ---- Fuse Character: how a character in the game physics moves about. Walk, run, step up, jump, vault, mantle, roll, slide, roll out of a fall and swim, and
+// jump again in the air, run along a wall, hang from a ledge and go along it.
 //   const { physics } = FuseEngine, world = physics.createWorld();
 //   physics.addBody(world, { id: 'me', kind: 'character', shape: physics.shapes.capsule(.28, .86), p: [0, .43, 0] });
 //   const hero = FuseCharacter.create(physics, world, 'me', { preset: 'parkour' });
 //   each step:  hero.step({ x, y, sprint, jump, roll, climb, heading }); physics.step(world);     // then hero.now says which move, and how far through
-// The moves and numbers are those of the player in Fuse Quest. It needs three things of the physics: bodyOf, raycast and overlaps.
+// The moves and numbers are those of the player in Fuse Quest, but for those last four, which are new here. It needs three things of the physics: bodyOf, raycast and overlaps.
 // What it remembers is kept on the body, as plain values, so a snapshot of the world holds it too.
 
 const BODY = .86; // metres: the height the numbers below were made for
@@ -23,10 +24,14 @@ const NUMBERS = {
   roll: { time: [1.167], height: [.56, 'm'] }, // height: how tall it is meanwhile
   slide: { time: [1.533], height: [.56, 'm'] },
   landRoll: { time: [1.8], drop: [1.6, 'm'], window: [.4], height: [.86, 'm'] }, // drop: from the top of the arc. window: seconds before landing that the press still counts
-  swim: { deep: [1.02, 'm'], blend: [.2, 'm'], speed: [.62], wade: [.42] } // deep: how far under the surface the feet float. speed and wade: shares of the pace on land
+  swim: { deep: [1.02, 'm'], blend: [.2, 'm'], speed: [.62], wade: [.42] }, // deep: how far under the surface the feet float. speed and wade: shares of the pace on land
+  wallRun: { time: [.9], speed: [2.652, 'm'], rise: [.8, 'm'], reach: [.25, 'm'], kick: [3, 'm'] }, // rise: how fast it goes up to begin with, and down at the end. reach: from its side to the wall. kick: away from the wall, when it jumps off
+  hang: { grip: [.88, 'm'], catch: [.25, 'm'], reach: [.4, 'm'], time: [1.05] }, // grip: how far the ledge is above its feet. catch: how much higher or lower it still takes hold. time: of pulling itself up
+  shimmy: { speed: [.5, 'm'] },
+  doubleJump: { speed: [5.5, 'm'], time: [.45] } // time: how long the turn in the air is, for the picture
 };
 const ALWAYS = ['walk', 'fall'], MOVES = Object.keys(NUMBERS).filter(k => !ALWAYS.includes(k));
-const PRESETS = { parkour: { label: 'Parkour', on: MOVES }, walk: { label: 'Walk and run', on: ['run', 'step', 'jump', 'swim'] } };
+const PRESETS = { parkour: { label: 'Parkour', on: MOVES.filter(k => k !== 'doubleJump') }, walk: { label: 'Walk and run', on: ['run', 'step', 'jump', 'swim'] } };
 const COMMON = { room: [1.3, 'm'], gap: [.04, 'm'], square: [.85], rest: [.25], look: [.08], turn: [0], water: ['water'], avoid: [null] };
 // room: clear height wanted along a vault or mantle. gap: kept from a wall. square: how straight on it has to come. rest and look: seconds after one, and between looks for one. turn: radians a second, 0 for at once.
 // water: the layer of triggers that are water. avoid: a layer, or a list of them, that is never climbed.
@@ -100,7 +105,23 @@ function finder(physics, world, body, set) {
     return plan;
   }
   return {
-    clear, flat,
+    clear, flat, holds,
+    /** The ledge at its hands, when the feet are at p, or null: { id, top, n, back }. d: the way it looks. n: out of the wall. back: how far the feet are from where they hang. */
+    grip(p, d, low, high, reach) {
+      const e = edge(p, d, low, high, reach); if (!e) return null;
+      const face = physics.raycast(world, [p[0], e.top - .02, p[2]], d, reach + r, still), l = Math.hypot(face.normal[0], face.normal[2]);
+      return { id: e.id, top: e.top, n: [face.normal[0] / l, face.normal[2] / l], back: (e.entry - e.pad) * -(face.normal[0] * d[0] + face.normal[2] * d[2]) / l };
+    },
+    pullUp(p, d, top) {
+      const pad = r + set.gap, end = out(p, d, 2 * pad + .04, top), lift = top + .1; if (flat(end) === null) return null;
+      return checked({ move: 'mantle', how: 'pull-up', time: set.hang.time, path: [p, [p[0], lift, p[2]], [end[0], lift, end[2]], end] });
+    },
+    /** An upright wall beside it, or null: { id, n, far }. d: which way to look. */
+    beside(p, d, far) {
+      const c = 2 * (body.shape.h + r), at = y => physics.raycast(world, [p[0], p[1] + y * c, p[2]], [d[0], 0, d[1]], far, still), hit = at(.5), low = hit && at(.15);
+      if (!low || Math.abs(hit.normal[1]) > .2 || !holds(hit.id) || !holds(low.id)) return null;
+      const l = Math.hypot(hit.normal[0], hit.normal[2]); return { id: hit.id, n: [hit.normal[0] / l, hit.normal[2] / l], far: hit.distance };
+    },
     vault(p, d) {
       const { low, high, deep, tuck, reach, time } = set.vault, e = edge(p, d, low, high, reach), exit = e && e.ends(deep); if (!exit || flat(p) === null) return null;
       const end = out(p, d, exit + e.pad + .12, p[1]), y = flat(end); if (y === null) return null; end[1] = y;
@@ -128,8 +149,8 @@ function waterAt(physics, world, body, p, layer) {
 
 // ---- the character
 
-const fresh = facing => ({ move: 'stand', how: '', time: 0, long: 0, facing, drive: [0, 0], carry: [0, 0], told: null, hold: 0, jumped: false, top: null, stood: -1e9, plan: null, t: 0, back: false, stuck: false, act: null, low: 0, ask: 0, rest: 0, was: {}, water: 0 });
-const PRESSED = ['jump', 'roll'];
+const fresh = facing => ({ move: 'stand', how: '', time: 0, long: 0, facing, drive: [0, 0], carry: [0, 0], told: null, hold: 0, jumped: false, top: null, stood: -1e9, plan: null, t: 0, back: false, stuck: false, act: null, low: 0, ask: 0, rest: 0, was: {}, water: 0, wall: null, last: null, hang: null, twice: false, landed: null, drop: 0 });
+const PRESSED = ['jump', 'roll', 'climb'];
 
 /** Gives a character body its moves. how: as settings() takes it. */
 function create(physics, world, id, how = 'parkour') {
@@ -157,7 +178,24 @@ function create(physics, world, id, how = 'parkour') {
     let t = clamp(s.t + (s.back ? -dt : dt) / time, 0, 1), next = alongPath(path, t);
     if (!clear(next)) { if (s.back) { s.stuck = true; return put(b, here); } s.back = true; t = Math.max(0, s.t - dt / time); next = alongPath(path, t); if (!clear(next)) { s.stuck = true; return put(b, here); } }
     s.t = t; put(b, next); s.time = t * time;
-    if (t === 0 || t === 1) { if (flat(next) === null) { if (t) s.back = true; else s.stuck = true; } else { if (s.back) s.how = 'back'; done(); } }
+    if (t === 0 && s.plan.from) { s.hang = s.plan.from; s.how = 'back'; done(); } else if (t === 0 || t === 1) { if (flat(next) === null) { if (t) s.back = true; else s.stuck = true; } else { if (s.back) s.how = 'back'; done(); } }
+  }
+
+  /** One step of hanging from a ledge. x and z: the way the player leans, in the world. Gives what it does next: 'fall', 'leap', 'up' or ''. */
+  function hanging(b, s, dt, { x, z, up, jump, drop }) {
+    const f = finder(physics, world, b, set), { n } = s.hang, d = [-n[0], 0, -n[1]], here = footOf(b), k = Math.min(1, dt * 14), { grip } = set.hang;
+    const at = p => { const g = f.grip(p, d, grip - .1, grip + .1, set.hang.reach); return g && Math.hypot(g.n[0] - n[0], g.n[1] - n[1]) < .05 ? g : null; }, away = x * n[0] + z * n[1];
+    if (drop || Math.hypot(...here.map((v, i) => v - s.at[i])) > b.shape.r) return 'fall';
+    const near = [s.hang.p[0], s.hang.top - grip, s.hang.p[1]], g = at(near); if (!g) return 'fall'; // the ledge has gone
+    if (jump && away > .5) return 'leap';
+    if (up) { const plan = f.pullUp(near, d, g.top); if (plan) { s.plan = { ...plan, over: g.id, from: { ...s.hang }, facing: s.facing }; return 'up'; } }
+    // Along it, as far as both hands have something to hold. Its left is +x when it looks along +z.
+    const left = [d[2], -d[0]], lean = x * left[0] + z * left[1]; let how = '';
+    if (set.shimmy.on && Math.abs(lean) > .4) {
+      const by = Math.sign(lean) * set.shimmy.speed * dt, p = [near[0] + left[0] * by, near[1], near[2] + left[1] * by], next = at(p);
+      if (next && Math.abs(next.top - g.top) < .02 && !physics.overlaps(world, { type: 'capsule', r: b.shape.r * .98, h: b.shape.h }, [p[0], p[1] + b.shape.h + b.shape.r + .006, p[2]], { ignore: [id], layer: b.layer }).length) { s.hang = { ...s.hang, p: [p[0], p[2]], id: next.id }; how = by > 0 ? 'left' : 'right'; here[0] += left[0] * by; here[2] += left[1] * by; }
+    }
+    const want = [s.hang.p[0], s.hang.top - grip, s.hang.p[1]]; put(b, here.map((v, i) => v + (want[i] - v) * k)); return how;
   }
 
   /** One step, before the physics takes its own. x is right and y is forwards, -1 to 1, as the camera sees it; heading is the camera's turn. walk: a speed to add, in the world. */
@@ -177,16 +215,28 @@ function create(physics, world, id, how = 'parkour') {
     if (s.told) { const k = [b.v[0] - s.told[0], b.v[2] - s.told[1]]; if (Math.hypot(...k) > 1e-6) { s.drive = [s.drive[0] + k[0], s.drive[1] + k[1]]; s.carry = [0, 0]; } } else if (!s.top) s.drive = [b.v[0], b.v[2]];
     let foot = footOf(b); const { r } = b.shape;
 
+    // hanging from a ledge
+    const drops = (n, kick) => { s.hang = s.wall = s.told = null; s.rest = set.rest; s.top = foot[1]; s.jumped = !!kick; s.drive = [0, 0]; s.carry = kick ? n.map(v => v * kick) : [0, 0]; if (kick) b.v[1] = set.jump.speed; };
+    if (s.hang) {
+      const kind = s.move, does = hanging(b, s, dt, { x: wishX, z: wishZ, up: fresher.jump || fresher.climb, jump: fresher.jump, drop: fresher.roll || !!input.cancel || !set.hang.on }), { n } = s.hang;
+      if (kind === 'shimmy' && does !== 'left' && does !== 'right') told.push({ type: 'end', move: 'shimmy', how: s.how, done: true });
+      if (does === 'fall' || does === 'leap') { foot = footOf(b); drops(n, does === 'leap' ? set.wallRun.kick : 0); told.push({ type: 'end', move: 'hang', how: does, done: true }); go('fall'); }
+      else if (does === 'up') { s.hang = null; s.t = 0; s.back = s.stuck = false; told.push({ type: 'end', move: 'hang', how: 'up', done: true }, { type: 'start', move: 'mantle', how: 'pull-up', over: s.plan.over }); go('mantle', 'pull-up', set.hang.time); traverse(b, s, dt, false); finish(); return told; }
+      else { if (does && (kind !== 'shimmy' || s.how !== does)) { go('shimmy', does); told.push({ type: 'start', move: 'shimmy', how: does }); } else if (!does && kind !== 'hang') go('hang'); finish(); return told; }
+    }
+
     // water
     const wet = set.swim.on ? waterAt(physics, world, b, foot, set.water) : null, depth = wet ? wet.surface - wet.floor : 0;
     s.water = wet ? smooth(clamp((depth - set.swim.deep) / Math.max(set.swim.blend, 1e-6), 0, 1)) : 0;
     const float = s.water > .001 ? wet.floor + (wet.surface - set.swim.deep - wet.floor) * s.water : null, swimming = float !== null && b.v[1] <= 1e-6 && foot[1] <= float + .02;
     const planted = grounded || swimming;
 
+    if (planted) { s.last = null; if (s.landed !== null) s.landed += dt; }
     if (grounded && c.normal[1] > .95) s.stood = foot[1]; // on the way off an edge a round foot dips before it leaves
     // landing
     if (planted && s.top !== null) {
-      const drop = s.top - foot[1]; if (s.jumped || drop > b.shape.r * .2) told.push({ type: 'land', drop, speed: s.fell || 0 }); if (s.jumped) told.push({ type: 'end', move: 'jump', how: '', done: true });
+      const drop = s.top - foot[1]; if (s.jumped || drop > b.shape.r * .2) told.push({ type: 'land', drop, speed: s.fell || 0 }); if (s.jumped) told.push({ type: 'end', move: 'jump', how: '', done: true }); if (s.twice) told.push({ type: 'end', move: 'doubleJump', how: '', done: true }); s.landed = 0; s.drop = drop; s.twice = false;
+      if (s.wall) { told.push({ type: 'end', move: 'wallRun', how: s.wall.how, done: true }); s.wall = null; }
       if (s.ask > 0 && set.landRoll.on && drop >= set.landRoll.drop && !swimming) { s.act = { move: 'landRoll', left: set.landRoll.time }; crouch(b, s, set.landRoll.height); go('landRoll', '', set.landRoll.time); told.push({ type: 'start', move: 'landRoll', how: '' }); }
       s.top = null; s.ask = 0; s.jumped = false; s.hold = 0; s.carry = [0, 0]; foot = footOf(b);
     }
@@ -207,6 +257,36 @@ function create(physics, world, id, how = 'parkour') {
       if (plan) { s.plan = { ...plan, facing: Math.atan2(d[0], d[2]) }; s.t = 0; s.back = s.stuck = false; s.facing = s.plan.facing; go(plan.move, plan.how, plan.time); told.push({ type: 'start', move: plan.move, how: plan.how, over: plan.over }); traverse(b, s, dt, false); finish(); return told; }
     }
 
+    // In the air: a ledge to hold, or a wall to run along
+    if (!planted && !s.act && !c.grounded) {
+      if (set.hang.on && !s.rest && !s.wall && b.v[1] <= 0) {
+        const d = moving ? [wishX / size, 0, wishZ / size] : [Math.sin(s.facing), 0, Math.cos(s.facing)], { grip, catch: by, reach } = set.hang, g = finder(physics, world, b, set).grip(foot, d, grip - by, grip + by, reach);
+        if (g) {
+          const p = [foot[0] - g.n[0] * g.back, foot[2] - g.n[1] * g.back]; s.at = [...foot]; s.hang = { id: g.id, n: g.n, top: g.top, p }; s.facing = Math.atan2(-g.n[0], -g.n[1]);
+          if (s.jumped) told.push({ type: 'end', move: 'jump', how: '', done: true }); if (s.twice) told.push({ type: 'end', move: 'doubleJump', how: '', done: true });
+          s.drive = [0, 0]; s.carry = [0, 0]; s.told = s.top = s.last = null; s.jumped = s.twice = false; s.hold = 0; s.ask = 0; put(b, foot); go('hang'); told.push({ type: 'start', move: 'hang', how: '', over: g.id }); finish(); return told;
+        }
+      }
+      if (set.wallRun.on && (s.wall || (running && !s.rest && b.v[1] <= set.wallRun.rise && b.v[1] > -set.jump.speed / 2))) {
+        const { time, speed, rise, reach, kick } = set.wallRun, f = finder(physics, world, b, set), d = moving ? [wishX / size, wishZ / size] : [0, 0]; let w = null;
+        if (s.wall) w = f.beside(foot, s.wall.n.map(v => -v), r + reach + .1);
+        else for (const side of [1, -1]) { const q = f.beside(foot, [d[1] * side, -d[0] * side], (r + reach) * 1.2); if (q && (!s.last || q.n[0] * s.last[0] + q.n[1] * s.last[1] < .5)) { w = q; break; } }
+        const into = w ? d[0] * w.n[0] + d[1] * w.n[1] : 0, along = w ? [d[0] - w.n[0] * into, d[1] - w.n[1] * into] : [0, 0], l = Math.hypot(...along);
+        const off = s.wall && fresher.jump, over = s.wall && (!w || !running || l < .5 || s.wall.time >= time || w.n[0] * s.wall.n[0] + w.n[1] * s.wall.n[1] < .95 || (s.wall.time > .1 && Math.hypot(...s.drive) < speed * .3));
+        if (off || over) {
+          const { n, how } = s.wall; told.push({ type: 'end', move: 'wallRun', how, done: true }); s.last = n; s.wall = null; s.rest = .1;
+          if (off) { b.v[1] = set.jump.speed * .85; s.jumped = true; s.carry = n.map(v => v * kick); s.told = null; fresher.jump = false; go('jump'); }
+        } else if (w && l >= .5) {
+          const t = along.map(v => v / l), how = w.n[0] * t[1] - w.n[1] * t[0] < 0 ? 'left' : 'right'; // the wall is on its left when the way out of it is to the right
+          if (!s.wall) { s.wall = { n: w.n, how, time: 0 }; go('wallRun', how, time); told.push({ type: 'start', move: 'wallRun', how, over: w.id }); }
+          s.wall.time += dt; s.wall.n = w.n; const gap = clamp((w.far - r - set.gap) / dt, -speed, speed) * .3;
+          s.drive = t.map(v => v * speed); s.carry = [0, 0]; const v = [s.drive[0] - w.n[0] * gap, s.drive[1] - w.n[1] * gap];
+          b.gravityScale = 0; b.v[0] = v[0]; b.v[2] = v[1]; b.v[1] = rise * (1 - 2 * Math.min(1, s.wall.time / time)); c.move = [v[0], 0, v[1]]; c.wantsJump = false; s.told = v; s.fell = -b.v[1]; s.hold = 0; s.top = Math.max(s.top ?? foot[1], foot[1]); s.facing = Math.atan2(t[0], t[1]);
+          finish(); return told;
+        }
+      }
+    }
+
     // along the ground, and steering in the air
     let pace = running ? set.run.speed : set.walk.slow + lean * (set.walk.speed - set.walk.slow);
     if (s.act && s.act.left <= 0) pace = Math.min(pace, set.walk.slow); // no room to stand up yet: it creeps
@@ -219,6 +299,8 @@ function create(physics, world, id, how = 'parkour') {
     if (fresher.jump && planted && set.jump.on && !s.act) {
       b.v[1] = set.jump.speed; s.jumped = true; s.hold = set.jump.hold; s.top = foot[1]; s.carry = Math.hypot(...s.drive) > .02 ? s.drive.map(v => v * set.jump.carry) : [0, 0]; c.grounded = false; c.ground = null;
       go('jump'); told.push({ type: 'start', move: 'jump', how: '' });
+    } else if (fresher.jump && !planted && !c.grounded && !s.act && set.doubleJump.on && !s.twice) {
+      b.v[1] = set.doubleJump.speed; s.twice = true; s.hold = 0; s.top = Math.max(s.top ?? foot[1], foot[1]); go('doubleJump', '', set.doubleJump.time); told.push({ type: 'start', move: 'doubleJump', how: '' });
     } else if (swimming) { c.grounded = false; b.gravityScale = 0; b.v[1] = clamp((float - foot[1]) / dt, -set.jump.speed / 3, set.jump.speed / 3); if (b.v[1] < 0) b.v[1] = Math.max(b.v[1], (float - foot[1]) / dt); }
     const flying = !c.grounded && !swimming || (s.jumped && b.v[1] > 0);
     let hung = 0;
@@ -239,7 +321,7 @@ function create(physics, world, id, how = 'parkour') {
 
     // which way it looks, and what to call this
     const to = face ?? (moving ? Math.atan2(wishX, wishZ) : null); if (to !== null) { const off = round(to - s.facing), most = set.turn * dt; s.facing = round(s.facing + (set.turn && face === null ? clamp(off, -most, most) : off)); }
-    if (!s.act) { const now = swimming ? 'swim' : flying ? (s.jumped && b.v[1] > 0 ? 'jump' : 'fall') : !moving && fast < .1 * set.walk.speed ? 'stand' : running ? 'run' : 'walk'; if (now !== s.move) go(now); }
+    if (!s.act) { const now = swimming ? 'swim' : flying ? s.move === 'doubleJump' && s.time < s.long ? 'doubleJump' : (s.jumped && b.v[1] > 0 ? 'jump' : 'fall') : !moving && fast < .1 * set.walk.speed ? 'stand' : running ? 'run' : 'walk'; const how = planted && !swimming && depth > set.swim.deep * .15 ? 'wade' : ''; if (now !== s.move) go(now, how); s.how = how; }
     finish(); if (was !== s.move && s.move === 'swim') told.push({ type: 'start', move: 'swim', how: '' }); if (was === 'swim' && s.move !== 'swim') told.push({ type: 'end', move: 'swim', how: '', done: true });
     return told;
   }
@@ -250,10 +332,10 @@ function create(physics, world, id, how = 'parkour') {
     get settings() { return set; },
     /** Changes some settings and keeps the rest: { vault: { high: 1.2 }, slide: false }. */
     change(more) { const next = { preset: 'parkour', ...structuredClone(set) }; for (const [k, v] of Object.entries(more)) next[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...next[k], ...v } : typeof v === 'boolean' && next[k] && typeof next[k] === 'object' ? { ...next[k], on: v } : v; set = settings(next); return set; },
-    /** What it is doing: { move, how, time, long, progress, facing, grounded, speed, rise }. progress is 0 to 1 for the moves that end by themselves, or null. */
+    /** What it is doing: { move, how, time, long, progress, facing, grounded, speed, rise, swim, landed, drop }. landed: seconds since it last came down, and drop how far that was. progress is 0 to 1 for the moves that end by themselves, or null. */
     get now() {
       const b = body(); if (!b) return null; const s = state(b);
-      return { move: s.move, how: s.how, time: s.time, long: s.long, progress: s.plan ? s.t : s.long ? clamp(s.time / s.long, 0, 1) : null, back: s.back && !!s.plan, waiting: s.stuck && !!s.plan, facing: s.facing, grounded: b.character.grounded, speed: Math.hypot(b.v[0], b.v[2]), rise: b.v[1], swim: s.move === 'swim' ? s.water : 0 };
+      return { move: s.move, how: s.how, time: s.time, long: s.long, progress: s.plan ? s.t : s.long ? clamp(s.time / s.long, 0, 1) : null, back: s.back && !!s.plan, waiting: s.stuck && !!s.plan, facing: s.facing, grounded: b.character.grounded, speed: Math.hypot(b.v[0], b.v[2]), rise: b.v[1], swim: s.move === 'swim' ? s.water : 0, landed: s.landed, drop: s.drop };
     },
     /** Turns it to look a way at once, in radians, 0 being +Z. */
     face(angle) { const b = body(); if (b) { state(b).facing = round(angle); finish(); } },

@@ -444,7 +444,8 @@ New in 0.10.0. It makes ordinary cameras for `setCamera`, so it works with solid
 
 - `height` (10 units from top to bottom), `zoom`, `position`.
 - `pixelPerfect: true` with `pixelsPerUnit` (16): every dot of the art covers the same whole number of screen dots, as many as still show `height`, and the camera and unturned sprites stop on whole dots.
-- `follow`: the id of a sprite, or a function that gives `[x, y]`. `deadZone` is how far it may stray, in all, before the camera moves, `lead` looks ahead, `smooth` is how soon it catches up in seconds (0.12), and `bounds: [left, bottom, right, top]` keeps it inside a level.
+- `follow`: the id of a sprite, a function that gives `[x, y]`, or a list of either to follow the middle of them all. `fit: { margin: 2, most }` then draws back to keep them all in view, never closer than `height` nor showing more than `most` units from top to bottom. `deadZone` is how far it may stray, in all, before the camera moves, `lead` looks ahead, `smooth` is how soon it catches up in seconds (0.12), and `bounds: [left, bottom, right, top]` keeps it inside a level.
+- `rooms: [[left, bottom, right, top], ...]` keeps it inside the room that what it follows is in, and slides to the next in `slide` seconds (0.5). `room` is which one, and `sliding` says when to hold the game still.
 - `fovY` gives it depth, for 2.5D: it sees as much as before where z is 0, and near things slide past far ones. `pitch` and `yaw` lean it.
 
 `step(seconds)` once a frame. `follow(what, now)`, `shake(strength, seconds)`, `set(settings)`, `view` (what can be seen, as for `bounds`), `scale` (screen dots to a unit) and `toWorld(x, y, z = 0)` from CSS pixels.

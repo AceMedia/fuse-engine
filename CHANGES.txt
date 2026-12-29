@@ -25,6 +25,7 @@ Not released yet
 * Sheets saved by Aseprite or TexturePacker open in one call, with their names, trims, tags and slices.
 * FuseEngine.readTiled opens maps made in Tiled, with their layers, what is solid, moving tiles and objects.
 * Sprites can flash and dissolve, and the edges of a panel can repeat instead of stretching.
+* camera2d can follow several players and draw back to fit them, and slide from one room to the next.
 * pickAll2d finds everything under a point, and pickBox2d the sprites in a box you drag.
 * pick2d finds the sprite or tile under a point. addNode can make a node that is a sprite.
 * The ground grid has no end. It used to fade away as you moved back from the model; now smaller lines hand over to larger ones and there is always a grid. grid can be an object that sets its cell, heavier lines, size, colours and the lines through the middle, and it is drawn in the live Rendered style too.

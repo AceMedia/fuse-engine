@@ -22,7 +22,7 @@ async function loadGltf(data, opt) {
   } else try { J = JSON.parse(text(d)); } catch { throw bad('This does not look like a glTF file.'); }
   if (!J || !J.asset || !/^2/.test(J.asset.version)) throw bad('This does not look like a glTF 2.0 file.');
   const G = k => J[k] || [], out = blank(opt.name || 'model', bin ? 'glb' : 'gltf'), blender = /blender/i.test(J.asset.generator || ''), squash = o => o.extensions && (o.extensions.EXT_meshopt_compression || o.extensions.KHR_meshopt_compression);
-  const KNOWN = ['transmission', 'ior', 'volume', 'clearcoat', 'emissive_strength', 'specular', 'unlit', 'sheen', 'pbrSpecularGlossiness'].map(k => 'KHR_materials_' + k).concat('KHR_texture_transform', 'KHR_mesh_quantization', 'KHR_lights_punctual', 'EXT_texture_webp', 'EXT_meshopt_compression', 'KHR_meshopt_compression');
+  const KNOWN = ['transmission', 'ior', 'volume', 'clearcoat', 'emissive_strength', 'specular', 'unlit', 'sheen', 'pbrSpecularGlossiness'].map(k => 'KHR_materials_' + k).concat('KHR_texture_transform', 'KHR_animation_pointer', 'KHR_mesh_quantization', 'KHR_lights_punctual', 'EXT_texture_webp', 'EXT_meshopt_compression', 'KHR_meshopt_compression');
   for (const e of J.extensionsRequired || []) if (!KNOWN.includes(e)) throw new FuseError('unsupported', e === 'KHR_draco_mesh_compression' ? DRACO : `This file needs ${e}, which this viewer cannot open.`);
   for (const e of J.extensionsUsed || []) if (!KNOWN.includes(e)) out.warnings.push(`${e} is ignored`);
   const fetchUri = async uri => {
@@ -73,7 +73,7 @@ async function loadGltf(data, opt) {
   out.nodes.forEach((n, i) => n.children.forEach(c => { if (out.nodes[c]) out.nodes[c].parent = i; })); const sc = G('scenes')[J.scene ?? 0]; out.roots = sc ? sc.nodes || [] : out.nodes.map((n, i) => i).filter(i => out.nodes[i].parent < 0);
   out.lightScale = blender ? 1 / 683 : 1; // Blender writes lamps in lumens: 683 to the watt
   out.skins = G('skins').map(s => ({ joints: s.joints, inverse: s.inverseBindMatrices != null ? acc(s.inverseBindMatrices) : null }));
-  out.animations = G('animations').map((a, i) => { let end = 0; const tracks = a.channels.filter(c => c.target.node != null && ['translation', 'rotation', 'scale', 'weights'].includes(c.target.path)).map(c => { const s = a.samplers[c.sampler], time = acc(s.input); end = Math.max(end, time[time.length - 1] || 0); return { node: c.target.node, path: c.target.path, time, value: acc(s.output), how: s.interpolation || 'LINEAR' }; }); return { name: a.name || `Animation ${i + 1}`, seconds: end, tracks }; }).filter(a => a.tracks.length);
+  out.animations = G('animations').map((a, i) => { let end = 0; const aims = [], tracks = []; for (const c of a.channels) { const w = aimOf(c.target, out, J, pl); if (!w) continue; const s = a.samplers[c.sampler], time = acc(s.input); end = Math.max(end, time[time.length - 1] || 0); (w.what ? aims : tracks).push({ ...w, time, value: acc(s.output), how: s.interpolation || 'LINEAR' }); } return { name: a.name || `Animation ${i + 1}`, seconds: end, tracks, ...(aims.length ? { aims } : {}) }; }).filter(a => a.tracks.length || a.aims);
   return out;
 }
 

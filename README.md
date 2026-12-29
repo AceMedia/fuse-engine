@@ -160,6 +160,15 @@ Long files are streamed, so a three minute song takes a few megabytes of memory 
     const synth = FuseSynth.create({ sound });
     synth.play(FuseSynth.readMidi(bytes), { loop: true, voices: 'chip' });
 
+`dist/fuse-music.js` is another, for music that follows the game: sections with an intro, a loop and an ending, layers that come in with danger, and changes that wait for the bar. 7 KB compressed. [API.md](API.md#music-that-follows-the-game-fusemusic-in-distfuse-musicjs) has it all.
+
+    const music = FuseMusic.create({ sound }), piece = await music.open({ tempo: 120, sections });
+    piece.play('calm'); piece.set('danger', 0.7); piece.go('fight', { at: 'bar' });
+
+`dist/fuse-space.js` puts sound in a space: front and behind on headphones, walls that muffle, rooms that ring, and cars that drop in pitch as they go by. 7 KB compressed. See [API.md](API.md#sound-in-a-space-fusespace-in-distfuse-spacejs).
+
+    const space = FuseSpace.create({ sound, engine }); space.zone('cave', { node: 'Cave', seconds: 3 });
+
 It pans from left to right. It does not tell in front from behind, or muffle a sound through a wall by itself.
 
 ## What each mode costs
@@ -206,12 +215,13 @@ No figures were taken on a phone.
 `node test/helpers.mjs` checks the clouds, flight, floors and recorded answers without a browser; `clouds`, `flying` and `steady` in `test/run.mjs` check them in one.
 `node test/scenes.mjs` checks the 0.7 helpers without a browser; `culling`, `farshadows`, `shaders`, `prepare` and `scenes` in `test/run.mjs` check the rest and the example pages.
 `node test/edit.mjs` checks editing, picking and the overlay's list without a browser; `editing` in `test/run.mjs` compares edited models with the same ones opened afresh, in every mode, and prints what an edit costs beside `load()`.
+`node test/moving.mjs` checks what is sent when pictures slide, turn and change frame, and what a glTF animation can move, without a browser. `moving` compares moved pictures with scenes opened that way, in every mode, and prints what moving 200 things costs.
 `node test/live.mjs` checks scenes built while they are open, marks and sprites without a browser; `building` compares such scenes with the same ones opened whole, in every mode, and `marks` looks for each mark and sprite where it should be. `ground` checks the grid, the backdrop and a floor that is only a shadow.
 `node test/motion.mjs` checks poses, particles and the look's settings without a browser. `posing` compares meshes bent by the card with the page's own sums in every mode, `particles` looks for them in every mode, `looks` checks bloom and colour (and, with an older build at `test/old-engine.js`, that nothing changes by default), and `posecost` prints what a pose costs.
 `node test/scene2d.mjs` checks sprites, layers, maps of tiles, the flat camera and flat physics without a browser. `platformer` plays a level and checks every dot of it, `mixed` puts sprites among models in every mode, `flatfx` checks flashes, dissolves, packed frames and particles between layers, `flattext` checks fonts, `flatrows` walks behind a tree from a Tiled map, `flatlight` checks lamps and shadows and prints what they cost, `lowres` checks that every dot stays square, `flatgames` plays the three examples below, and `manysprites` prints what up to 20,000 cost.
 
 Three small games show flat things at work: `examples/flat-platformer.html`, `examples/flat-rooms.html` (seen from above, with a dark cave) and `examples/flat-in-3d.html` (flat people in a solid street). Their pictures are painted in code, and the engine does all the drawing, moving and following.
-`node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser. `node test/synth.mjs` checks the synth and opens thousands of damaged MIDI files. `node test/sound-browser.mjs chromium firefox` measures real sound in real browsers: clicks, loops, levels, streaming and which kinds of file open. Add `memory=FILE` to see what a long file costs. It uses the browsers that are there and never fetches one.
+`node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser. `node test/synth.mjs` checks the synth and opens thousands of damaged MIDI files. `node test/music.mjs` checks when each beat, change and layer of Fuse Music falls, and `node test/space.mjs` checks distance, walls, rooms and pitch in Fuse Space. `node test/sound-browser.mjs chromium firefox` measures real sound in real browsers: clicks, loops, levels, streaming and which kinds of file open. Add `memory=FILE` to see what a long file costs. It uses the browsers that are there and never fetches one.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).
 

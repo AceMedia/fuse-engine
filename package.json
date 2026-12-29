@@ -17,9 +17,11 @@
     ".": { "import": "./dist/fuse-engine.mjs", "require": "./dist/fuse-engine.js" },
     "./viewer": "./dist/fuse-viewer.js",
     "./synth": { "import": "./dist/fuse-synth.mjs", "require": "./dist/fuse-synth.js" },
+    "./music": { "import": "./dist/fuse-music.mjs", "require": "./dist/fuse-music.js" },
+    "./space": { "import": "./dist/fuse-space.mjs", "require": "./dist/fuse-space.js" },
     "./embed.html": "./dist/embed.html"
   },
-  "files": ["dist/fuse-engine.js", "dist/fuse-engine.mjs", "dist/fuse-viewer.js", "dist/fuse-synth.js", "dist/fuse-synth.mjs", "dist/embed.html", "dist/manifest.json", "API.md", "README.md", "LICENSE"],
+  "files": ["dist/fuse-engine.js", "dist/fuse-engine.mjs", "dist/fuse-viewer.js", "dist/fuse-synth.js", "dist/fuse-synth.mjs", "dist/fuse-music.js", "dist/fuse-music.mjs", "dist/fuse-space.js", "dist/fuse-space.mjs", "dist/embed.html", "dist/manifest.json", "API.md", "README.md", "LICENSE"],
   "sideEffects": ["dist/fuse-viewer.js"],
-  "scripts": { "check-release": "node tools/check-release.mjs", "prepublishOnly": "npm test", "build": "node build.mjs", "test": "node --check dist/fuse-viewer.js && node --check dist/fuse-engine.js && node test/unit.mjs && node test/roblox.mjs && node test/vox.mjs && node test/blockbench.mjs && node test/helpers.mjs && node test/scenes.mjs && node test/edit.mjs && node test/paint.mjs && node test/live.mjs && node test/scene2d.mjs && node test/motion.mjs && node test/physics.mjs && node test/sound.mjs && node test/synth.mjs && node test/package.mjs" }
+  "scripts": { "check-release": "node tools/check-release.mjs", "prepublishOnly": "npm test", "build": "node build.mjs", "test": "node --check dist/fuse-viewer.js && node --check dist/fuse-engine.js && node test/unit.mjs && node test/roblox.mjs && node test/vox.mjs && node test/blockbench.mjs && node test/helpers.mjs && node test/scenes.mjs && node test/edit.mjs && node test/paint.mjs && node test/moving.mjs && node test/live.mjs && node test/scene2d.mjs && node test/motion.mjs && node test/physics.mjs && node test/sound.mjs && node test/synth.mjs && node test/music.mjs && node test/space.mjs && node test/package.mjs" }
 }

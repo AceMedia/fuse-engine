@@ -63,7 +63,7 @@ async function loadGltf(data, opt) {
   } else try { J = JSON.parse(text(d)); } catch { throw bad('This does not look like a glTF file.'); }
   if (!J || !J.asset || !/^2/.test(J.asset.version)) throw bad('This does not look like a glTF 2.0 file.');
   const G = k => J[k] || [], out = blank(opt.name || 'model', bin ? 'glb' : 'gltf'), blender = /blender/i.test(J.asset.generator || ''), squash = o => o.extensions && (o.extensions.EXT_meshopt_compression || o.extensions.KHR_meshopt_compression);
-  const KNOWN = ['transmission', 'ior', 'volume', 'clearcoat', 'emissive_strength', 'specular', 'unlit', 'sheen', 'pbrSpecularGlossiness'].map(k => 'KHR_materials_' + k).concat('KHR_texture_transform', 'KHR_mesh_quantization', 'KHR_lights_punctual', 'EXT_texture_webp', 'EXT_meshopt_compression', 'KHR_meshopt_compression');
+  const KNOWN = ['transmission', 'ior', 'volume', 'clearcoat', 'emissive_strength', 'specular', 'unlit', 'sheen', 'pbrSpecularGlossiness'].map(k => 'KHR_materials_' + k).concat('KHR_texture_transform', 'KHR_animation_pointer', 'KHR_mesh_quantization', 'KHR_lights_punctual', 'EXT_texture_webp', 'EXT_meshopt_compression', 'KHR_meshopt_compression');
   for (const e of J.extensionsRequired || []) if (!KNOWN.includes(e)) throw new FuseError('unsupported', e === 'KHR_draco_mesh_compression' ? DRACO : `This file needs ${e}, which this viewer cannot open.`);
   for (const e of J.extensionsUsed || []) if (!KNOWN.includes(e)) out.warnings.push(`${e} is ignored`);
   const fetchUri = async uri => {
@@ -114,7 +114,7 @@ async function loadGltf(data, opt) {
   out.nodes.forEach((n, i) => n.children.forEach(c => { if (out.nodes[c]) out.nodes[c].parent = i; })); const sc = G('scenes')[J.scene ?? 0]; out.roots = sc ? sc.nodes || [] : out.nodes.map((n, i) => i).filter(i => out.nodes[i].parent < 0);
   out.lightScale = blender ? 1 / 683 : 1; // Blender writes lamps in lumens: 683 to the watt
   out.skins = G('skins').map(s => ({ joints: s.joints, inverse: s.inverseBindMatrices != null ? acc(s.inverseBindMatrices) : null }));
-  out.animations = G('animations').map((a, i) => { let end = 0; const tracks = a.channels.filter(c => c.target.node != null && ['translation', 'rotation', 'scale', 'weights'].includes(c.target.path)).map(c => { const s = a.samplers[c.sampler], time = acc(s.input); end = Math.max(end, time[time.length - 1] || 0); return { node: c.target.node, path: c.target.path, time, value: acc(s.output), how: s.interpolation || 'LINEAR' }; }); return { name: a.name || `Animation ${i + 1}`, seconds: end, tracks }; }).filter(a => a.tracks.length);
+  out.animations = G('animations').map((a, i) => { let end = 0; const aims = [], tracks = []; for (const c of a.channels) { const w = aimOf(c.target, out, J, pl); if (!w) continue; const s = a.samplers[c.sampler], time = acc(s.input); end = Math.max(end, time[time.length - 1] || 0); (w.what ? aims : tracks).push({ ...w, time, value: acc(s.output), how: s.interpolation || 'LINEAR' }); } return { name: a.name || `Animation ${i + 1}`, seconds: end, tracks, ...(aims.length ? { aims } : {}) }; }).filter(a => a.tracks.length || a.aims);
   return out;
 }
 
@@ -842,16 +842,24 @@ vec2 uvFix(vec4 t,vec2 uv,float n){ int w=int(t.y); if(w>15){ int k=int(t.w); ve
 #else
 #define TEX(S,T,UV,N) textureLod(S,vec3(uvFix(T,UV,N),T.x),0.)
 #endif
-vec2 uvMove(int id,vec2 uv){ vec4 a=mt(id,12); vec2 r=mt(id,13).xy; uv*=a.xy; return vec2(r.x*uv.x+r.y*uv.y,-r.y*uv.x+r.x*uv.y)+a.zw; }
+vec2 turned(vec2 uv,vec4 a,vec2 r){ uv*=a.xy; return vec2(r.x*uv.x+r.y*uv.y,-r.y*uv.x+r.x*uv.y)+a.zw; }
+vec2 uvMove(int id,int ob,vec2 uv){ vec4 a=mt(id,12); vec2 r=mt(id,13).xy; if(r.x<1.5)return turned(uv,a,r); vec4 q=mt(id,14); int i=int(q.y)+ob*2; return turned(turned(uv,a,q.zw),mt(0,i),mt(0,i+1).xy); } // some nodes in this material have a move of their own
+vec2 cell(vec2 uv,vec2 g,float k,float n){ vec2 h=min(.5*g/n,vec2(.5)); return (clamp(fract(uv),h,1.-h)+vec2(mod(k,g.x),floor(k/g.x)))/g; } // one frame of a sheet of them
+vec2 uvAt(int id,int ob,vec2 uv,float n){ uv=uvMove(id,ob,uv); float c=mt(id,7).z; return c>0.?cell(uv,vec2(c,mt(id,8).z),floor(mt(id,9).z),n):uv; }
 Mat getMat(int id,vec2 uv0,vec2 uv1,vec4 col,vec3 N,vec3 T,float ts,int ob){
- Mat m; vec4 a=mt(id,0),b=mt(id,1),c=mt(id,2),d=mt(id,3),e=mt(id,4),f=mt(id,5),g=mt(id,6),t0=mt(id,7),t1=mt(id,8),t2=mt(id,9),t3=mt(id,10),t4=mt(id,11); vec2 uv=uvMove(id,uv0);
+ Mat m; vec4 a=mt(id,0),b=mt(id,1),c=mt(id,2),d=mt(id,3),e=mt(id,4),f=mt(id,5),g=mt(id,6),t0=mt(id,7),t1=mt(id,8),t2=mt(id,9),t3=mt(id,10),t4=mt(id,11); vec2 uv=uvMove(id,ob,uv0),uf=uv;
 #ifdef GRADS
  vec2 gx=dFdx(uv),gy=dFdy(uv),hx=dFdx(uv1),hy=dFdy(uv1);
 #endif
+ float fb=0.; if(PICS&&t0.z>0.){ vec2 s=vec2(t0.z,t1.z); float k=floor(t2.z); fb=t2.z-k; uf=cell(uv,s,mod(k+1.,t3.z),uTexN.x); uv=cell(uv,s,k,uTexN.x);
+#ifdef GRADS
+ gx/=s; gy/=s;
+#endif
+ }
  m.base=a*col; m.emit=b.rgb; m.metal=b.a; m.rough=c.x; m.occ=1.; m.cut=c.w; m.mode=int(d.x); m.trans=d.z; m.ior=d.w; m.coat=e.x; m.coatR=max(e.y,.02); m.spec=e.z; m.unlit=e.w>.5; m.atten=f.rgb; m.dens=f.a; m.specC=g.rgb; m.thin=g.a>.5; m.ns=N;
- if(PICS&&t0.x>=0.)m.base*=TEX(uTexC,t0,uv,uTexN.x);
+ if(PICS&&t0.x>=0.){ vec4 q=TEX(uTexC,t0,uv,uTexN.x); if(fb>0.)q=mix(q,TEX(uTexC,t0,uf,uTexN.x),fb); m.base*=q; }
  if(PICS&&t1.x>=0.){ vec4 r=TEX(uTexD,t1,uv,uTexN.y); m.rough*=r.g; m.metal*=r.b; }
- if(PICS&&t3.x>=0.)m.emit*=TEX(uTexC,t3,uv,uTexN.x).rgb;
+ if(PICS&&t3.x>=0.){ vec3 q=TEX(uTexC,t3,uv,uTexN.x).rgb; if(fb>0.)q=mix(q,TEX(uTexC,t3,uf,uTexN.x).rgb,fb); m.emit*=q; }
  float ow=mt(id,13).w; if(BUMP&&t2.x>=0.&&(ow>0.||dot(T,T)>.1)){ vec3 n=TEX(uTexD,t2,uv,uTexN.y).xyz*2.-1.; if(ow>0.){ int i=int(ow)-1+ob*3; m.ns=normalize(mt(0,i).xyz*n.x+mt(0,i+1).xyz*n.y+mt(0,i+2).xyz*n.z); if(dot(m.ns,N)<0.)m.ns=-m.ns; } else { n.xy*=c.y; vec3 t=normalize(T-N*dot(T,N)+1e-6); m.ns=normalize(t*n.x+cross(N,t)*ts*n.y+N*max(n.z,.05)); } }
 #ifdef GRADS
  if(t4.x>=0.){ gx=t4.z>.5?hx:gx; gy=t4.z>.5?hy:gy; m.occ=mix(1.,TEX(uTexD,t4,(t4.z>.5?uv1:uv),uTexN.y).r,c.z); }
@@ -900,7 +908,7 @@ float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*ve
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
 void main(){
  vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
- if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>1.5?.35+.5*fract(vec3(.618,.755,.569)*float(vO*7+3)):uSolidC.a>.5?mt(vM,0).rgb*vCol.rgb*(mt(vM,7).x>=0.?textureLod(uTexC,vec3(uvFix(mt(vM,7),uvMove(vM,vUv.xy),uTexN.x),mt(vM,7).x),mt(vM,7).y>15.?0.:log2(uTexN.x)-5.).rgb:vec3(1.)):uSolidC.rgb; c=min(c,vec3(.9)); // three fixed lamps that follow the camera
+ if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>1.5?.35+.5*fract(vec3(.618,.755,.569)*float(vO*7+3)):uSolidC.a>.5?mt(vM,0).rgb*vCol.rgb*(mt(vM,7).x>=0.?textureLod(uTexC,vec3(uvFix(mt(vM,7),uvAt(vM,vO,vUv.xy,uTexN.x),uTexN.x),mt(vM,7).x),mt(vM,7).y>15.?0.:log2(uTexN.x)-5.).rgb:vec3(1.)):uSolidC.rgb; c=min(c,vec3(.9)); // three fixed lamps that follow the camera
   float k=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 h=normalize(normalize(vec3(-.45,.75,.6))+vec3(0,0,1)); float s=pow(max(dot(n,h),0.),uSolid==3?60.:26.);
   vec3 L=vec3(1.,.97,.93)*k*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); if(uSolid==3)c=mix(c,vec3(.8),.5)*.6;
   o=vec4(c*L+s*(uSolid==3?.9:uSolid==2?.03:.16),1.)*fade; return; }
@@ -916,7 +924,7 @@ void main(){
  float al1=m.mode==2?m.base.a:1.; vec3 c=df*al1+sp+m.emit*al1; if(m.trans>0.){ float g=m.trans*(1.-m.metal); vec3 rd=m.thin?-V:refract(-V,N,1./m.ior); vec2 uv=gl_FragCoord.xy/uRes+(m.thin?vec2(0.):(mat3(uV)*(rd+V)).xy*vec2(uRes.y/uRes.x,1.)*.32); vec4 bh=textureLod(uBehind,clamp(uv,.001,.999),log2(uRes.y*.12)*m.rough); vec3 tint=m.base.rgb*(m.dens>0.?pow(max(m.atten,vec3(1e-3)),vec3(min(4.,uFloor.w*.3*m.dens))):vec3(1.)); c+=(bh.rgb+(1.-bh.a)*envSpec(rd,m.rough))*tint*g*(1.-fres(f0d,nv)); }
  if(only){ sun+=lum(max(shIrr(envTurn(N))*uEnvK,vec3(0.))); o=vec4(0.,0.,0.,(1.-sun.x/max(sun.y,1e-6))*fade); return; }
  c=c*(1.-cf)+cs; o=vec4(c,clamp(al1+(m.mode==2?lum(Fe):0.)*(1.-al1),0.,1.))*fade; }`;
-const CUT = `vec2 uv=uvMove(vM,vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
+const CUT = `vec2 uv=uvMove(vM,vO,vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); if(t.z>0.){ vec2 s=vec2(t.z,mt(vM,8).z); gx/=s; gy/=s; uv=cell(uv,s,floor(mt(vM,9).z),uTexN.x); } float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
 // facing and distance, for soft corners, outlines and the grid
 const GEO_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; uniform mat4 uV; void main(){ vec3 V,Ng,N=facing(V,Ng); int mode=int(mt(vM,3).x); if(mode==4||mode==3&&floorFade(vP)<.5)discard; if(mode==1){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(mat3(uV)*N,-(uV*vec4(vP,1.)).z*(mode==3?-1.:1.)); }`;
 const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
@@ -1071,7 +1079,7 @@ void main(){
       if(g<1.){ // send a feeler to one light
        if(ENV&&k.x<uPick.x){ int lo=0,hi=int(uCdfN.y)-1; for(;lo<hi;){ int q=(lo+hi)>>1; if(texelFetch(uCdf,ivec2(q,int(uCdfN.y)),0).r<=r.y)lo=q+1; else hi=q; } int y=lo; lo=0; hi=int(uCdfN.x)-1; for(;lo<hi;){ int q=(lo+hi)>>1; if(texelFetch(uCdf,ivec2(q,y),0).r<=r.x)lo=q+1; else hi=q; } vec2 u=(vec2(lo,y)+fract(r*vec2(4099.,8191.)+k.y))/uCdfN; float a=(u.x-.5)*2.*PI,t=u.y*PI; wl=envBack(vec3(sin(a)*sin(t),cos(t),-cos(a)*sin(t))); E=textureLod(uEnv,u,0.).rgb*uEnvK; pl=texelFetch(uCdf,ivec2(lo,y),0).g/(2.*PI*PI*max(sin(t),1e-4))*uPick.x; }
        else { float q=0.; bool tri=false; int t=0; if(k.x<uPick.x+uPick.y){ t=choose(org,k.y,q,tri); q*=uPick.y; } else if(SUN){ float c=uPick.x+uPick.y; for(int j=0;j<uSuns;j++){ float w=lt(j,0).y; if(w<=0.)continue; t=j; q=w; c+=w; if(k.x<c)break; } } pl=q;
-        if(TRI&&tri){ vec4 a=texelFetch(uTris,at(t*3),0),b=texelFetch(uTris,at(t*3+1),0),c=texelFetch(uTris,at(t*3+2),0); float sr=sqrt(r.x); vec2 w=vec2(sr*(1.-r.y),r.y*sr); vec3 z=a.xyz+b.xyz*w.x+c.xyz*w.y-org; float d=length(z); wl=z/d; dl=d*.9999-eps*2.; uvec4 ix=texelFetch(uIdx,at(int(a.w)),0); vec2 tu=vec2(0.); int mi=0; for(int j=0;j<uThree;j++){ int v=int(j==0?ix.x:j==1?ix.y:ix.z)*3; tu+=(j==0?1.-w.x-w.y:j==1?w.x:w.y)*uintBitsToFloat(texelFetch(uVerts,at(v+1),0).xy); mi=int(texelFetch(uVerts,at(v+2),0).z); } E=mt(mi,1).rgb; vec4 tx=mt(mi,10); if(tx.x>=0.)E*=textureLod(uTexC,vec3(uvFix(tx,uvMove(mi,tu),uTexN.x),tx.x),0.).rgb; pl*=d*d*2./max(abs(dot(cross(b.xyz,c.xyz),wl)),1e-12); }
+        if(TRI&&tri){ vec4 a=texelFetch(uTris,at(t*3),0),b=texelFetch(uTris,at(t*3+1),0),c=texelFetch(uTris,at(t*3+2),0); float sr=sqrt(r.x); vec2 w=vec2(sr*(1.-r.y),r.y*sr); vec3 z=a.xyz+b.xyz*w.x+c.xyz*w.y-org; float d=length(z); wl=z/d; dl=d*.9999-eps*2.; uvec4 ix=texelFetch(uIdx,at(int(a.w)),0); vec2 tu=vec2(0.); int mi=0,mo=0; for(int j=0;j<uThree;j++){ int v=int(j==0?ix.x:j==1?ix.y:ix.z)*3; tu+=(j==0?1.-w.x-w.y:j==1?w.x:w.y)*uintBitsToFloat(texelFetch(uVerts,at(v+1),0).xy); uvec4 y=texelFetch(uVerts,at(v+2),0); mi=int(y.z); mo=int(y.w); } E=mt(mi,1).rgb; vec4 tx=mt(mi,10); if(tx.x>=0.)E*=textureLod(uTexC,vec3(uvFix(tx,uvAt(mi,mo,tu,uTexN.x),uTexN.x),tx.x),0.).rgb; pl*=d*d*2./max(abs(dot(cross(b.xyz,c.xyz),wl)),1e-12); }
         else if((SUN||AREA||BALL)&&q>0.){ int i=t; vec4 a=lt(i,0),b=lt(i,1),e=lt(i,2),u=lt(i,3),v=lt(i,4); int ty=int(a.x); vec3 z=b.xyz-org,ln=cross(u.xyz,v.xyz); E=e.rgb*tail(length(z),v.a); if(AREA&&ty==3){ vec2 q=r*2.-1.; if(b.w>.5){ float h=sqrt(r.x),t=r.y*2.*PI; q=h*vec2(cos(t),sin(t)); } z+=u.xyz*q.x*a.z+v.xyz*q.y*a.w; float d=length(z); wl=z/d; dl=d-eps*2.; float cs=dot(wl,ln); pl=cs>0.?pl*d*d/(cs*a.z*a.w*(b.w>.5?PI:4.)):0.; }
          else if(SUN||BALL){ float cm,s2; vec3 ax; if(SUN&&(!BALL||ty==0)){ ax=b.xyz; cm=a.w; delta=cm>=1.; s2=1.-cm*cm; if(!delta)E/=2.*PI*(1.-cm); } else { float d=max(length(z),a.z*1.001+1e-9); ax=z/d; dl=max(0.,d-a.z-eps*2.); delta=a.z<=0.; E/=delta?d*d:PI*a.z*a.z; s2=min(a.z*a.z/(d*d),.9999); cm=sqrt(1.-s2); } wl=ax; if(!delta){ float om=s2/(1.+cm),ct=1.-r.x*om,sn=sqrt(max(0.,1.-ct*ct)),t=r.y*2.*PI; vec3 x,y; frame(ax,x,y); wl=normalize(x*cos(t)*sn+y*sin(t)*sn+ax*ct); pl/=2.*PI*om; } }
          if(BALL&&ty==2)E*=smoothstep(e.a,max(u.a,e.a+1e-4),dot(wl,ln)); if(v.a<0.)dl=0.; } }
@@ -1132,10 +1140,10 @@ void main(){ vec4 c=vC; if(uPic)c*=texture(uC,vUv); else { vec2 p=vUv*2.-1.; flo
 // Bones: a corner at rest in, the same corner bent out, in the form of the list everything is drawn from.
 const BEND_VS = HEAD + UNPACK + `layout(location=0) in vec3 aP; layout(location=1) in uint aN; layout(location=2) in vec2 aU; layout(location=3) in uint aT; layout(location=4) in uint aC; layout(location=5) in vec2 aV; layout(location=6) in uvec4 aJ; layout(location=7) in vec4 aW; uniform sampler2D uBones; uniform int uFrom,uCount,uMatNo,uObjNo; uniform float uTurned;
 out vec3 oP; flat out uint oN; out vec2 oU; flat out uint oT,oC; out vec2 oV; flat out uint oM,oO;
-uint packed(vec3 v,float s){ v/=max(abs(v.x)+abs(v.y)+abs(v.z),1e-30); vec2 e=v.xy; if(v.z<0.)e=(1.-abs(v.yx))*vec2(v.x<0.?-1.:1.,v.y<0.?-1.:1.); ivec2 q=ivec2(round(e*32767.)); return uint(q.x&65535)|uint((q.y&65534)|(s<0.?1:0))<<16; }
+uint packDir(vec3 v,float s){ v/=max(abs(v.x)+abs(v.y)+abs(v.z),1e-30); vec2 e=v.xy; if(v.z<0.)e=(1.-abs(v.yx))*vec2(v.x<0.?-1.:1.,v.y<0.?-1.:1.); ivec2 q=ivec2(round(e*32767.)); return uint(q.x&65535)|uint((q.y&65534)|(s<0.?1:0))<<16; }
 void bone(int j,float w,inout vec4 a,inout vec4 b,inout vec4 c){ int i=uFrom+j; ivec2 q=ivec2(i%341*3,i/341); a+=w*texelFetch(uBones,q,0); b+=w*texelFetch(uBones,q+ivec2(1,0),0); c+=w*texelFetch(uBones,q+ivec2(2,0),0); }
 void main(){ vec4 a=vec4(0.),b=a,c=a; float s=0.; for(int i=0;i<4;i++){ int j=int(aJ[i]); if(aW[i]>0.&&j<uCount){ s+=aW[i]; bone(j+1,aW[i],a,b,c); } } if(s>0.){ a/=s; b/=s; c/=s; } else bone(0,1.,a,b,c);
- vec4 p=vec4(aP,1.); oP=vec3(dot(a,p),dot(b,p),dot(c,p)); vec3 n=unDir(aN); oN=packed(uTurned*vec3(dot(cross(b.xyz,c.xyz),n),dot(cross(c.xyz,a.xyz),n),dot(cross(a.xyz,b.xyz),n)),1.); if(aT==0u)oT=0u; else { vec3 t=unDir(aT); oT=packed(vec3(dot(a.xyz,t),dot(b.xyz,t),dot(c.xyz,t)),uTurned*unSign(aT)); }
+ vec4 p=vec4(aP,1.); oP=vec3(dot(a,p),dot(b,p),dot(c,p)); vec3 n=unDir(aN); oN=packDir(uTurned*vec3(dot(cross(b.xyz,c.xyz),n),dot(cross(c.xyz,a.xyz),n),dot(cross(a.xyz,b.xyz),n)),1.); if(aT==0u)oT=0u; else { vec3 t=unDir(aT); oT=packDir(vec3(dot(a.xyz,t),dot(b.xyz,t),dot(c.xyz,t)),uTurned*unSign(aT)); }
  oU=aU; oV=aV; oC=aC; oM=uint(uMatNo); oO=uint(uObjNo); gl_Position=vec4(0.); }`;
 const NONE_FS = HEAD + 'void main(){}';
 
@@ -1417,7 +1425,7 @@ class Engine {
   layout(vbo) { const { g, gl } = this, a = g.hold('VertexArray', gl.createVertexArray(), 0), S = STRIDE * 4; gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); const f = (i, n, o) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, S, o); }, u = (i, o) => { gl.enableVertexAttribArray(i); gl.vertexAttribIPointer(i, 1, gl.UNSIGNED_INT, S, o); }; f(0, 3, 0); u(1, 12); f(2, 2, 16); u(3, 24); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, S, 28); f(5, 2, 32); u(6, 40); u(7, 44); return a; }
   // all colour pictures go in one stack and all data pictures in another, so a whole model is one draw
   pictures() {
-    const { g, gl, flat, m } = this, kinds = { colours: { ifmt: gl.SRGB8_ALPHA8, keys: ['colour', 'emission'], list: [] }, data: { ifmt: gl.RGBA8, keys: ['rough', 'normal', 'occlusion'], list: [] } }; this.layers = new Map; this.dots = new Map; m.sizes = [1, 1]; m.places = [];
+    const { g, gl, flat, m } = this, kinds = { colours: { ifmt: gl.SRGB8_ALPHA8, keys: ['colour', 'emission'], list: [] }, data: { ifmt: gl.RGBA8, keys: ['rough', 'normal', 'occlusion'], list: [] } }; this.layers = new WeakMap; this.dots = new Map; m.sizes = [1, 1]; m.places = [];
     for (const k in kinds) { const q = kinds[k]; for (const mt of flat.materials) for (const s of q.keys) { const t = mt.tex[s]; if (!t || !flat.pictures[t.picture]) continue; const id = t.picture + (t.nearest ? 'n' : '') + (mt.atlas ? 'a' : ''); let i = q.list.findIndex(x => x.id === id); if (i < 0 && q.list.length < 256) i = q.list.push({ id, t, atlas: mt.atlas }) - 1; this.layers.set(t, i); } }
     const total = kinds.colours.list.length + kinds.data.list.length; Object.keys(kinds).forEach((k, ki) => {
       const q = kinds[k]; if (!q.list.length) return; let big = 1; for (const x of q.list) { const b = flat.pictures[x.t.picture].bitmap; big = Math.max(big, b.width, b.height); } let size = Math.min(this.opt.maxTextureSize, g.max, 1 << Math.ceil(Math.log2(big))); while (size > 64 && size * size * 4 * 4 / 3 * total > this.opt.textureBudgetMB * 1048576) size /= 2; if (size < big) flat.model.warnings.push(`${ki ? 'Data' : 'Colour'} pictures were shrunk from ${big} to ${size} dots to fit the limits set`);
@@ -1428,9 +1436,13 @@ class Engine {
     });
   }
   materials() {
-    const { g, gl, flat, m } = this, fl = this.floorOf(this.options), list = flat.materials.concat({ ...MATERIAL(), name: 'Floor', colour: [...(fl.colour || [.40, .40, .41]), 1], roughness: fl.roughness ?? .55, floor: true }), H = Math.ceil(list.length / 64), O = this.turns(), T = new Float32Array(1024 * (H + Math.ceil(O.length / 4096)) * 4); T.set(O, H * 4096); m.turnAt = H; g.free(m.mat);
-    list.forEach((x, i) => { const tx = k => { const t = x.tex[k], l = t ? this.layers.get(t) ?? -1 : -1; const d = this.dots.get((k === 'colour' || k === 'emission' ? 'colours' : 'data') + l); return x.atlas && d ? [l, 16, t.uv ? 1 : 0, d[0] - 1 + (d[1] - 1) * 4096] : [l, t ? t.wrapS + 4 * t.wrapT : 0, t && t.uv ? 1 : 0, 0]; }, any = Object.values(x.tex).find(t => t) || { offset: [0, 0], scale: [1, 1], rotation: 0 }, cx = x.tex.colour || any; T.set([...x.colour.slice(0, 4), ...x.emission, x.metallic, x.roughness, x.normalScale, x.occlusion, x.alphaCutoff, x.volume ? 4 : x.floor ? 3 : x.alphaMode === 'MASK' ? 1 : x.alphaMode === 'BLEND' ? 2 : 0, x.doubleSided ? 1 : 0, x.transmission, x.ior || 1.5, x.clearcoat, x.clearcoatRoughness, x.specular, x.unlit ? 1 : 0, ...x.attenuation, x.attenuationDistance > 0 && isFinite(x.attenuationDistance) ? 1 / x.attenuationDistance : 0, ...x.specularColour, x.thin ? 1 : 0, ...tx('colour'), ...tx('rough'), ...tx('normal'), ...tx('emission'), ...tx('occlusion'), ...cx.scale, ...cx.offset, Math.cos(cx.rotation), Math.sin(cx.rotation), x.subsurface || 0, x.objectNormals ? H * 1024 + 1 : 0, x.slot || 0, 0, 0, 0, ...x.sheen, Math.max(.1, x.sheenRoughness)], i * 64); });
+    const { g, gl, flat, m } = this, fl = this.floorOf(this.options), list = flat.materials.concat({ ...MATERIAL(), name: 'Floor', colour: [...(fl.colour || [.40, .40, .41]), 1], roughness: fl.roughness ?? .55, floor: true }), H = Math.ceil(list.length / 64), O = this.turns(), P = this.moves(H * 1024 + O.length / 4), T = m.table = new Float32Array(H * 4096 + O.length + P.length); m.turnAt = H; m.wet = new Set; T.set(O, H * 4096); T.set(P, H * 4096 + O.length); g.free(m.mat);
+    list.forEach((x, i) => T.set(this.rowOf(x, i), i * 64));
     m.mat = g.tex2(1024, T.length / 4096, gl.RGBA32F, gl.RGBA, gl.FLOAT, T); this.floorKey = JSON.stringify(this.options.floor);
+  }
+  // one material as the card reads it: sixteen fours of numbers
+  rowOf(x, i) {
+    const { m } = this; const f = x.frames, n = f ? f.count || f.columns * (f.rows || 1) : 0, at = f ? ((f.frame || 0) % n + n) % n : 0, tx = (k, own) => { const t = x.tex[k], s = f && own != null ? own : +(k === 'occlusion' && !!t && !!t.uv), l = t ? this.layers.get(t) ?? -1 : -1; const d = this.dots.get((k === 'colour' || k === 'emission' ? 'colours' : 'data') + l); return x.atlas && d ? [l, 16, s, d[0] - 1 + (d[1] - 1) * 4096] : [l, t ? t.wrapS + 4 * t.wrapT : 0, s, 0]; }, any = Object.values(x.tex).find(t => t) || { offset: [0, 0], scale: [1, 1], rotation: 0 }, cx = x.tex.colour || any, c = Math.cos(cx.rotation), s = Math.sin(cx.rotation), own = m.worn.has(i); return [...x.colour.slice(0, 4), ...x.emission, x.metallic, x.roughness, x.normalScale, x.occlusion, x.alphaCutoff, x.volume ? 4 : x.floor ? 3 : x.alphaMode === 'MASK' ? 1 : x.alphaMode === 'BLEND' ? 2 : 0, x.doubleSided ? 1 : 0, x.transmission, x.ior || 1.5, x.clearcoat, x.clearcoatRoughness, x.specular, x.unlit ? 1 : 0, ...x.attenuation, x.attenuationDistance > 0 && isFinite(x.attenuationDistance) ? 1 / x.attenuationDistance : 0, ...x.specularColour, x.thin ? 1 : 0, ...tx('colour', f && f.columns), ...tx('rough', f && (f.rows || 1)), ...tx('normal', f && f.blend ? at : Math.floor(at)), ...tx('emission', n), ...tx('occlusion'), ...cx.scale, ...cx.offset, own ? 2 : c, s, x.subsurface || 0, x.objectNormals ? m.turnAt * 1024 + 1 : 0, x.slot || 0, own ? m.moveAt : 0, own ? c : 0, own ? s : 0, ...x.sheen, Math.max(.1, x.sheenRoughness)];
   }
   // which way each object is turned, for materials whose normal pictures are in object space
   turns() { const { flat } = this; if (!flat.materials.some(x => x.objectNormals)) return new Float32Array(0); const O = new Float32Array(Math.ceil(flat.parts.length * 3 / 1024) * 4096); for (const it of flat.items) { const c = it.turn, o = flat.u[it.v * STRIDE + 11] * 12; for (let k = 0; k < 9; k++) O[o + (k / 3 | 0) * 4 + k % 3] = c[k]; } return O; }
@@ -1459,7 +1471,7 @@ class Engine {
   play(i = this.anim.index) { if (!this.info || !this.info.animations[i]) return; this.anim = { index: i, time: this.anim.index === i ? this.anim.time : 0, playing: true, last: performance.now() }; this.touch(); } pause() { this.anim.playing = false; this.touch(); }
   seek(t, i = this.anim.index) { this.anim.index = i; this.anim.time = t; this.touch(); }
   // put the model in the pose for one moment of one animation
-  pose(i, t) { const { flat, g, gl, m } = this, a = flat.model.animations[i]; if (!a) return; const key = i + ':' + t; if (this.poseAt === key) return; this.poseAt = key; const r = flat.pose(a, t); if (r.to > r.from) { gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, r.from * STRIDE * 4, new Uint8Array(flat.buf, r.from * STRIDE * 4, (r.to - r.from) * STRIDE * 4)); } if (flat.indexChanged) { flat.indexChanged = false; gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, flat.idx); } const O = this.turns(); if (O.length) { gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } this.geometry++; this.fileLights(); this.info.bounds = flat.bounds; void g; }
+  pose(i, t) { const { flat, g, gl, m } = this, a = flat.model.animations[i]; if (!a) return; const key = i + ':' + t; if (this.poseAt === key) return; this.poseAt = key; if (this.aim(a, t) && !a.tracks.length) return; const r = flat.pose(a, t); if (r.to > r.from) { gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, r.from * STRIDE * 4, new Uint8Array(flat.buf, r.from * STRIDE * 4, (r.to - r.from) * STRIDE * 4)); } if (flat.indexChanged) { flat.indexChanged = false; gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, flat.idx); } const O = this.turns(); if (O.length) { gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } this.geometry++; this.fileLights(); this.info.bounds = flat.bounds; void g; }
 
   // ---- the search tree, built away from the page and sent up once
   tree() {
@@ -1472,7 +1484,7 @@ class Engine {
 
   // how much of a glowing picture falls on a triangle, where the dots are to hand; a rough look is enough
   shine(q) {
-    const t = q.tex.emission, b = t && this.flat.pictures[t.picture] && this.flat.pictures[t.picture].bitmap, d = b && b.data; if (!d) return null; const F = this.flat.f, c = Math.cos((q.tex.colour || t).rotation), s = Math.sin((q.tex.colour || t).rotation), m = q.tex.colour || t, e = V.mul(q.emission, 1 / Math.max(1e-9, lum(q.emission))), W = [[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4], [5, 5, 1], [1, 5, 5], [5, 1, 5]].map(w => { const k = w[0] + w[1] + w[2]; return w.map(v => v / k); });
+    const t = q.tex.emission, b = t && this.flat.pictures[t.picture] && this.flat.pictures[t.picture].bitmap, d = b && b.data; if (!d || q.frames) return null; const F = this.flat.f, c = Math.cos((q.tex.colour || t).rotation), s = Math.sin((q.tex.colour || t).rotation), m = q.tex.colour || t, e = V.mul(q.emission, 1 / Math.max(1e-9, lum(q.emission))), W = [[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4], [5, 5, 1], [1, 5, 5], [5, 1, 5]].map(w => { const k = w[0] + w[1] + w[2]; return w.map(v => v / k); });
     return (i, j, k) => { let sum = 0; for (const w of W) { const x = (F[i + 4] * w[0] + F[j + 4] * w[1] + F[k + 4] * w[2]) * m.scale[0], y = (F[i + 5] * w[0] + F[j + 5] * w[1] + F[k + 5] * w[2]) * m.scale[1], u = c * x + s * y + m.offset[0], v = c * y - s * x + m.offset[1], o = (Math.min(b.height - 1, Math.floor((v - Math.floor(v)) * b.height)) * b.width + Math.min(b.width - 1, Math.floor((u - Math.floor(u)) * b.width))) * 4; sum += lum([lin(d[o] / 255) * e[0], lin(d[o + 1] / 255) * e[1], lin(d[o + 2] / 255) * e[2]]); } return sum / W.length; };
   }
 
@@ -1615,11 +1627,11 @@ class Engine {
   async prepare(modes = [this.mode]) {
     for (const mode of [].concat(modes)) { if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); this.check(); const names = ['shade', 'join', 'copy', 'geo', 'shadow', 'spec', 'resize', ...(mode === 'wireframe' ? ['line'] : []), ...this.moreFor(mode)]; names.forEach(n => this.g.start(n)); while (!names.every(n => this.g.ready(n))) { await soon(true); this.check(); }
       for (const n of names) { this.g.use(n); await soon(); this.check(); } if (!this.flat) continue; if (mode === 'rendered') { await this.render({ width: 16, height: 16, mode, samples: 1 }); continue; }
-      await this.lock(async () => { this.check(); if (!this.flat) return; this.arrange(); const s = { ...this.now(), mode }, drawn = this.drawn, F = this.frameSet(16, 16, null, mode === 'stylised' ? 0 : this.g.ms); try { this.drawTriangles(F, s, 0); await this.g.done(); this.check(); if (mode !== 'stylised') { this.drawTriangles(F, s, 1); await this.g.done(); } } finally { this.dropFrame(F); this.drawn = drawn; } }); } this.touch();
+      await this.lock(async () => { this.check(); if (!this.flat) return; this.arrange(); this.sendRows(); const s = { ...this.now(), mode }, drawn = this.drawn, F = this.frameSet(16, 16, null, mode === 'stylised' ? 0 : this.g.ms); try { this.drawTriangles(F, s, 0); await this.g.done(); this.check(); if (mode !== 'stylised') { this.drawTriangles(F, s, 1); await this.g.done(); } } finally { this.dropFrame(F); this.drawn = drawn; } }); } this.touch();
   }
   // is a box in the live view? For a list of your own; pad .25 widens the sides by a quarter
   inView(pad = 0) { if (!this.flat) return () => true; const c = this.canvas, cam = this.view(this.camera, c.width || 1, c.height || 1, null); return edgesOf(M.mul(cam.P(), cam.V), pad); }
-  render(set = {}) { return this.lock(async () => { this.arrange(); this.busy = true; try { this.settle(); return await this.renderNow(set); } finally { this.busy = false; this.catchUp(); } }); }
+  render(set = {}) { return this.lock(async () => { this.arrange(); this.sendRows(); this.busy = true; try { this.settle(); return await this.renderNow(set); } finally { this.busy = false; this.catchUp(); } }); }
   async renderNow(set) {
     this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first.'); const w = Math.round(set.width || this.canvas.width), h = Math.round(set.height || this.canvas.height), mode = set.mode || this.mode, t0 = performance.now(), float = set.output === 'float'; if (!MODES.includes(mode)) throw new FuseError('unsupported', `There is no mode called ${mode}.`); if (!(w > 0 && h > 0) || w > 16384 || h > 16384) throw new FuseError('too-big', 'Choose a size between 1 and 16384 dots.'); if (mode !== 'rendered' && Math.max(w, h) > this.g.maxRb) throw new FuseError('too-big', `This graphics card can only draw this mode up to ${this.g.maxRb} dots.`);
     const world = set.world ? { type: 'studio', strength: 1, rotation: 0, ...set.world } : { ...this.world, visible: this.world.visible }; checkWorld(world); const options = mergeOptions(this.options, { grid: false, backdrop: null, ...set }), raw = float && (mode === 'preview' || mode === 'rendered'); checkLook(options.look); if (float && !raw) options.view = 'standard';
@@ -1659,8 +1671,8 @@ class Engine {
     this.drawing = true; this.lock(async () => { if (this.lost || !this.flat || !this.running) return; let more = false; try { this.bentWell(); more = await this.step(t); if (this.bentWell()) more = true; if (this.overDirty) { const l = this.shown; if (l && this.g.held.has(l[0])) this.present(...l); more = more || this.overDirty; } } catch (e) { if (this.lost || this.gl.isContextLost()) return; this.running = false; this.emit('error', e); } finally { this.drawing = false; } if (more) this.wake(); }).finally(() => { this.drawing = false; });
   }
   async step() {
-    const a = this.anim, now = performance.now(), info = this.info; if (this.onTick) this.onTick(now); this.arrange(); if (a.playing && info.animations[a.index]) { a.time = (a.time + Math.min(.1, (now - a.last) / 1000)) % Math.max(.001, info.animations[a.index].seconds); a.last = now; this.n = 0; } if ((a.playing || a.time > 0) && info.animations[a.index]) { const k = this.poseAt; this.pose(a.index, a.time); if (k !== this.poseAt) { this.n = 0; if (this.m.lines) { this.g.free(this.m.lines, this.m.lineVao); this.m.lines = null; } } }
-    const s = this.now(), glide = this.options.steady && this.mode !== 'rendered' && this.mode !== 'stylised' && (a.playing || now - (this.moved || 0) < 180), cut = glide ? STEADY[this.pace.step] : 1, W = Math.max(8, Math.round(this.canvas.width * this.options.resolution * cut)), H = Math.max(8, Math.round(this.canvas.height * this.options.resolution * cut)); if (this.mode === 'rendered' && !a.playing) { s.live = true; s.prog = this.plan(s); if (s.prog && this.treeAt === this.geometry && this.g.ready('show')) return this.stepTrace(s, ...(this.scene2d.cell > 1 ? [this.canvas.width, this.canvas.height].map(v => Math.ceil(v / this.scene2d.cell)) : [W, H]), now); if (this.treeAt !== this.geometry && now - (this.editedAt || 0) > 250) this.tree(); /* not between the strokes of an edit */ this.emit('progress', { state: 'preparing', samples: 0, of: this.options.samples }); this.waitingTrace = true; }
+    const a = this.anim, now = performance.now(), info = this.info; if (this.onTick) this.onTick(now); this.arrange(); this.sendRows(); if (a.playing && info.animations[a.index]) { a.time = (a.time + Math.min(.1, (now - a.last) / 1000)) % Math.max(.001, info.animations[a.index].seconds); a.last = now; this.n = 0; } if ((a.playing || a.time > 0) && info.animations[a.index]) { const k = this.poseAt; this.pose(a.index, a.time); if (k !== this.poseAt) { this.n = 0; if (this.m.lines && this.flat.model.animations[a.index].tracks.length) { this.g.free(this.m.lines, this.m.lineVao); this.m.lines = null; } } }
+    const s = this.now(), glide = this.options.steady && this.mode !== 'rendered' && this.mode !== 'stylised' && (a.playing || now - (this.moved || 0) < 180), cut = glide ? STEADY[this.pace.step] : 1, W = Math.max(8, Math.round(this.canvas.width * this.options.resolution * cut)), H = Math.max(8, Math.round(this.canvas.height * this.options.resolution * cut)); if (this.mode === 'rendered' && !a.playing) { s.live = true; s.prog = this.plan(s); if (s.prog && this.treeAt === this.geometry && !(now - this.slid < 250) && this.g.ready('show')) return this.stepTrace(s, ...(this.scene2d.cell > 1 ? [this.canvas.width, this.canvas.height].map(v => Math.ceil(v / this.scene2d.cell)) : [W, H]), now); if (this.treeAt !== this.geometry && now - (this.editedAt || 0) > 250) this.tree(); /* not between the strokes of an edit */ this.emit('progress', { state: 'preparing', samples: 0, of: this.options.samples }); this.waitingTrace = true; }
     const pre = this.mode === 'rendered'; if (pre) s.mode = 'preview'; const styl = s.mode === 'stylised', cell = this.cellNow(s.mode), big = styl || cell > 1, w = big ? Math.ceil(this.canvas.width / cell) : W, h = big ? Math.ceil(this.canvas.height / cell) : H, most = styl ? 1 : 24; this.live = this.live || {}; if (this.key !== s.mode + w + 'x' + h) { this.n = 0; this.key = s.mode + w + 'x' + h; }
     if (!['shade', 'join', 'copy', 'geo', 'shadow', 'spec', ...this.moreFor(s.mode)].every(k => this.g.ready(k))) return true; // the page stays free while these compile
     if (this.n < most) { const F = this.live.F = this.frameSet(w, h, this.live.F, styl ? 0 : this.g.ms), t0 = performance.now(); if (!this.n) this.seedN = 0; this.drawTriangles(F, s, this.n); this.traced = false; this.present(F.accT, big ? [this.canvas.width / cell / w, this.canvas.height / cell / h] : [1, 1], big); this.n++; await this.g.done(); this.frameMs = performance.now() - t0; if (glide) this.pace.frame(this.frameMs); if (!pre) this.emit('progress', { state: this.n >= most ? 'done' : 'drawing', samples: this.n, of: most, ms: this.frameMs }); return true; } return a.playing || pre || glide;
@@ -1894,8 +1906,12 @@ const EDIT = {
     const { cam, kx, ky, w, h } = this.sight(), v = M.point(cam.V, numbers(point, 'point', 3, 1)), z = -v[2], s = cam.flat ? 1 : z || 1e-12, a = (v[0] / s - cam.ox) / cam.hw, b = (v[1] / s - cam.oy) / cam.hh, x = (a + 1) / 2 / kx * w, y = (1 - (b + 1) / 2 / ky) * h; return { x, y, distance: z, seen: (cam.flat || z > 0) && x >= 0 && y >= 0 && x <= w && y <= h };
   },
   pick(x, y) {
-    if (this.dead || !this.flat) return null; if (!this.busy) this.arrange(); const flat = this.flat, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), k = V.dot(D, cam.fwd), t0 = cam.flat ? 0 : cam.near / k, inf = this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30, list = []; let best = null;
-    for (const it of flat.items) { if (it.hidden) continue; let a = t0, b = inf; for (let j = 0; j < 3; j++) { const i = 1 / (D[j] || 1e-300), p = (it.lo[j] - O[j]) * i, q = (it.hi[j] - O[j]) * i; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } if (a <= b + Math.abs(b) * 1e-6) list.push([a, it]); } list.sort((p, q) => p[0] - q[0]);
+    if (this.dead || !this.flat) return null; if (!this.busy) this.arrange(); const { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), k = V.dot(D, cam.fwd); return this.ray(O, D, { near: cam.flat ? 0 : cam.near / k, far: this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30 });
+  },
+  // The first thing on a line from a point, as pick() gives it. direction need not be of length 1: distances are in lengths of it. skip(node): what it goes through
+  ray(O, D, { near: t0 = 0, far: inf = 1e30, skip } = {}) {
+    if (this.dead || !this.flat) return null; if (!this.busy) this.arrange(); const flat = this.flat, list = []; let best = null;
+    for (const it of flat.items) { if (it.hidden || skip && skip(it.node)) continue; let a = t0, b = inf; for (let j = 0; j < 3; j++) { const i = 1 / (D[j] || 1e-300), p = (it.lo[j] - O[j]) * i, q = (it.hi[j] - O[j]) * i; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } if (a <= b + Math.abs(b) * 1e-6) list.push([a, it]); } list.sort((p, q) => p[0] - q[0]);
     for (const [at, it] of list) { if (best && at > best.t) break; const h = this.pickIn(it, O, D, t0, best ? best.t : inf); if (h) best = { ...h, it }; } if (!best) return null;
     const { it, t, triangle } = best, c = [0, 1, 2].map(i => { const o = (it.v + it.prim.idx[triangle * 3 + i]) * STRIDE; return [flat.f[o], flat.f[o + 1], flat.f[o + 2]]; }), N = V.norm(V.cross(V.sub(c[1], c[0]), V.sub(c[2], c[0]))), n = flat.model.nodes[it.node]; return { node: it.node, mesh: n.mesh, part: flat.model.meshes[n.mesh].prims.indexOf(it.prim), triangle, position: V.add(O, V.mul(D, t)), normal: it.flipped ? V.mul(N, -1) : N, distance: t };
   },
@@ -1918,6 +1934,76 @@ Object.assign(Flat.prototype, {
     items.forEach((it, k) => { if (it.prim === p) { this.join(it); this.dress(it); return; } const [v, i] = was[k], by = it.v - v; U.set(u.subarray(v * STRIDE, (v + it.n) * STRIDE), it.v * STRIDE); for (let j = 0; j < it.count; j++) I[it.i + j] = idx[i + j] + by; }); this.solidCount = items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0);
   }
 });
+
+// ---- materials that move: where a picture lies, its frames, glow and the rest cost a few numbers each frame, and no picture is packed again
+const QUICK = new Set(['colour', 'metallic', 'roughness', 'normalScale', 'occlusion', 'alphaCutoff', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'specular', 'subsurface', 'sheenRoughness', 'attenuationDistance', 'emission', 'sheen', 'specularColour', 'attenuation', 'unlit', 'thin', 'tex', 'frames']);
+// The same pictures as before, perhaps lying differently? Then the stacks on the card still do.
+const sameTex = (a, b) => SLOTS.every(k => !a[k] === !b[k] && (!a[k] || a[k].picture === b[k].picture && !a[k].nearest === !b[k].nearest));
+const STILL = { offset: [0, 0], scale: [1, 1], rotation: 0 };
+function moveOf(d, was) {
+  if (!d || typeof d !== 'object') throw unsure('Say how the picture lies: offset, scale or rotation.'); const o = {}; for (const k in d) { const v = d[k]; if (v === undefined) continue; if (!(k in STILL)) throw unsure(`A picture has no ${k} to move: give offset, scale or rotation.`); o[k] = k === 'rotation' ? numbers([v], k, 1, 1)[0] : [...numbers(k === 'scale' && typeof v === 'number' ? [v, v] : v, k, 2, 1)]; } return { offset: was.offset, scale: was.scale, rotation: was.rotation, ...o };
+}
+function framesOf(d, was) {
+  const o = { rows: 1, frame: 0, blend: false, ...was, ...d }, n = v => Number.isInteger(v) && v > 0 && v < 4096; for (const k in o) if (!['columns', 'rows', 'count', 'frame', 'blend'].includes(k)) throw unsure(`Frames have no setting called ${k}.`);
+  if (!n(o.columns) || !n(o.rows) || o.count != null && !(n(o.count) && o.count <= o.columns * o.rows)) throw unsure('Say how the frames lie in the picture: columns, rows, and count if the last places are empty.'); if (!Number.isFinite(o.frame)) throw unsure('frame must be a number.'); o.blend = !!o.blend; return o;
+}
+// ---- KHR_animation_pointer: what a channel of a glTF animation moves, if it is something here. what: material, light or camera, of: which ones, set: how
+const POINTS = {
+  'pbrMetallicRoughness/baseColorFactor': 'colour', 'pbrMetallicRoughness/metallicFactor': 'metallic', 'pbrMetallicRoughness/roughnessFactor': 'roughness', alphaCutoff: 'alphaCutoff', 'normalTexture/scale': 'normalScale', 'occlusionTexture/strength': 'occlusion', emissiveFactor: 'glow', 'emissive_strength/emissiveStrength': 'strength',
+  'transmission/transmissionFactor': 'transmission', 'ior/ior': 'ior', 'clearcoat/clearcoatFactor': 'clearcoat', 'clearcoat/clearcoatRoughnessFactor': 'clearcoatRoughness', 'specular/specularFactor': 'specular', 'specular/specularColorFactor': 'specularColour', 'sheen/sheenColorFactor': 'sheen', 'sheen/sheenRoughnessFactor': 'sheenRoughness', 'volume/attenuationColor': 'attenuation', 'volume/attenuationDistance': 'attenuationDistance'
+};
+const WIDTHS = { colour: 4, glow: 3, specularColour: 3, sheen: 3, attenuation: 3, offset: 2, scale: 2, color: 3 }, LIT = ['color', 'intensity', 'range', 'spot/innerConeAngle', 'spot/outerConeAngle'], LENS = ['perspective/yfov', 'perspective/znear', 'orthographic/xmag', 'orthographic/ymag', 'orthographic/znear'];
+function aimOf(t, out, J, lamps) {
+  const MOVES = ['translation', 'rotation', 'scale', 'weights']; if (t.path !== 'pointer') return t.node != null && MOVES.includes(t.path) ? { node: t.node, path: t.path } : null;
+  const p = String(((t.extensions || {}).KHR_animation_pointer || {}).pointer || ''), q = /^\/(nodes|materials|cameras|extensions\/KHR_lights_punctual\/lights)\/(\d+)\/(.+)$/.exec(p); let r = null;
+  if (q) { const i = +q[2], k = q[3], users = f => out.nodes.map((n, j) => f(n) ? j : -1).filter(j => j >= 0); if (q[1] === 'nodes') { if (out.nodes[i] && MOVES.includes(k)) return { node: i, path: k }; } else if (q[1] === 'materials') {
+      const m = out.materials[i], lies = /^(?:pbrMetallicRoughness\/)?(\w+)Texture\/extensions\/KHR_texture_transform\/(offset|scale|rotation)$/.exec(k); let set = POINTS[k.replace(/^extensions\/KHR_materials_/, '')];
+      if (lies) { const s = { baseColor: 'colour', metallicRoughness: 'rough', normal: 'normal', emissive: 'emission', occlusion: 'occlusion' }[lies[1]]; if (m && m.tex[s] && s === SLOTS.concat('colour').find(x => m.tex[x])) set = lies[2]; else if (m && m.tex[s]) return null; } // one move for a material, taken from its first picture
+      if (m && !m.volume && set) { const e = rawMaterial(J, i); if (set === 'glow' || set === 'strength') m.lit = [e.emissiveFactor || [0, 0, 0], ((e.extensions || {}).KHR_materials_emissive_strength || {}).emissiveStrength ?? 1]; r = { what: 'material', of: [i], set }; } }
+    else if (q[1] === 'cameras') { if (LENS.includes(k)) r = { what: 'camera', of: users(n => n.camera && n.camera === (J.cameras || [])[i]), set: k }; } else if (LIT.includes(k)) r = { what: 'light', of: users(n => n.light && n.light === lamps[i]), set: k }; }
+  if (!r) out.warnings.push(`An animation moves ${p || 'something'}, which is left still here`); return r;
+}
+const rawMaterial = (J, i) => (J.materials || [])[i] || {};
+
+Object.assign(Engine.prototype, {
+  // Where the pictures of a material lie, or those on one node: { node }. A node's own move comes on top of its material's, so many things can share one and still differ.
+  moveTexture(target, d) {
+    const flat = this.opened(); if (target && typeof target === 'object') {
+      const i = findIn(flat.model.nodes, target.node, 'node'), n = flat.model.nodes[i]; if (n.mesh < 0) throw unsure(`${n.name} has no mesh of its own to move a picture on.`); const o = d == null ? null : moveOf(d, n.move || STILL); return this.edit(() => { if (!n.gone) this.slideNode(n, i, o || moveOf(d || {}, STILL), !o); });
+    }
+    const i = findIn(flat.model.materials, target, 'material'), q = flat.model.materials[i], first = q.tex.colour || Object.values(q.tex).find(Boolean); if (!first) throw unsure(`${q.name} has no picture to move.`); const o = moveOf(d || STILL, first); this.edit(() => { if (!q.gone) this.renumber(i, { tex: lying(q.tex, o) }); });
+  },
+  slideNode(n, i, move, off) {
+    const { flat, m } = this, had = n.move; n.move = off && !(had && this.onCard && m.moveAt) ? null : move; if (off && !had) return; if (this.due || !this.onCard || !m.table) return this.change({ materials: true });
+    const mine = flat.items.filter(it => it.node === i); if (!m.moveAt || mine.some(it => !m.worn.has(it.material))) this.materials(); else for (const it of mine) { const at = m.moveAt + it.object * 2; m.table.set(moveRow(move), at * 4); m.wet.add(at >> 10); }
+    if (off) n.move = null; this.slides(mine.map(it => flat.materials[it.material]));
+  },
+  // the table of nodes' own moves, two fours for each object, when there are any; which materials they wear is kept too
+  moves(at) {
+    const { flat, m } = this, N = flat.model.nodes, mine = flat.items.filter(it => N[it.node].move); m.worn = new Set(mine.map(it => it.material)); m.moveAt = mine.length ? at : 0; if (!mine.length) return new Float32Array(0);
+    const P = new Float32Array(Math.ceil(flat.parts.length / 512) * 4096); for (let k = 0; k < P.length; k += 8) P[k] = P[k + 1] = P[k + 4] = 1; for (const it of mine) P.set(moveRow(N[it.node].move), it.object * 8); return P;
+  },
+  // some numbers of a material, and nothing else
+  renumber(i, o) {
+    const { flat, m } = this, q = flat.model.materials[i]; if (o.tex) for (const k of SLOTS) if (o.tex[k] && q.tex[k] && this.layers.has(q.tex[k])) this.layers.set(o.tex[k], this.layers.get(q.tex[k]));
+    const lies = o.tex || 'frames' in o, deep = 'emission' in o || 'subsurface' in o || lies && q.tex.emission && lum(q.emission) > 0; Object.assign(q, o); if (this.due || !this.onCard || !m.table) return this.change({ materials: true, deep });
+    m.table.set(this.rowOf(q, i), i * 64); m.wet.add(i >> 6); if (deep) { this.treeAt = this.treeJob = -1; this.editedAt = performance.now(); } if (lies) this.slides([q]); else { if (q.alphaMode !== 'OPAQUE' || q.transmission > 0) this.shadowKey = null; this.touch(); }
+  },
+  slides(all) { if (all.some(q => q.alphaMode !== 'OPAQUE' || q.transmission > 0)) this.shadowKey = null; this.slid = performance.now(); this.touch(); }, // Rendered shows Preview until things lie still
+  sendRows() { const m = this.m; if (!m || !m.wet || !m.wet.size || !this.onCard) return; const { gl } = this; gl.bindTexture(gl.TEXTURE_2D, m.mat); for (const y of m.wet) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, 1024, 1, gl.RGBA, gl.FLOAT, m.table, y * 4096); m.wet.clear(); },
+  // what an animation does to materials, lamps and cameras at one moment. Another animation starts from how things were
+  aim(a, t) {
+    const { flat } = this, N = flat.model.nodes, Q = flat.model.materials, was = this.aimed; if (was && was.a !== a) { this.aimed = null; if (was.flat === flat) for (const f of was.undo) f(); } if (!a.aims) { this.sendRows(); return false; }
+    const on = this.aimed ||= { a, flat, undo: [] }, first = !on.set; on.set = true; const change = new Map; let lamps = false;
+    for (const x of a.aims) { const v = sample(x, t), one = WIDTHS[x.set] ? v.slice(0, WIDTHS[x.set]) : v[0]; for (const i of x.of) {
+      if (x.what === 'material') { const q = Q[i]; if (!q || q.gone) continue; let o = change.get(i); if (!o) { change.set(i, o = {}); if (first) { const old = { ...q }; on.undo.push(() => { if (Q[i] === q && !q.gone) this.renumber(i, { ...Object.fromEntries([...QUICK].map(k => [k, old[k]])), lit: old.lit }); }); } }
+        if (x.set in STILL) { const tex = o.tex || q.tex; o.tex = lying(tex, moveOf({ [x.set]: one }, tex.colour || Object.values(tex).find(Boolean))); } else if (x.set === 'glow' || x.set === 'strength') { const [f, s] = o.lit || q.lit; o.lit = x.set === 'glow' ? [one, s] : [f, one]; o.emission = V.mul(o.lit[0], o.lit[1]); } else o[x.set] = one; continue; }
+      const n = N[i], key = x.what; if (!n || n.gone || !n[key]) continue; lamps = true; if (first) { const old = n[key]; on.undo.push(() => { if (N[i] === n) n[key] = old; }); } const [k, sub] = x.set.split('/'); n[key] = { ...n[key], [k]: sub ? { ...n[key][k], [sub]: one } : one }; } }
+    for (const [i, o] of change) this.renumber(i, o); if (lamps && !a.tracks.length) this.fileLights(); this.sendRows(); return true;
+  }
+});
+const lying = (tex, o) => { const T = {}; for (const k in tex) T[k] = tex[k] && { ...tex[k], ...o }; return T; };
+const moveRow = o => [...o.scale, ...o.offset, Math.cos(o.rotation), Math.sin(o.rotation), 0, 0];
 
 // ---- for editors: paint on a picture of the loaded model
 // The part of a copy that a patch of the picture can show in. The copy is w by h dots; lod is how far down the picture it reads, and each step down reads twice as far to the sides.
@@ -3554,8 +3640,8 @@ function heardFrom(at, ear, range = 20) {
 }
 /** A camera, as engine.getCamera() gives it, as an ear. { eye, right } is let through. */
 function earOf(c) {
-  if (c.eye) return { eye: c.eye, right: c.right || [1, 0, 0] };
-  const m = c.matrix || (c.position ? M.look(c.position, c.target || [0, 0, 0], c.up) : M.id()); return { eye: [m[12], m[13], m[14]], right: V.norm([m[0], m[1], m[2]]) };
+  if (c.eye) return { eye: c.eye, right: c.right || [1, 0, 0], up: c.up || [0, 1, 0] };
+  const m = c.matrix || (c.position ? M.look(c.position, c.target || [0, 0, 0], c.up) : M.id()); return { eye: [m[12], m[13], m[14]], right: V.norm([m[0], m[1], m[2]]), up: V.norm([m[4], m[5], m[6]]) };
 }
 /** Notes made on the spot, so there is no file to fetch. Each is [wave, from (Hz), to (Hz), starts at, lasts (seconds), loudness]. Gives a function that ends them at a time on the audio clock. */
 function playNotes(audio, notes, { loop, out, done, from: begins = audio.currentTime }) {
@@ -3579,7 +3665,7 @@ FuseEngine.heardFrom = heardFrom;
 FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = typeof document === 'undefined' ? null : document, context, limiter = true, background = false, seed = Math.random() * 2 ** 32, memory = 128, loads = 4 } = {}) => {
   const G = typeof globalThis === 'undefined' ? {} : globalThis, Make = G.AudioContext || G.webkitAudioContext, make = typeof context === 'function' ? context : context ? () => context : Make ? () => new Make : null;
   const level = v => Math.max(0, Number.isFinite(+v) ? +v : 0), levels = { music: 1, effects: 1, ...groups }, mix = new Mixer(levels, level(volume), limiter), clips = new Map, live = new Set, problems = [], off = [], count = { taken: 0, refused: 0, late: 0, skipped: 0, released: 0 };
-  let audio = null, music = null, over = false, held = false, hidden = false, tapped = false, ear = { eye: [0, 0, 0], right: [1, 0, 0] }, dead = !make, any = seeded(seed);
+  let audio = null, music = null, space = null, over = false, held = false, hidden = false, tapped = false, ear = { eye: [0, 0, 0], right: [1, 0, 0] }, dead = !make, any = seeded(seed);
   const slide = (param, v, s = .03) => param.setTargetAtTime(v, audio.currentTime, s), quiet = p => { if (p && p.catch) p.catch(() => {}); }, problem = text => { if (!problems.includes(text)) problems.push(text); };
   function open() { // the way out is made the first time it is needed
     if (over || dead) return false; if (audio) return true;
@@ -3610,7 +3696,7 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
   }
   const opened = new Set; let clock = 0; // those open now, and which was used last
   /** Lets go of what was used longest ago, never of what is sounding, until the rest fits. It is opened again if it is wanted. */
-  function thin(keep) { let all = 0; for (const c of opened) all += c.bytes; if (all <= memory * 1048576) return; const now = new Set([...live].map(v => v.file)); for (const c of [...opened].sort((a, b) => a.used - b.used)) { if (all <= memory * 1048576) return; if (c === keep || now.has(c)) continue; all -= c.bytes; c.bytes = 0; c.ready = null; opened.delete(c); count.released++; } }
+  function thin(keep) { let all = 0; for (const c of opened) all += c.bytes; if (all <= memory * 1048576) return; const now = new Set([...live].map(v => v.file)); for (const c of [...opened].sort((a, b) => a.used - b.used)) { if (all <= memory * 1048576) return; if (c === keep || c.kept || now.has(c)) continue; all -= c.bytes; c.bytes = 0; c.ready = null; opened.delete(c); count.released++; } }
   function decode(c, soon = 2) { // once for each sound, when it is first wanted. STREAMED: it is long, so it is not opened whole
     if (c.sheet) return decode(c.sheet, soon); if (!c.sorted) { c.sorted = true; if (Array.isArray(c.source)) { c.others = playable(c.source); c.source = c.others.shift(); } } if (c.stream && canStream()) return Promise.resolve(STREAMED); c.soon = Math.max(c.soon || 0, soon); if (c.ready) return c.ready;
     const mine = c.ready = (async () => {
@@ -3624,7 +3710,10 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
     const p = typeof v.at === 'function' ? v.at() : v.at; return p == null ? (typeof v.at === 'function' ? null : undefined) : p;
   }
   const dud = () => ({ get playing() { return false; }, get time() { return 0; }, stop() {}, volume() {}, move() {} });
+  const hear = (p, v) => space ? space.hear(p, v, ear) : heardFrom(p, ear, v.range);
   const heardNow = () => { if (audio && !over) mix.heard([...live].filter(v => v.heard > .003 && !v.asleep).map(v => v.group)); };
+  /** Changes how fast a voice goes, keeping count of where it is. */
+  const pace = (v, times) => { if (v.stream || !v.source || v.ended || audio.currentTime < v.began) return; const at = placeIn(v), rate = v.pace * times; if (Math.abs(rate / v.rate - 1) < 1e-4) return; v.from0 = at; v.began = audio.currentTime; v.rate = rate; slide(v.source.playbackRate, rate, .02); };
   /** How far into its sound a voice is, going round with it. */
   function placeIn(v) { if (v.stream) return v.stream.time; let at = v.from0 + Math.max(0, audio.currentTime - v.began) * v.rate; const L = v.round; if (L && at >= L[1]) at = L[0] + (at - L[0]) % (L[1] - L[0]); return at; }
   /** Sets a voice's sound going, from a place in it. It can be let go again without ending the voice: see rest(). */
@@ -3635,16 +3724,17 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
       if (!still()) return; if (!b) return v.done(); const now = audio.currentTime, p = c.part, begin = p ? p.start : 0, L = v.points; v.began = Math.max(now, v.when);
       if (b === STREAMED) { const s = v.stream = streamFor(c), go = () => { if (still()) s.start(v.gain, { loop: v.loop && (L || true), rate: v.rate, done, failed: m => { problem(`${c.name} could not be opened: ${m}`); done(); }, at }); }; v.halt = t => { v.stream = null; setTimeout(() => s.end(), Math.max(0, (t - audio.currentTime) * 1000 + 20)); }; if (held || hidden) s.held = true; if (v.when > now) setTimeout(go, (v.when - now) * 1000); else go(); return; }
       if (now - v.when > .05 && !at) { count.late++; if (now - v.when > c.late) { count.skipped++; return v.done(); } } const n = audio.createBufferSource(), long = p ? p.length : b.duration; n.buffer = b; n.playbackRate.value = v.rate; n.loop = v.loop; if (v.loop) { v.round = L || [0, long]; if (at >= v.round[1]) at = v.round[0] + (at - v.round[0]) % (v.round[1] - v.round[0]); if (L || p) { n.loopStart = begin + v.round[0]; n.loopEnd = begin + v.round[1]; } }
-      v.from0 = at; n.connect(v.gain); n.onended = done; if (v.loop || !p) n.start(v.began, begin + at); else n.start(v.began, begin + at, long - at); v.halt = t => { try { n.stop(t); } catch { /* over already */ } };
+      v.from0 = at; n.connect(v.gain); v.source = n; n.onended = done; if (v.loop || !p) n.start(v.began, begin + at); else n.start(v.began, begin + at, long - at); v.halt = t => { try { n.stop(t); } catch { /* over already */ } };
     });
   }
   /** A loop nobody can hear lets go of its sound, and remembers where it would be by now. */
-  function rest(v) { const at = placeIn(v), t = audio.currentTime; if (v.stream) v.round = v.points || (v.stream.el.duration > 0 ? [0, v.stream.el.duration] : null); v.turn = null; if (v.halt) v.halt(t + .1); v.halt = null; v.stream = null; v.asleep = true; v.from0 = at; v.began = t; }
+  function rest(v) { const at = placeIn(v), t = audio.currentTime; if (v.stream) v.round = v.points || (v.stream.el.duration > 0 ? [0, v.stream.el.duration] : null); v.turn = null; if (v.halt) v.halt(t + .1); v.halt = null; v.stream = null; v.source = null; v.asleep = true; v.from0 = at; v.began = t; }
   function begin(c, how, name, path = [c.name]) {
-    const gain = audio.createGain(), pan = audio.createStereoPanner ? audio.createStereoPanner() : null, loop = how.loop ?? c.loop, v = { clip: c.name, file: c.sheet || c, path, from: how.from ?? how.node ?? null, node: how.node ?? null, at: how.at, range: how.range ?? c.range ?? 20, loud: level(how.volume ?? 1), own: level(span(c.volume, 1, any)) * (how.own ?? 1), set: how.set ?? null, loop: !!loop, points: Array.isArray(loop) ? loop : Array.isArray(c.loop) ? c.loop : null, group: name, priority: +(how.priority ?? c.priority) || 0, rate: (how.rate > 0 ? how.rate : 1) * span(c.rate, 1, any), when: audio.currentTime + level(how.after), gain, pan, ended: false, halt: null };
-    const p = whereIs(v), h = p ? heardFrom(p, ear, v.range) : null, full = v.heard = p === null ? 0 : v.loud * v.own * (h ? h.gain : 1), to = mix.bus(name).in; if (how.fade > 0) { gain.gain.setValueAtTime(0, v.when); gain.gain.linearRampToValueAtTime(full, v.when + how.fade); v.fading = v.when + how.fade; } else gain.gain.value = full; if (pan) { if (h) pan.pan.value = h.pan; gain.connect(pan); pan.connect(to); } else gain.connect(to);
-    v.done = () => { v.ended = true; live.delete(v); gain.disconnect(); if (pan) pan.disconnect(); if (v.stream) v.stream.end(); heardNow(); };
-    v.stop = (fade = .03) => { if (v.ended) return; v.ended = true; live.delete(v); const t = audio.currentTime, end = t + Math.max(.005, fade), g = gain.gain, now = g.value; g.cancelScheduledValues(t); g.setValueAtTime(now, t); g.linearRampToValueAtTime(0, end); if (v.halt) v.halt(end); if (!drawn()) setTimeout(() => { gain.disconnect(); if (pan) pan.disconnect(); }, (fade + 2) * 1000); heardNow(); };
+    const gain = audio.createGain(), placed = space && (how.at ?? how.node) != null, pan = !placed && audio.createStereoPanner ? audio.createStereoPanner() : null, loop = how.loop ?? c.loop, v = { clip: c.name, file: c.sheet || c, path, from: how.from ?? how.node ?? null, node: how.node ?? null, at: how.at, range: how.range ?? c.range ?? 20, loud: level(how.volume ?? 1), own: level(span(c.volume, 1, any)) * (how.own ?? 1), set: how.set ?? null, loop: !!loop, points: Array.isArray(loop) ? loop : Array.isArray(c.loop) ? c.loop : null, group: name, priority: +(how.priority ?? c.priority) || 0, rate: (how.rate > 0 ? how.rate : 1) * span(c.rate, 1, any), when: audio.currentTime + level(how.after), gain, pan, ended: false, halt: null, space: { ...c.space, ...how.space } }; v.pace = v.rate;
+    const p = whereIs(v), h = p ? hear(p, v) : null, full = v.heard = p === null ? 0 : v.loud * v.own * (h ? h.gain : 1), to = mix.bus(name).in; if (how.fade > 0) { gain.gain.setValueAtTime(0, v.when); gain.gain.linearRampToValueAtTime(full, v.when + how.fade); v.fading = v.when + how.fade; } else gain.gain.value = full; if (placed) v.way = space.join(v, audio, to, h); else if (pan) { if (h) pan.pan.value = h.pan; gain.connect(pan); pan.connect(to); } else gain.connect(to);
+    const leave = () => { gain.disconnect(); if (pan) pan.disconnect(); if (v.way) v.way(); };
+    v.done = () => { v.ended = true; live.delete(v); leave(); if (v.stream) v.stream.end(); heardNow(); };
+    v.stop = (fade = .03) => { if (v.ended) return; v.ended = true; live.delete(v); const t = audio.currentTime, end = t + Math.max(.005, fade), g = gain.gain, now = g.value; g.cancelScheduledValues(t); g.setValueAtTime(now, t); g.linearRampToValueAtTime(0, end); if (v.halt) v.halt(end); if (!drawn()) setTimeout(leave, (fade + 2) * 1000); heardNow(); };
     v.handle = { get playing() { return !v.ended; }, get time() { return v.ended ? 0 : placeIn(v); }, stop: v.stop, volume(x) { v.loud = level(x); if (!v.ended && whereIs(v) === undefined) { v.heard = v.loud * v.own; mix.glide(gain.gain, v.heard, .03); } }, move(at) { v.at = at; v.node = null; } };
     live.add(v); v.file.used = ++clock; if (h && !h.gain && v.loop) { v.from0 = 0; v.began = v.when; v.asleep = true; } else sounds(v, c); heardNow(); return v;
   }
@@ -3681,9 +3771,9 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
      * Names a sound. source: an address, a list of them for the first this browser plays, a File or Blob, bytes, an AudioBuffer, { notes: [...] }, { any: [names] } for one of several, or { all: [names] } for several together. Nothing is fetched until it is wanted.
      * volume and rate: a number, or [least, most] for a different one each time. late: a sound that would start more than that many seconds late is left out. loop: true, or [from, to] in seconds, with what comes before heard once. stream: true plays it as it arrives, false opens it whole; long ones are streamed unless you say.
      */
-    add(name, source, { volume: v = 1, rate, loop, stream, group: g, range, priority, most: m, every, pick, late } = {}) {
+    add(name, source, { volume: v = 1, rate, loop, stream, group: g, range, priority, most: m, every, pick, late, space: air } = {}) {
       if (!source) throw unsure(`${name} needs a sound: an address, a file, its bytes, or notes.`); const list = k => Array.isArray(source[k]) && source[k].length ? source[k] : null, was = find(name); if (was) letGo(was); if (Array.isArray(loop) && !(loop[1] > loop[0] && loop[0] >= 0)) throw unsure(`${name} has to loop from one time to a later one.`);
-      clips.set(String(name), { name: String(name), source, notes: list('notes'), any: list('any'), all: list('all'), volume: Array.isArray(v) ? v : level(v), rate, loop, stream, group: g, range, priority, most: m, every, pick, late, played: -Infinity }); return api;
+      clips.set(String(name), { name: String(name), source, notes: list('notes'), any: list('any'), all: list('all'), volume: Array.isArray(v) ? v : level(v), rate, loop, stream, group: g, range, priority, most: m, every, pick, late, space: air, played: -Infinity }); return api;
     },
     /** Many sounds in one file. sheet: { fuseSounds: 1, cues: { name: { start, length, loop, volume, ... } } }, with times in seconds. A cue can also be { any } or { all } of the others. */
     addSheet(source, sheet) {
@@ -3698,6 +3788,8 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
       const idle = typeof names.at(-1) === 'object' && names.pop().idle; if (!open()) return false; const get = async (c, deep = 0) => { if (!c || deep > 7) return false; if (c.notes) return true; const more = c.any || c.all; if (more) return (await Promise.all(more.map(q => get(find(inner(q).cue), deep + 1)))).every(Boolean); const b = await decode(c, idle ? 0 : 1); if (b !== STREAMED) return !!b; if (over) return false; const s = c.ahead ||= streamFor(c), ok = await s.decks[0].ready; if (!ok) problem(`${c.name} could not be opened: ${s.why}`); return ok; };
       return (await Promise.all((names.length ? names.map(find) : [...clips.values()]).map(c => get(c)))).every(Boolean);
     },
+    /** The whole of a sound, opened, as an AudioBuffer, for players of your own such as Fuse Music. It is kept until you say false. Null if it cannot be opened. */
+    async buffer(name, keep = true) { const f = find(name), c = f && (f.sheet || f); if (!c || c.notes || c.any || c.all) return null; c.kept = keep; if (!keep) return null; if (!open()) return null; if (c.stream !== false) { c.stream = false; c.ready = null; } return decode(c, 1); },
     /**
      * Starts a sound, and gives { playing, time, stop(fade), volume(v), move(at) }, or null when there is none of that name. at: [x, y, z] or a function that gives one.
      * node: a node of the engine's model. from: whose sound it is, for stop(). after: seconds to wait, to the dot. fade: seconds to come in over. A loop that is going round already, from the same one, carries on.
@@ -3733,12 +3825,14 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
     seed(n) { any = seeded(n); for (const c of clips.values()) c.last = undefined; return api; },
     /** Once a frame: moves the ear and the sounds. camera: as engine.getCamera() gives it, or { eye, right }. A loop ends with the thing it came from; a short sound is left to finish where it was. */
     update(camera = engine && engine.getCamera()) {
-      if (camera) ear = earOf(camera); if (!audio || over) return;
+      if (camera) ear = earOf(camera); if (space) ear = space.ear(ear, camera) || ear; if (!audio || over) return;
       for (const v of [...live]) {
-        const p = whereIs(v); if (p === undefined) continue; if (p === null) { if (v.loop) v.stop(.1); else { v.node = null; v.at = v.last; } continue; } v.last = p; const h = heardFrom(p, ear, v.range); v.heard = h.gain * v.loud * v.own; if (!(v.fading > audio.currentTime)) slide(v.gain.gain, v.heard); if (v.pan) slide(v.pan.pan, h.pan);
+        const p = whereIs(v); if (p === undefined) continue; if (p === null) { if (v.loop) v.stop(.1); else { v.node = null; v.at = v.last; } continue; } v.last = p; const h = hear(p, v); v.heard = h.gain * v.loud * v.own; if (!(v.fading > audio.currentTime)) slide(v.gain.gain, v.heard); if (v.pan) slide(v.pan.pan, h.pan);
         if (v.loop && !v.asleep && !h.gain) rest(v); else if (v.asleep && h.gain) { const c = find(v.clip); if (c && room(v.group, v.priority, v.path, v.set)) sounds(v, c, placeIn(v)); }
-      } heardNow();
+      } if (space) space.step([...live].filter(v => v.way && !v.ended), ear, pace); heardNow();
     },
+    /** Hands places over to something that knows more about them, such as Fuse Space. null goes back to left and right. */
+    use(what) { space = what || null; const c = engine && engine.getCamera && engine.getCamera(); if (space && c) ear = space.ear(earOf(c), c) || ear; return api; },
     /** For sound that something else makes, such as Fuse Synth: { audio, to }, the AudioContext and what to connect to for that group. Null where there is no sound. */
     out(name = 'music') { if (!open()) return null; wake(); return { audio, to: mix.bus(name).in }; },
     /** Holds everything where it is while the game is paused, and lets it go on again. */
@@ -3764,7 +3858,7 @@ function checkMaterial(d, pictures, was) {
   if (!d || typeof d !== 'object') throw unsure('Say what the material is like: colour, roughness and so on.'); const o = {}, plain = MATERIAL();
   for (const k in d) { const v = d[k]; if (v === undefined) continue;
     if (k === 'colour') o.colour = inkOf(v); else if (TINTS.includes(k)) o[k] = [...numbers(v, k, 3, 1)]; else if (NUMBERS.includes(k)) { if (typeof v !== 'number' || Number.isNaN(v) || v !== Infinity && !Number.isFinite(v) || v === Infinity && k !== 'attenuationDistance') throw unsure(`${k} must be a number.`); o[k] = v; }
-    else if (k === 'alphaMode') o[k] = oneOf(v, ['OPAQUE', 'MASK', 'BLEND'], k); else if (k === 'name') o.name = String(v); else if (k === 'volume') o.volume = v;
+    else if (k === 'alphaMode') o[k] = oneOf(v, ['OPAQUE', 'MASK', 'BLEND'], k); else if (k === 'name') o.name = String(v); else if (k === 'volume') o.volume = v; else if (k === 'frames') o.frames = v && framesOf(v, was && was.frames);
     else if (k === 'tex') { o.tex = { ...(was && was.tex) }; for (const s in v) { if (!SLOTS.includes(s)) throw unsure(`A material has no picture called ${s}: it has ${SLOTS.join(', ')}.`); const t = v[s]; if (t == null) { delete o.tex[s]; continue; } const own = typeof t === 'object' ? t : { picture: t }; o.tex[s] = { ...PLAIN(0), ...own, picture: findIn(pictures, own.picture, 'picture') }; } }
     else if (typeof plain[k] === 'boolean') o[k] = !!v; else throw unsure(`A material has no setting called ${k}.`); } return o;
 }
@@ -3800,7 +3894,8 @@ Object.assign(Engine.prototype, {
   addMaterial(d = {}) { const flat = this.opened(), all = flat.model.materials, o = checkMaterial(d, flat.pictures), i = putIn(all, null); all[i] = materialFrom({ ...o, colour: o.colour || [1, 1, 1, 1] }, `Material ${i + 1}`); this.change({ materials: true, pictures: !!d.tex }); return i; },
   setMaterial(target, d) {
     const flat = this.opened(), all = flat.model.materials, i = findIn(all, target, 'material'), q = all[i], o = checkMaterial(d, flat.pictures, q), clear = clearOf({ ...q, ...o }) !== clearOf(q); if ('volume' in o) { const v = volumeOf(o.volume); if (v) Object.assign(o, { ...volumeMaterial(v, o.name ?? q.name), index: o.index ?? q.index }); else delete o.volume; }
-    const what = { materials: true }; if (o.tex) what.pictures = true; if (clear || o.volume || o.tex && o.tex.normal && !q.tex.normal) what.items = true; if (['alphaMode', 'alphaCutoff', 'transmission', 'emission', 'subsurface', 'tex'].some(k => k in o)) what.deep = true; this.change(what, () => { if (q.gone) return false; Object.assign(q, o); });
+    const same = !o.tex || sameTex(o.tex, q.tex); if (same && !clear && !q.volume && !o.volume && !('atlas' in o) && Object.keys(o).every(k => QUICK.has(k))) return this.edit(() => { if (!q.gone) this.renumber(i, o); });
+    const what = { materials: true }; if (!same) what.pictures = true; if (clear || o.volume || o.tex && o.tex.normal && !q.tex.normal) what.items = true; if (['alphaMode', 'alphaCutoff', 'transmission', 'emission', 'subsurface', 'tex'].some(k => k in o)) what.deep = true; this.change(what, () => { if (q.gone) return false; Object.assign(q, o); });
   },
   // take a material out. One that is in use has to be let go of first
   removeMaterial(target) { const flat = this.opened(), all = flat.model.materials, i = findIn(all, target, 'material'); if (flat.model.meshes.some(m => m.prims.some(p => p.material === i))) throw unsure(`${all[i].name} is in use: give the meshes that wear it another with useMaterial() first.`); this.change({ materials: true, deep: true }, () => { all[i] = { ...MATERIAL(), name: null, gone: true }; if (flat.plain === i) flat.plain = -1; }); },
@@ -3854,7 +3949,7 @@ Object.assign(Engine.prototype, {
       const M0 = flat.model, group = this.addNode({ ...opt, name: opt.name || from.name, mesh: null, light: null, camera: null }), size = from.meshes.reduce((s, m) => s + m.prims.reduce((a, p) => a + p.pos.length / 3, 0), flat.vertices); if (size > 2e7) { this.removeNode(group); throw new FuseError('too-big', 'That would make the scene too big: the limit is ten million triangles.'); }
       const pics = from.pictures.map(p => p && putIn(flat.pictures, p)), mats = from.materials.map(q => { for (const k in q.tex) if (q.tex[k]) q.tex[k] = { ...q.tex[k], picture: pics[q.tex[k].picture] }; return putIn(M0.materials, q); }), meshes = from.meshes.map(q => { for (const p of q.prims) p.material = mats[p.material] ?? -1; return putIn(M0.meshes, q); }), nodes = from.nodes.map(n => putIn(M0.nodes, n)), skins = from.skins.map(s => M0.skins.push({ ...s, joints: s.joints.map(j => nodes[j]) }) - 1), k = from.lightScale / M0.lightScale;
       from.nodes.forEach(n => { n.children = n.children.map(c => nodes[c]); n.parent = n.parent < 0 ? -1 : nodes[n.parent]; if (n.mesh >= 0) n.mesh = meshes[n.mesh] ?? -1; if (n.skin >= 0) n.skin = skins[n.skin] ?? -1; if (n.light) n.light = { ...n.light, intensity: (n.light.intensity ?? 1) * k }; }); for (const r of from.roots) { from.nodes[r].parent = group; M0.nodes[group].children.push(nodes[r]); }
-      const animations = from.animations.map(a => M0.animations.push({ ...a, tracks: a.tracks.map(t => ({ ...t, node: nodes[t.node] })) }) - 1); M0.warnings.push(...from.warnings); this.change({ items: true, materials: true, pictures: pics.some(p => p != null) }); return { node: group, nodes, meshes, materials: mats, animations };
+      const animations = from.animations.map(a => M0.animations.push({ ...a, tracks: a.tracks.map(t => ({ ...t, node: nodes[t.node] })), aims: a.aims && a.aims.map(t => ({ ...t, of: t.of.map(i => (t.what === 'material' ? mats : nodes)[i]) })) }) - 1); M0.warnings.push(...from.warnings); this.change({ items: true, materials: true, pictures: pics.some(p => p != null) }); return { node: group, nodes, meshes, materials: mats, animations };
     });
   }
 });

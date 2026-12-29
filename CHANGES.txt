@@ -6,6 +6,7 @@ Not released yet
 * A scene can start empty and be built while it is open. engine.clear opens one with nothing in it. addNode, addMesh, addMaterial and addTexture put things in, setNode, setMaterial, useMaterial and setParent change them, and removeNode takes them out, all without loading a model again.
 * append opens another file inside the scene you have, and batch makes many changes as one.
 * load can open a file with no surfaces, such as one with only lamps, if you ask with empty: true.
+* Materials that move. engine.moveTexture slides, scales and turns the pictures of a material, or of one node of many that share it, every frame for a few numbers. setMaterial no longer packs the pictures again for that, nor for glow, metal, coat or clear parts. A material can show the frames of a sheet, with one running into the next, and glTF files that animate materials, lamps and cameras (KHR_animation_pointer) play.
 * Marks for editors can do more: outlines round a node, rings and discs, joined lines with round corners, dots of other shapes and sizes, a colour for each corner, an edge that keeps lines clear on pale models, and handles that stay the same size however far off they are.
 * Marks behind the model can be dimmed as well as hidden. overlay.update changes one setting and leaves the rest, and a mark sent every frame uses the same memory on the card.
 * Labels, pictures and bars can stand in the scene, with engine.sprites. They follow a node, face you or lie still, and are measured in pixels or metres. Finished pictures include them.
@@ -19,6 +20,10 @@ Not released yet
 * Sounds can have a priority and a limit. When there are too many, the least important makes way, then the quietest, then the oldest. Loops too far off to hear rest until you come back.
 * Sounds load a few at a time with the wanted ones first, and those not used lately are let go when there are too many. A sound can have several files, and the first the browser plays is used.
 * Fuse Synth, a small file of its own, plays MIDI files and tunes written as text, with a little synth or with old handheld voices: two pulses, a wave and noise. Tempo, key and each channel's volume can change as it plays.
+* Fuse Music, another small file of its own, for music that follows the game. Sections can have an intro, a loop and an ending. Layers keep together to the sample and follow a number such as danger. Changes and stingers wait for the beat, the bar or a marker, and go through a piece between if there is one. It tells you about each beat as it is heard, on the audio clock.
+* Fuse Space, a third small file, for sound in a space: HRTF for as many sounds as you allow, distance curves and cones, walls that make a sound quieter and duller, rooms that ring as you walk into them, and pitch that changes as things go by. The ear can be a node, and a flat camera works too.
+* engine.ray finds the first thing on any line through the scene, as engine.pick does under the pointer.
+* sound.buffer gives you the whole of a sound, opened, for players of your own.
 * Sound now stops while the page is hidden. background: true keeps it going.
 * Particles, with engine.particles: fire, smoke, sparks, dust, rain and snow, or your own. They come from a place or follow a node, fade where they meet the model, and are in finished pictures. The same seed and time always give the same picture.
 * Bloom and colour, with engine.setLook: bloom, contrast, saturation, warmth, tint and dark corners, beside the exposure and tone curve there were. It works in all five styles. It is all off until you ask, and then pictures are exactly as they were.

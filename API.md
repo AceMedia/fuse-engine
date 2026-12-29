@@ -166,7 +166,7 @@ drive a viewport. Nothing is rebuilt unless you call `load()`, change `time`, or
 Core metal and roughness with all five pictures (colour, metal-rough, normal, emission, occlusion), vertex colours, OPAQUE, MASK and BLEND. Extensions:
 `KHR_materials_transmission`, `_ior`, `_volume` (colour and distance only), `_clearcoat`, `_emissive_strength`, `_specular`, `_unlit`, and `_pbrSpecularGlossiness` (approximate). Pictures
 belonging to those extensions are not used, only their numbers. `KHR_materials_sheen` (colour and roughness; Rendered only; the base underneath gets what the cloth does not send back). `_anisotropy`, `_iridescence` and `_dispersion` are ignored and named in `facts.warnings`.
-Also `KHR_texture_transform` (one transform for each material, taken from its first picture), `KHR_lights_punctual`, `KHR_mesh_quantization`, `EXT_texture_webp`, `EXT_meshopt_compression`. Not Draco, not KTX2.
+Also `KHR_texture_transform` (one transform for each material, taken from its first picture), `KHR_animation_pointer` (see Materials that move), `KHR_lights_punctual`, `KHR_mesh_quantization`, `EXT_texture_webp`, `EXT_meshopt_compression`. Not Draco, not KTX2.
 There is no fixed limit on the number of pictures: they share one graphics card array each for colours and for data, up to 256 of each, scaled together to fit `textureBudgetMB`.
 Light under the skin has no glTF extension, so `extras.fuse: { subsurface: 0 to 1, subsurfaceRadius: [r, g, b] }` (metres) on a material is read: on at 0.5 and above, and the three distances are averaged.
 `extras.fuse.normalSpace: 'object'` on a material means its normal picture holds normals in the node's own space (glTF axes, Y up, dot × 2 − 1, no tangents); they are turned with the node. Not for skinned models.
@@ -217,6 +217,8 @@ Rendered needs its search tree after an edit of the shape. It is built once the 
 `x` and `y` are CSS pixels from the top left corner of the canvas, so `event.offsetX` and `offsetY` will do.
 
 **`engine.pick(x, y)`** gives the nearest surface there, or `null`: `{ node, mesh, part, triangle, position, normal, distance }`. `node`, `mesh`, `part` and `triangle` are numbers, `triangle` in the mesh's own order. `position` and `normal` are in world space. The normal is the triangle's own, and points away from you on a back face.
+
+**`engine.ray(from, direction, { near, far, skip }?)`** (0.10.0 and newer) does the same along any line, for what is in the way of a shot, a look or a sound. Distances are in lengths of `direction`. `skip(node)` says which nodes it goes through; hidden ones never count. The first line to meet a mesh sorts that mesh's triangles once, which for a big one takes a moment.
 It works on the page's own thread from the triangles themselves, as they are posed, moved and hidden now. Glass and cut-outs count as solid, and the floor is not found. The first pick on a mesh builds a search tree (about 0.6 seconds for 200,000 triangles on a Raspberry Pi 5), so call it once behind a loading screen. After that a pick takes a small part of a millisecond, and the first one after an edit brings the tree up to date.
 
 **`engine.unproject(x, y)`** gives the ray: `{ origin, direction }`. For an orthographic camera it starts at the near edge of the view. **`engine.project([x, y, z])`** gives `{ x, y, distance, seen }`: where a place is on the canvas, how far along the view, and whether that is in front of the camera and inside the canvas (it does not look for things in the way).
@@ -238,7 +240,7 @@ New in 0.10.0. Start with nothing, or with a model, and add, change, move and ta
 Each `add` call gives back a number, which works wherever a number or a name does. Things keep their numbers when others go, but a freed number may be given to the next thing added. As with other edits, a mistake throws a `FuseError` and changes nothing, and calls made while `render()` is drawing wait until that picture is finished. The numbers come back at once all the same.
 
 - **`addMaterial(settings)`** takes what a scene description does. `tex: { colour, normal, rough, emission, occlusion }` names pictures by number or name, or as `{ picture, nearest, wrapS, wrapT, offset, scale, rotation }`.
-- **`setMaterial(target, settings)`** changes only what you give. In `tex`, `null` takes a picture off. A colour or a roughness is cheap enough for every frame; a different picture is not, as the pictures are packed again.
+- **`setMaterial(target, settings)`** changes only what you give. In `tex`, `null` takes a picture off. Colours, glow, metal, coat, roughness, clear parts and where a picture lies are cheap enough for every frame. A different picture is not, as the pictures are packed again.
 - **`addTexture(image, { name }?)`** takes an image, a canvas, an ImageBitmap or `{ width, height, data }`. It is then the engine's own copy; paint on it with `updateTexture`.
 - **`addMesh({ name, positions, indices?, normals?, uvs?, colours?, joints?, weights?, material })`** adds a shape, which is not seen until a node shows it. `parts: [{ positions, ..., material }]` gives it several materials. To change its shape, use `updateMesh`.
 - **`useMaterial(mesh, material, part?)`** puts another material on a mesh. `null` is plain grey.
@@ -251,6 +253,22 @@ Each `add` call gives back a number, which works wherever a number or a name doe
 - **`batch(() => { ... })`** makes many changes as one. Adding or removing something that is drawn lays out the whole scene's corners again, which takes about a millisecond for 40,000 corners on a Raspberry Pi 5, and then sends them. Inside a batch that is done once, at the end.
 
 For things that come and go all the time in a game, keep some nodes and use `setVisible` and `setTransform`, which send much less. `facts()` stays up to date, in the same object. A volume cannot be turned into an ordinary material, and morph targets can only come in with `load` or `append`.
+
+### Materials that move: `moveTexture` and frames
+New in 0.10.0. Flowing water, belts, flickering signs. Each change is a few numbers for the graphics card, sent once a frame however many there were, and no picture is packed again.
+
+    engine.moveTexture('Water', { offset: [time * 0.1, 0] });          // everything in this material
+    engine.moveTexture({ node: 'Belt 3' }, { offset: [0, time] });     // one node of many that share it
+    engine.setMaterial('Sign', { emission: [glow, glow, 0] });
+    engine.setMaterial('Fire', { frames: { columns: 4, rows: 4, count: 15, blend: true, frame: time * 12 } });
+
+- **`moveTexture(target, { offset, scale, rotation })`** works as `KHR_texture_transform` does: scale, then turn (radians), then slide, in widths of the picture. `scale` can be one number. What you leave out stays as it is, and `null` in place of the settings puts it back. All the pictures of a material move together.
+- **`{ node }`** is the node that has the mesh, by number or name. Its move comes on top of its material's. The first one in a scene makes a small table; after that each costs a few numbers. 200 nodes moving take about 1.3 ms a frame on a Raspberry Pi 5.
+- **`frames`** in `setMaterial` or `addMaterial` shows one place of a sheet at a time: `columns`, `rows`, `count` when the last places are empty, and `frame`, from 0, which goes round. With `blend`, frame 2.5 is half of each of two for colour and glow; the other pictures change at whole frames. `frames: null` shows the whole picture again. Leave a little space round each frame, as smaller sizes of the picture mix with what is beside them.
+- **Rendered** shows Preview while things move, and starts again a quarter of a second after they stop, as it does for poses.
+- **glTF files** with `KHR_animation_pointer` play with the other animations. It can move a material's colour, glow, metal, roughness, cut-off, coat, sheen, glass and where its picture lies, a lamp's colour, brightness, range and cone, and a camera's angle, size and near edge. Whatever else a file moves that way is named in `facts.warnings`.
+
+Pictures of 4096 dots move at the same cost as small ones: ask for them with `create(canvas, { maxTextureSize: 4096, textureBudgetMB: 1024 })`. Each takes about 85 MB on the card, and all pictures of a kind share the size of the biggest.
 
 ### Posing characters: `setPose`, `setTransforms`, skins
 New in 0.10.0. Move every bone of a character in one call, from your own animation, a physics body or a player's hands.
@@ -598,6 +616,75 @@ A channel is `{ voice, notes, volume, pan, attack, decay, sustain, release, arpe
       { voice: 'drums', notes: 'k h s h k h s h' } ] }));
 
 The instruments are waves and noise, so MIDI files will not sound like a real orchestra. With `'chip'`, notes struck together on one channel go round fast, as those machines did it. `sound.out(group)` gives `{ audio, to }` for anything else of your own that makes sound.
+
+### Music that follows the game: `FuseMusic`, in `dist/fuse-music.js`
+New in 0.10.0. A file of its own (`import FuseMusic from 'fuse-engine/music'`). It plays through a `FuseEngine.sound`, so its groups, effects, pause and memory count work on it too.
+
+    const music = FuseMusic.create({ sound, group: 'music' });
+    const piece = await music.open({ tempo: 120, beats: 4,
+      sections: {
+        calm:  { layers: { pads: 'pads.ogg', drums: { source: 'drums.ogg', by: 'danger', curve: [0.3, 0.7] } },
+                 loop: [{ bar: 2 }, { bar: 10 }], markers: { breath: { bar: 6 } }, go: { fight: { through: 'riser' } } },
+        riser: { source: 'riser.ogg', length: { bar: 1 } },
+        fight: { source: 'fight.ogg', loop: true, tempo: 150, ending: 'over' },
+        over:  { source: 'over.ogg' } },
+      stingers: { found: 'found.ogg' } });
+    piece.play('calm'); piece.set('danger', 0.6); piece.go('fight'); piece.stinger('found', { at: 'bar', dip: 0.5 }); piece.finish();
+
+**A section** has `layers`, or one `source`. A source is whatever `sound.add` takes, or the name of a sound already added.
+
+| Setting | |
+|---|---|
+| `tempo`, `beats` | Beats a minute and beats to a bar. The piece's own are used if a section has none (120 and 4) |
+| `start` | Where its first beat is, in seconds. 0 unless you say |
+| `loop` | `true` for all of it, or `[from, to]`. What comes before is the intro, heard once, and what comes after is the ending |
+| `length` | Where the next section begins, if there is a tail that should ring on over it |
+| `next` | The section that follows by itself, for one that does not loop |
+| `ending` | The section that `finish()` goes to |
+| `markers` | `{ name: time }`, for changes to wait for |
+| `go` | `{ section: { at, through, fade, rise, keep } }`: how to go there unless `go()` says otherwise |
+
+A time is in seconds, `{ bar }` or `{ beat }`, counted from 0. A layer can be `{ source, volume, by, curve }`: `by` is the number it follows, and `curve` is `[from, to]`, quiet at one and full at the other, or a list of `[number, loudness]`.
+
+- **`play(section?, { rise, from })`** begins, with the first section if you do not say which.
+- **`go(section, { at: 'bar', through, fade, rise, keep })`** changes over. `at` is `'now'`, `'beat'`, `'bar'`, `'end'` (of the loop), `'marker'` or a marker's name. `through` is a section to play once between. The old section is gone by the beat, unless `fade` says how many seconds it goes on underneath; `rise` is how long the new one takes to come. `keep` carries on from the same beat. It returns when it will happen, on the audio clock. Asking again before then changes your mind.
+- **`finish({ at })`** goes to the `ending`, or on past the end of the loop into the rest of the file. **`stop(fade)`** stops now.
+- **`stinger(name, { at: 'beat', volume, dip })`** plays a short sound on top. `dip` is how far the music goes down under it, from 0 to 1.
+- **`layer(name, volume, seconds, at?)`** sets one layer in every section that has it, and **`set(number, value, seconds)`** moves the layers that follow a number.
+- **`on('beat' | 'bar' | 'marker' | 'section' | 'end', fn)`** tells you `{ section, beat, bar, inBar, tempo, time }`, all counted from 0, within about 25 ms. A slow frame gets the ones it missed, in order. `now` is the same, for this moment.
+- `bytes` is what its files take in memory, `problems` says what looks wrong, and `dispose()` lets it all go.
+
+Everything is put on the audio clock as soon as it is asked for, so nothing the page does moves it. In a drawn test, beats, joins and changes are within one sample over two minutes. Layers are opened whole and never streamed, as streams cannot be kept together: allow about 23 MB for each stereo minute of each layer. Layers of a loop should be the same length; if one is shorter, the loop ends where it does.
+
+**`await sound.buffer(name)`** gives the opened sound as an AudioBuffer, for players of your own. It is kept in memory until `sound.buffer(name, false)`.
+
+### Sound in a space: `FuseSpace`, in `dist/fuse-space.js`
+New in 0.10.0. A file of its own (`import FuseSpace from 'fuse-engine/space'`). Without it, sounds with a place go from ear to ear and fade with distance. With it, they come from in front, behind and above, walls muffle them, rooms ring, and things going by change pitch. Nothing else about `FuseEngine.sound` changes, and `sound.update()` once a frame does the work.
+
+    const space = FuseSpace.create({ sound, engine, most: 8 });
+    space.zone('cave', { node: 'Cave', seconds: 3, tone: 2500, level: 0.6, edge: 2 });
+    sound.add('car', 'car.ogg', { loop: true, range: 60, space: { doppler: 1, curve: 'natural' } });
+    sound.play('car', { node: 'Car' }); sound.play('voice', { node: 'Guard', space: { hrtf: true } });
+
+`create({ sound, engine, ear, turn, most: 8, rays: 4, walls, wall: { quieter: 0.35, tone: 700 }, speed: 343 })` also takes any of the settings below, for every sound that does not say. Each sound can have its own in `space`, in `add` or in `play`.
+
+| Setting | |
+|---|---|
+| `hrtf` | `true` works out what each ear would hear (HRTF), which is what tells front from behind. It is meant for headphones. Left out, it is simple panning. `most` is how many may have it at once: the loudest get it, and changing over is a short blend. Firefox takes a moment to fetch what HRTF needs, and sounds are panned until then: `await space.ready()` while loading avoids it |
+| `curve` | How it fades: `'smooth'` (as before), `'linear'`, `'natural'` (half as loud at twice as far), a function of `(distance, inner, range)`, or `[[distance, loudness], ...]` |
+| `inner` | It is full up to here. A quarter of the range or a metre, whichever is less, unless you say |
+| `cone` | `{ facing, inner, outer, outside: 0.2 }` for a sound that faces a way. `inner` and `outer` are whole angles in radians. Without `facing` it is the way its node faces, +z |
+| `walls` | `false` for one that goes through them |
+| `wet` | How much of it rings in rooms: 1 unless you say |
+| `doppler` | 0 unless you say, and 1 is as in life. Not for streamed sounds or notes |
+
+- **Walls** are found with `engine.ray`, `rays` lines a frame shared among the sounds, so 32 sounds take eight frames to go round once. A sound is looked for once as it starts, so a shot behind a wall is right from its first moment. Its own node and the ear's are not in the way. Or give a function, `walls: (from, to) => 0 to 1`, for example one that asks your game's physics. `wall` is how loud and how dull a sound is right behind one. Sound does not go round corners or through doors by itself.
+- **`zone(name, { node, or min and max, or centre and radius, seconds, tone, level, edge, to })`** is a room that rings while the ear is in it, coming in over `edge` metres from its walls. A node is taken as the upright box round it, seen or hidden, and goes where the node goes. The ring is made on the spot. It is heard in the group `to`, `'effects'` unless you say, and is itself the group `room NAME`. `null` takes a room away. Where two meet they share.
+- **`ear(node, { turn })`** hears from a node, such as the hero, in place of the camera; `null` goes back. `turn: 'camera'` keeps left and right as they are on the screen, and `'node'` takes them from the node, which looks along +z.
+- **A flat camera** (orthographic) works too: how far off it stands does not count, and the edge of the screen is all the way to one side.
+- `stats()` gives `{ hrtf, rays, rooms }`, and `dispose()` goes back to simple panning. Sounds that were playing before `create` stay as they were until they are played again.
+
+On a Raspberry Pi 5, 32 moving sounds take 0.2 to 0.4 ms of each frame on the page. The browser's own sound work is about 9% of one core for simple panning, 21% with 8 on HRTF, 31 to 36% with walls and a room as well, and 43 to 52% with all 32 on HRTF, so keep `most` low on phones.
 
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a

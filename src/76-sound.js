@@ -10,8 +10,8 @@ function heardFrom(at, ear, range = 20) {
 }
 /** A camera, as engine.getCamera() gives it, as an ear. { eye, right } is let through. */
 function earOf(c) {
-  if (c.eye) return { eye: c.eye, right: c.right || [1, 0, 0] };
-  const m = c.matrix || (c.position ? M.look(c.position, c.target || [0, 0, 0], c.up) : M.id()); return { eye: [m[12], m[13], m[14]], right: V.norm([m[0], m[1], m[2]]) };
+  if (c.eye) return { eye: c.eye, right: c.right || [1, 0, 0], up: c.up || [0, 1, 0] };
+  const m = c.matrix || (c.position ? M.look(c.position, c.target || [0, 0, 0], c.up) : M.id()); return { eye: [m[12], m[13], m[14]], right: V.norm([m[0], m[1], m[2]]), up: V.norm([m[4], m[5], m[6]]) };
 }
 /** Notes made on the spot, so there is no file to fetch. Each is [wave, from (Hz), to (Hz), starts at, lasts (seconds), loudness]. Gives a function that ends them at a time on the audio clock. */
 function playNotes(audio, notes, { loop, out, done, from: begins = audio.currentTime }) {
@@ -35,7 +35,7 @@ FuseEngine.heardFrom = heardFrom;
 FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = typeof document === 'undefined' ? null : document, context, limiter = true, background = false, seed = Math.random() * 2 ** 32, memory = 128, loads = 4 } = {}) => {
   const G = typeof globalThis === 'undefined' ? {} : globalThis, Make = G.AudioContext || G.webkitAudioContext, make = typeof context === 'function' ? context : context ? () => context : Make ? () => new Make : null;
   const level = v => Math.max(0, Number.isFinite(+v) ? +v : 0), levels = { music: 1, effects: 1, ...groups }, mix = new Mixer(levels, level(volume), limiter), clips = new Map, live = new Set, problems = [], off = [], count = { taken: 0, refused: 0, late: 0, skipped: 0, released: 0 };
-  let audio = null, music = null, over = false, held = false, hidden = false, tapped = false, ear = { eye: [0, 0, 0], right: [1, 0, 0] }, dead = !make, any = seeded(seed);
+  let audio = null, music = null, space = null, over = false, held = false, hidden = false, tapped = false, ear = { eye: [0, 0, 0], right: [1, 0, 0] }, dead = !make, any = seeded(seed);
   const slide = (param, v, s = .03) => param.setTargetAtTime(v, audio.currentTime, s), quiet = p => { if (p && p.catch) p.catch(() => {}); }, problem = text => { if (!problems.includes(text)) problems.push(text); };
   function open() { // the way out is made the first time it is needed
     if (over || dead) return false; if (audio) return true;
@@ -66,7 +66,7 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
   }
   const opened = new Set; let clock = 0; // those open now, and which was used last
   /** Lets go of what was used longest ago, never of what is sounding, until the rest fits. It is opened again if it is wanted. */
-  function thin(keep) { let all = 0; for (const c of opened) all += c.bytes; if (all <= memory * 1048576) return; const now = new Set([...live].map(v => v.file)); for (const c of [...opened].sort((a, b) => a.used - b.used)) { if (all <= memory * 1048576) return; if (c === keep || now.has(c)) continue; all -= c.bytes; c.bytes = 0; c.ready = null; opened.delete(c); count.released++; } }
+  function thin(keep) { let all = 0; for (const c of opened) all += c.bytes; if (all <= memory * 1048576) return; const now = new Set([...live].map(v => v.file)); for (const c of [...opened].sort((a, b) => a.used - b.used)) { if (all <= memory * 1048576) return; if (c === keep || c.kept || now.has(c)) continue; all -= c.bytes; c.bytes = 0; c.ready = null; opened.delete(c); count.released++; } }
   function decode(c, soon = 2) { // once for each sound, when it is first wanted. STREAMED: it is long, so it is not opened whole
     if (c.sheet) return decode(c.sheet, soon); if (!c.sorted) { c.sorted = true; if (Array.isArray(c.source)) { c.others = playable(c.source); c.source = c.others.shift(); } } if (c.stream && canStream()) return Promise.resolve(STREAMED); c.soon = Math.max(c.soon || 0, soon); if (c.ready) return c.ready;
     const mine = c.ready = (async () => {
@@ -80,7 +80,10 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
     const p = typeof v.at === 'function' ? v.at() : v.at; return p == null ? (typeof v.at === 'function' ? null : undefined) : p;
   }
   const dud = () => ({ get playing() { return false; }, get time() { return 0; }, stop() {}, volume() {}, move() {} });
+  const hear = (p, v) => space ? space.hear(p, v, ear) : heardFrom(p, ear, v.range);
   const heardNow = () => { if (audio && !over) mix.heard([...live].filter(v => v.heard > .003 && !v.asleep).map(v => v.group)); };
+  /** Changes how fast a voice goes, keeping count of where it is. */
+  const pace = (v, times) => { if (v.stream || !v.source || v.ended || audio.currentTime < v.began) return; const at = placeIn(v), rate = v.pace * times; if (Math.abs(rate / v.rate - 1) < 1e-4) return; v.from0 = at; v.began = audio.currentTime; v.rate = rate; slide(v.source.playbackRate, rate, .02); };
   /** How far into its sound a voice is, going round with it. */
   function placeIn(v) { if (v.stream) return v.stream.time; let at = v.from0 + Math.max(0, audio.currentTime - v.began) * v.rate; const L = v.round; if (L && at >= L[1]) at = L[0] + (at - L[0]) % (L[1] - L[0]); return at; }
   /** Sets a voice's sound going, from a place in it. It can be let go again without ending the voice: see rest(). */
@@ -91,16 +94,17 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
       if (!still()) return; if (!b) return v.done(); const now = audio.currentTime, p = c.part, begin = p ? p.start : 0, L = v.points; v.began = Math.max(now, v.when);
       if (b === STREAMED) { const s = v.stream = streamFor(c), go = () => { if (still()) s.start(v.gain, { loop: v.loop && (L || true), rate: v.rate, done, failed: m => { problem(`${c.name} could not be opened: ${m}`); done(); }, at }); }; v.halt = t => { v.stream = null; setTimeout(() => s.end(), Math.max(0, (t - audio.currentTime) * 1000 + 20)); }; if (held || hidden) s.held = true; if (v.when > now) setTimeout(go, (v.when - now) * 1000); else go(); return; }
       if (now - v.when > .05 && !at) { count.late++; if (now - v.when > c.late) { count.skipped++; return v.done(); } } const n = audio.createBufferSource(), long = p ? p.length : b.duration; n.buffer = b; n.playbackRate.value = v.rate; n.loop = v.loop; if (v.loop) { v.round = L || [0, long]; if (at >= v.round[1]) at = v.round[0] + (at - v.round[0]) % (v.round[1] - v.round[0]); if (L || p) { n.loopStart = begin + v.round[0]; n.loopEnd = begin + v.round[1]; } }
-      v.from0 = at; n.connect(v.gain); n.onended = done; if (v.loop || !p) n.start(v.began, begin + at); else n.start(v.began, begin + at, long - at); v.halt = t => { try { n.stop(t); } catch { /* over already */ } };
+      v.from0 = at; n.connect(v.gain); v.source = n; n.onended = done; if (v.loop || !p) n.start(v.began, begin + at); else n.start(v.began, begin + at, long - at); v.halt = t => { try { n.stop(t); } catch { /* over already */ } };
     });
   }
   /** A loop nobody can hear lets go of its sound, and remembers where it would be by now. */
-  function rest(v) { const at = placeIn(v), t = audio.currentTime; if (v.stream) v.round = v.points || (v.stream.el.duration > 0 ? [0, v.stream.el.duration] : null); v.turn = null; if (v.halt) v.halt(t + .1); v.halt = null; v.stream = null; v.asleep = true; v.from0 = at; v.began = t; }
+  function rest(v) { const at = placeIn(v), t = audio.currentTime; if (v.stream) v.round = v.points || (v.stream.el.duration > 0 ? [0, v.stream.el.duration] : null); v.turn = null; if (v.halt) v.halt(t + .1); v.halt = null; v.stream = null; v.source = null; v.asleep = true; v.from0 = at; v.began = t; }
   function begin(c, how, name, path = [c.name]) {
-    const gain = audio.createGain(), pan = audio.createStereoPanner ? audio.createStereoPanner() : null, loop = how.loop ?? c.loop, v = { clip: c.name, file: c.sheet || c, path, from: how.from ?? how.node ?? null, node: how.node ?? null, at: how.at, range: how.range ?? c.range ?? 20, loud: level(how.volume ?? 1), own: level(span(c.volume, 1, any)) * (how.own ?? 1), set: how.set ?? null, loop: !!loop, points: Array.isArray(loop) ? loop : Array.isArray(c.loop) ? c.loop : null, group: name, priority: +(how.priority ?? c.priority) || 0, rate: (how.rate > 0 ? how.rate : 1) * span(c.rate, 1, any), when: audio.currentTime + level(how.after), gain, pan, ended: false, halt: null };
-    const p = whereIs(v), h = p ? heardFrom(p, ear, v.range) : null, full = v.heard = p === null ? 0 : v.loud * v.own * (h ? h.gain : 1), to = mix.bus(name).in; if (how.fade > 0) { gain.gain.setValueAtTime(0, v.when); gain.gain.linearRampToValueAtTime(full, v.when + how.fade); v.fading = v.when + how.fade; } else gain.gain.value = full; if (pan) { if (h) pan.pan.value = h.pan; gain.connect(pan); pan.connect(to); } else gain.connect(to);
-    v.done = () => { v.ended = true; live.delete(v); gain.disconnect(); if (pan) pan.disconnect(); if (v.stream) v.stream.end(); heardNow(); };
-    v.stop = (fade = .03) => { if (v.ended) return; v.ended = true; live.delete(v); const t = audio.currentTime, end = t + Math.max(.005, fade), g = gain.gain, now = g.value; g.cancelScheduledValues(t); g.setValueAtTime(now, t); g.linearRampToValueAtTime(0, end); if (v.halt) v.halt(end); if (!drawn()) setTimeout(() => { gain.disconnect(); if (pan) pan.disconnect(); }, (fade + 2) * 1000); heardNow(); };
+    const gain = audio.createGain(), placed = space && (how.at ?? how.node) != null, pan = !placed && audio.createStereoPanner ? audio.createStereoPanner() : null, loop = how.loop ?? c.loop, v = { clip: c.name, file: c.sheet || c, path, from: how.from ?? how.node ?? null, node: how.node ?? null, at: how.at, range: how.range ?? c.range ?? 20, loud: level(how.volume ?? 1), own: level(span(c.volume, 1, any)) * (how.own ?? 1), set: how.set ?? null, loop: !!loop, points: Array.isArray(loop) ? loop : Array.isArray(c.loop) ? c.loop : null, group: name, priority: +(how.priority ?? c.priority) || 0, rate: (how.rate > 0 ? how.rate : 1) * span(c.rate, 1, any), when: audio.currentTime + level(how.after), gain, pan, ended: false, halt: null, space: { ...c.space, ...how.space } }; v.pace = v.rate;
+    const p = whereIs(v), h = p ? hear(p, v) : null, full = v.heard = p === null ? 0 : v.loud * v.own * (h ? h.gain : 1), to = mix.bus(name).in; if (how.fade > 0) { gain.gain.setValueAtTime(0, v.when); gain.gain.linearRampToValueAtTime(full, v.when + how.fade); v.fading = v.when + how.fade; } else gain.gain.value = full; if (placed) v.way = space.join(v, audio, to, h); else if (pan) { if (h) pan.pan.value = h.pan; gain.connect(pan); pan.connect(to); } else gain.connect(to);
+    const leave = () => { gain.disconnect(); if (pan) pan.disconnect(); if (v.way) v.way(); };
+    v.done = () => { v.ended = true; live.delete(v); leave(); if (v.stream) v.stream.end(); heardNow(); };
+    v.stop = (fade = .03) => { if (v.ended) return; v.ended = true; live.delete(v); const t = audio.currentTime, end = t + Math.max(.005, fade), g = gain.gain, now = g.value; g.cancelScheduledValues(t); g.setValueAtTime(now, t); g.linearRampToValueAtTime(0, end); if (v.halt) v.halt(end); if (!drawn()) setTimeout(leave, (fade + 2) * 1000); heardNow(); };
     v.handle = { get playing() { return !v.ended; }, get time() { return v.ended ? 0 : placeIn(v); }, stop: v.stop, volume(x) { v.loud = level(x); if (!v.ended && whereIs(v) === undefined) { v.heard = v.loud * v.own; mix.glide(gain.gain, v.heard, .03); } }, move(at) { v.at = at; v.node = null; } };
     live.add(v); v.file.used = ++clock; if (h && !h.gain && v.loop) { v.from0 = 0; v.began = v.when; v.asleep = true; } else sounds(v, c); heardNow(); return v;
   }
@@ -137,9 +141,9 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
      * Names a sound. source: an address, a list of them for the first this browser plays, a File or Blob, bytes, an AudioBuffer, { notes: [...] }, { any: [names] } for one of several, or { all: [names] } for several together. Nothing is fetched until it is wanted.
      * volume and rate: a number, or [least, most] for a different one each time. late: a sound that would start more than that many seconds late is left out. loop: true, or [from, to] in seconds, with what comes before heard once. stream: true plays it as it arrives, false opens it whole; long ones are streamed unless you say.
      */
-    add(name, source, { volume: v = 1, rate, loop, stream, group: g, range, priority, most: m, every, pick, late } = {}) {
+    add(name, source, { volume: v = 1, rate, loop, stream, group: g, range, priority, most: m, every, pick, late, space: air } = {}) {
       if (!source) throw unsure(`${name} needs a sound: an address, a file, its bytes, or notes.`); const list = k => Array.isArray(source[k]) && source[k].length ? source[k] : null, was = find(name); if (was) letGo(was); if (Array.isArray(loop) && !(loop[1] > loop[0] && loop[0] >= 0)) throw unsure(`${name} has to loop from one time to a later one.`);
-      clips.set(String(name), { name: String(name), source, notes: list('notes'), any: list('any'), all: list('all'), volume: Array.isArray(v) ? v : level(v), rate, loop, stream, group: g, range, priority, most: m, every, pick, late, played: -Infinity }); return api;
+      clips.set(String(name), { name: String(name), source, notes: list('notes'), any: list('any'), all: list('all'), volume: Array.isArray(v) ? v : level(v), rate, loop, stream, group: g, range, priority, most: m, every, pick, late, space: air, played: -Infinity }); return api;
     },
     /** Many sounds in one file. sheet: { fuseSounds: 1, cues: { name: { start, length, loop, volume, ... } } }, with times in seconds. A cue can also be { any } or { all } of the others. */
     addSheet(source, sheet) {
@@ -154,6 +158,8 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
       const idle = typeof names.at(-1) === 'object' && names.pop().idle; if (!open()) return false; const get = async (c, deep = 0) => { if (!c || deep > 7) return false; if (c.notes) return true; const more = c.any || c.all; if (more) return (await Promise.all(more.map(q => get(find(inner(q).cue), deep + 1)))).every(Boolean); const b = await decode(c, idle ? 0 : 1); if (b !== STREAMED) return !!b; if (over) return false; const s = c.ahead ||= streamFor(c), ok = await s.decks[0].ready; if (!ok) problem(`${c.name} could not be opened: ${s.why}`); return ok; };
       return (await Promise.all((names.length ? names.map(find) : [...clips.values()]).map(c => get(c)))).every(Boolean);
     },
+    /** The whole of a sound, opened, as an AudioBuffer, for players of your own such as Fuse Music. It is kept until you say false. Null if it cannot be opened. */
+    async buffer(name, keep = true) { const f = find(name), c = f && (f.sheet || f); if (!c || c.notes || c.any || c.all) return null; c.kept = keep; if (!keep) return null; if (!open()) return null; if (c.stream !== false) { c.stream = false; c.ready = null; } return decode(c, 1); },
     /**
      * Starts a sound, and gives { playing, time, stop(fade), volume(v), move(at) }, or null when there is none of that name. at: [x, y, z] or a function that gives one.
      * node: a node of the engine's model. from: whose sound it is, for stop(). after: seconds to wait, to the dot. fade: seconds to come in over. A loop that is going round already, from the same one, carries on.
@@ -189,12 +195,14 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
     seed(n) { any = seeded(n); for (const c of clips.values()) c.last = undefined; return api; },
     /** Once a frame: moves the ear and the sounds. camera: as engine.getCamera() gives it, or { eye, right }. A loop ends with the thing it came from; a short sound is left to finish where it was. */
     update(camera = engine && engine.getCamera()) {
-      if (camera) ear = earOf(camera); if (!audio || over) return;
+      if (camera) ear = earOf(camera); if (space) ear = space.ear(ear, camera) || ear; if (!audio || over) return;
       for (const v of [...live]) {
-        const p = whereIs(v); if (p === undefined) continue; if (p === null) { if (v.loop) v.stop(.1); else { v.node = null; v.at = v.last; } continue; } v.last = p; const h = heardFrom(p, ear, v.range); v.heard = h.gain * v.loud * v.own; if (!(v.fading > audio.currentTime)) slide(v.gain.gain, v.heard); if (v.pan) slide(v.pan.pan, h.pan);
+        const p = whereIs(v); if (p === undefined) continue; if (p === null) { if (v.loop) v.stop(.1); else { v.node = null; v.at = v.last; } continue; } v.last = p; const h = hear(p, v); v.heard = h.gain * v.loud * v.own; if (!(v.fading > audio.currentTime)) slide(v.gain.gain, v.heard); if (v.pan) slide(v.pan.pan, h.pan);
         if (v.loop && !v.asleep && !h.gain) rest(v); else if (v.asleep && h.gain) { const c = find(v.clip); if (c && room(v.group, v.priority, v.path, v.set)) sounds(v, c, placeIn(v)); }
-      } heardNow();
+      } if (space) space.step([...live].filter(v => v.way && !v.ended), ear, pace); heardNow();
     },
+    /** Hands places over to something that knows more about them, such as Fuse Space. null goes back to left and right. */
+    use(what) { space = what || null; const c = engine && engine.getCamera && engine.getCamera(); if (space && c) ear = space.ear(earOf(c), c) || ear; return api; },
     /** For sound that something else makes, such as Fuse Synth: { audio, to }, the AudioContext and what to connect to for that group. Null where there is no sound. */
     out(name = 'music') { if (!open()) return null; wake(); return { audio, to: mix.bus(name).in }; },
     /** Holds everything where it is while the game is paused, and lets it go on again. */

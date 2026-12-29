@@ -21,10 +21,12 @@ for (const p of fs.readdirSync(path.join(here, 'viewer')).filter(f => f.endsWith
   W('dist/' + p, R('viewer/' + p)
     .replace(/<script src="([^"]+)"><\/script>/g, (_, f) => '<script>' + (f.includes('fuse-engine') ? lib : R('viewer/' + f)).replace(/<\/script/gi, '<\\/script') + '</script>')
     .replace(/<link rel="stylesheet" href="([^"]+)">/g, (_, f) => `<style>${R('viewer/' + f)}</style>`));
-// The small synth is a file of its own, for the pages that want it.
-const synth = R('synth/fuse-synth.js'), names = '{ readMidi, readTune, create }', about = `// Fuse Synth, part of Fuse Engine ${version}. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja`;
-W('dist/fuse-synth.js', `${about}\n(function (root) {\n'use strict';\n${synth}\nconst FuseSynth = ${names};\nif (typeof module !== 'undefined' && module.exports) module.exports = FuseSynth; else root.FuseSynth = FuseSynth;\n})(typeof globalThis !== 'undefined' ? globalThis : this);\n`);
-W('dist/fuse-synth.mjs', `${about}\n${synth}\nexport { readMidi, readTune, create };\nexport default ${names};\n`);
+// Files of their own, for the pages that want them.
+for (const [file, Name, what, names] of [['synth', 'FuseSynth', 'Fuse Synth', 'readMidi, readTune, create'], ['music', 'FuseMusic', 'Fuse Music', 'create'], ['space', 'FuseSpace', 'Fuse Space', 'create']]) {
+  const src = R(`${file}/fuse-${file}.js`), about = `// ${what}, part of Fuse Engine ${version}. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja`;
+  W(`dist/fuse-${file}.js`, `${about}\n(function (root) {\n'use strict';\n${src}\nconst ${Name} = { ${names} };\nif (typeof module !== 'undefined' && module.exports) module.exports = ${Name}; else root.${Name} = ${Name};\n})(typeof globalThis !== 'undefined' ? globalThis : this);\n`);
+  W(`dist/fuse-${file}.mjs`, `${about}\n${src}\nexport { ${names} };\nexport default { ${names} };\n`);
+}
 // What a page needs to pin the embed: its size and integrity value.
 const sri = f => 'sha384-' + crypto.createHash('sha384').update(fs.readFileSync(path.join(here, f))).digest('base64');
-W('dist/manifest.json', JSON.stringify({ version, files: ['fuse-viewer.js', 'fuse-engine.js', 'fuse-engine.mjs', 'fuse-synth.js', 'fuse-synth.mjs', 'embed.html'].map(f => ({ name: f, bytes: fs.statSync(path.join(here, 'dist', f)).size, integrity: sri('dist/' + f), sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(here, 'dist', f))).digest('hex') })) }, null, 1) + '\n');
+W('dist/manifest.json', JSON.stringify({ version, files: ['fuse-viewer.js', 'fuse-engine.js', 'fuse-engine.mjs', 'fuse-synth.js', 'fuse-synth.mjs', 'fuse-music.js', 'fuse-music.mjs', 'fuse-space.js', 'fuse-space.mjs', 'embed.html'].map(f => ({ name: f, bytes: fs.statSync(path.join(here, 'dist', f)).size, integrity: sri('dist/' + f), sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(here, 'dist', f))).digest('hex') })) }, null, 1) + '\n');

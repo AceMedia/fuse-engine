@@ -23,6 +23,7 @@ Not released yet
 * FuseEngine.camera2d follows a sprite, stays inside a level, shakes, and can keep every dot of pixel art on whole dots of the screen.
 * FuseEngine.physics2d holds the same physics flat, with platforms you can jump up through, and helpers for running and jumping or for walking about seen from above. One-way platforms work in the full physics too.
 * Sheets saved by Aseprite or TexturePacker open in one call, with their names, trims, tags and slices.
+* FuseEngine.readTiled opens maps made in Tiled, with their layers, what is solid, moving tiles and objects.
 * Sprites can flash and dissolve, and the edges of a panel can repeat instead of stretching.
 * pickAll2d finds everything under a point, and pickBox2d the sprites in a box you drag.
 * pick2d finds the sprite or tile under a point. addNode can make a node that is a sprite.

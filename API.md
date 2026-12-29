@@ -430,6 +430,15 @@ New in 0.10.0. `{ width, height, tile, layers, tiles, rules, chunk }`. A map is 
 
 Show it with `scene2d.set('level', { map, sheet: 'tiles' })`. It is kept on the card in squares of 32 tiles. Only those in view are drawn, and only those that changed are made again.
 
+**`FuseEngine.readTiled(json)`** opens a map saved from Tiled as JSON. It gives `{ map, sheet, image, layers, objects, properties, skipped }`, and fetches nothing: `image` is the picture's name.
+
+    const t = FuseEngine.readTiled(json);
+    s.setSheet('tiles', { image, ...t.sheet });
+    for (const name in t.layers) s.setLayer(name, t.layers[name]);  // those that slide at their own pace
+    s.set('level', { map: t.map, sheet: 'tiles' });
+
+One unit is one tile across. A tile with a shape in Tiled's collision editor is solid (the first shape counts), and `solid`, `oneWay`, `trigger`, `friction` and `bounce` may be set as properties of a tile. A layer with a property `collide` of false is only for show. `objects` are `{ id, name, type, layer, position, size, rotation, points, tile, visible, properties }`, measured from the map's bottom left with Y up, by their middles. Maps without edges are as big as what is on them. It needs square tiles, one tileset held in the map, and layers saved as CSV or plain base64. `skipped` says what was left out.
+
 ### A flat camera: `FuseEngine.camera2d(engine, settings)`
 New in 0.10.0. It makes ordinary cameras for `setCamera`, so it works with solid scenes too. Without an engine (`null`, and a `size` function giving `[width, height]`) `step` only returns the camera.
 

@@ -129,14 +129,16 @@ Object.assign(Engine.prototype, {
   },
 
   // The topmost sprite or tile under a point on the canvas, or null. solid: only where the picture itself can be seen there. What a model hides is not found when it goes by depth.
-  pick2d(x, y, { solid = false, sprites = true, tiles = true, ignore = [] } = {}) {
-    if (this.dead || !this.flat) return null; const S = this.scene2d, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), all = S.sorted(it => this.spot2d(cam, it, S.layerOf(it.layer)), p => V.dot(V.sub(p, cam.eye), cam.fwd)); let wall;
+  pick2d(x, y, opt) { return this.under2dAt(x, y, opt, 1)[0] || null; },
+  // everything there, the topmost first, until there are enough
+  under2dAt(x, y, { solid = false, sprites = true, tiles = true, ignore = [] } = {}, most = Infinity) {
+    const found = []; if (this.dead || !this.flat) return found; const S = this.scene2d, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), all = S.sorted(it => this.spot2d(cam, it, S.layerOf(it.layer)), p => V.dot(V.sub(p, cam.eye), cam.fwd)); let wall;
     const hides = (e, t) => { if (e.depth === 'always') return false; if (wall === undefined) { const h = this.pick(x, y); wall = h ? V.dot(V.sub(h.position, O), D) : Infinity; } return e.depth === 'test' && wall < t - 1e-3 * Math.max(1, t); }, meet = (o, X, Y) => { const n = V.cross(X, Y), d = V.dot(n, D); if (Math.abs(d) < 1e-12) return null; const t = V.dot(V.sub(o, O), n) / d; if (t < 0 && !cam.flat) return null; const p = V.add(O, V.mul(D, t)), r = V.sub(p, o), k = 1 / V.dot(n, n); return { t, p, a: V.dot(V.cross(r, Y), n) * k, b: V.dot(V.cross(X, r), n) * k }; };
-    for (let i = all.length - 1; i >= 0; i--) {
+    for (let i = all.length - 1; i >= 0 && found.length < most; i--) {
       const e = all[i], { it, L, tiles: T } = e; if (!e.on || ignore.includes(it.id)) continue; const s = it.sheet == null ? null : S.sheets.get(it.sheet);
-      if (T) { if (!tiles) continue; const m = this.stand2dMap(cam, it, T.layer != null ? S.layerOf(T.layer) : L); if (!m) continue; const h = meet([m[12], m[13], m[14]], [m[0], m[1], m[2]], [m[4], m[5], m[6]]); if (!h || hides(e, h.t)) continue; const [cx, cy] = it.map.cellAt(h.a, h.b), v = it.map.get(cx, cy, e.i); if (!v) continue; return { type: 'tile', id: it.id, layer: T.name, cell: [cx, cy], tile: v & TILE_ID, position: h.p, distance: h.t }; }
+      if (T) { if (!tiles) continue; const m = this.stand2dMap(cam, it, T.layer != null ? S.layerOf(T.layer) : L); if (!m) continue; const h = meet([m[12], m[13], m[14]], [m[0], m[1], m[2]], [m[4], m[5], m[6]]); if (!h || hides(e, h.t)) continue; const [cx, cy] = it.map.cellAt(h.a, h.b), v = it.map.get(cx, cy, e.i); if (!v) continue; found.push({ type: 'tile', id: it.id, layer: T.name, cell: [cx, cy], tile: v & TILE_ID, position: h.p, distance: h.t }); continue; }
       if (!sprites) continue; const f = s ? s.frames[it.frame] : { trim: [0, 0, 1, 1], pivot: [.5, .5], x: 0, y: 0, w: 1, h: 1 }; if (!this.stand2d(cam, it, L, f, s)) continue; const h = meet(T2.o, T2.x, T2.y); if (!h) continue; let { a, b } = h; if (it.repeat) { if (it.repeat !== 'y') a -= Math.floor(a); if (it.repeat !== 'x') b -= Math.floor(b); } if (a < 0 || a > 1 || b < 0 || b > 1 || hides(e, h.t)) continue; if (it.flipX) a = 1 - a; if (it.flipY) b = 1 - b;
-      const px = Math.floor(a * f.trim[2] - f.trim[0]), py = Math.floor((1 - b) * f.trim[3] - f.trim[1]); if (solid && s && !(it.slice || f.slice)) { if (px < 0 || py < 0 || px >= f.w || py >= f.h) continue; if (!s.dots) s.dots = dotsFrom(s.image).data; if (s.dots[((f.y + py) * s.w + f.x + px) * 4 + 3] < 26) continue; } return { type: 'sprite', id: it.id, node: it.node, frame: s ? f.name : null, at: [a, b], position: h.p, distance: h.t };
-    } return null;
+      const px = Math.floor(a * f.trim[2] - f.trim[0]), py = Math.floor((1 - b) * f.trim[3] - f.trim[1]); if (solid && s && !(it.slice || f.slice)) { if (px < 0 || py < 0 || px >= f.w || py >= f.h) continue; if (!s.dots) s.dots = dotsFrom(s.image).data; if (s.dots[((f.y + py) * s.w + f.x + px) * 4 + 3] < 26) continue; } found.push({ type: 'sprite', id: it.id, node: it.node, frame: s ? f.name : null, at: [a, b], position: h.p, distance: h.t });
+    } return found;
   }
 });

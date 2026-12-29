@@ -409,6 +409,8 @@ Neighbours in that order that share a sheet, a layer's tint and a `depth` are on
 
 **`engine.pick2d(x, y, { solid, sprites, tiles, ignore }?)`** finds the topmost sprite or tile under a point on the canvas, in CSS pixels, or null: `{ type: 'sprite', id, node, frame, at, position, distance }` or `{ type: 'tile', id, layer, cell, tile, position, distance }`. `solid: true` looks through the clear parts of a picture. What goes by depth is not found behind the model. `ignore` is a list of ids.
 
+**`engine.pickAll2d(x, y, settings?)`** gives everything there, the topmost first. **`engine.pickBox2d(x0, y0, x1, y1, { whole, ignore }?)`** gives the sprites that touch a box on the canvas, or with `whole: true` those all inside it, as `[{ type, id, node, frame }]`, the topmost first. Sprites that repeat are left out, and the model hides nothing from it.
+
     const s = engine.scene2d;
     s.setSheet('hero', { image, tile: 16, animations: { run: { frames: [0, 1, 2, 3], fps: 12 } } });
     s.setLayer('hills', { order: -10, parallax: 0.5 });

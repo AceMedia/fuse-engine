@@ -22,6 +22,7 @@ Not released yet
 * Maps of tiles, with FuseEngine.tilemap: several layers, moving tiles, slopes, edges that choose themselves, and only what is in view is drawn.
 * FuseEngine.camera2d follows a sprite, stays inside a level, shakes, and can keep every dot of pixel art on whole dots of the screen.
 * FuseEngine.physics2d holds the same physics flat, with platforms you can jump up through, and helpers for running and jumping or for walking about seen from above. One-way platforms work in the full physics too.
+* pickAll2d finds everything under a point, and pickBox2d the sprites in a box you drag.
 * pick2d finds the sprite or tile under a point. addNode can make a node that is a sprite.
 * The ground grid has no end. It used to fade away as you moved back from the model; now smaller lines hand over to larger ones and there is always a grid. grid can be an object that sets its cell, heavier lines, size, colours and the lines through the middle, and it is drawn in the live Rendered style too.
 * backdrop puts a plain colour, a fade or a simple sky and ground behind the model in the live view, without changing the light. floor can be only a shadow on the ground, with shadow: true.

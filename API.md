@@ -424,7 +424,7 @@ Text takes all the settings of a sprite but flips, `slice` and `dissolve` on a d
 
 Neighbours in that order that share a sheet, a layer's tint and a `depth` are one draw, however many there are. So keep things that overlap on as few sheets as you can. `engine.drawn2d` says how many sprites and draws the last picture took.
 
-**Light.** Sprites keep their own colours unless they ask. `lit: true`, on a sprite, a map or a layer, has them lit by a shader of its own. What does not ask costs what it did.
+**Light.** Sprites keep their own colours unless they ask. `lit: true`, on a sprite, a map or a layer, has them lit by a shader of its own. What does not ask is drawn by the plain one, as before.
 
 - `scene2d.setLighting({ ambient, scene })`: `ambient` is how bright lit things are away from any lamp, a number or a colour (1). With `scene: true` they take the first eight lights of the solid scene too, and its world, by `ambient`. Models throw no shadow on them.
 - `scene2d.setLight(id, { position, radius, colour, strength, falloff, height, cone, direction, blend, soft, shadows, visible, on })` makes a lamp in the plane, or changes one. `radius` (6) is its reach, and `falloff` (1.5) how soon it dies away. `cone` is an angle for a torch that points along `direction`, with `blend` of its edge soft. `on` is the id of a sprite it goes with, and then `position` is from that. `moveLight(id, x, y, direction?)` is the quick way, and `removeLight(id)`. The nearest sixteen in view are used.

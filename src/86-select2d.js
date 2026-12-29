@@ -4,7 +4,7 @@ Object.assign(Engine.prototype, {
   pickAll2d(x, y, opt) { return this.under2dAt(x, y, opt); },
   // The sprites in a box on the canvas, in CSS pixels, by any two of its corners, the topmost first. whole: only those that are all inside it. Ones that repeat are left out, as they are everywhere.
   pickBox2d(x0, y0, x1, y1, { whole = false, ignore = [] } = {}) {
-    numbers([x0, y0, x1, y1], 'The box', 4, 1); if (this.dead || !this.flat) return []; const S = this.scene2d, { cam } = this.sight(), box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)], out = [], all = S.sorted(it => this.spot2d(cam, it, S.layerOf(it.layer)), p => V.dot(V.sub(p, cam.eye), cam.fwd));
+    numbers([x0, y0, x1, y1], 'The box', 4, 1); if (this.dead || !this.flat) return []; const S = this.scene2d, { cam } = this.sight(), box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)], out = [], all = S.sorted((it, L) => this.spot2d(cam, it, L), p => V.dot(V.sub(p, cam.eye), cam.fwd));
     for (let i = all.length - 1; i >= 0; i--) {
       const { it, L, on, tiles } = all[i]; if (!on || tiles || it.repeat || ignore.includes(it.id)) continue; const s = it.sheet == null ? null : S.sheets.get(it.sheet), f = frameOf(it, s); if (!this.stand2d(cam, it, L, f, s)) continue;
       const { o, x, y } = T2, q = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => this.project([0, 1, 2].map(k => o[k] + x[k] * a + y[k] * b))); if (!cam.flat && q.some(p => p.distance <= 0)) continue;

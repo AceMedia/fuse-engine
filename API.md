@@ -405,7 +405,7 @@ Setting a sheet again with the same id swaps the picture. `removeSheet(id)` is r
 
 **`scene2d.move(id, x, y, z?, angle?)`** is the quick way for what moves every frame. **`scene2d.step(seconds)`** moves the moving pictures on, and returns those that just ended, `[{ id, play }]`. Nothing is drawn again until a frame has changed.
 
-**`scene2d.setLayer(name, settings)`**: `order` (lower is further back), `parallax` (1 stays in the world, 0 stays with the camera, or `[x, y]`), `sort: 'y'` to put what is lower down in front, `depth`, `opacity`, `colour`, `visible`, and `snap`, steps to a unit. A layer given as a number needs no setting up. In front goes by layer, then `order`, then height or depth where that is asked for, then whichever was set last.
+**`scene2d.setLayer(name, settings)`**: `order` (lower is further back), `parallax` (1 stays in the world, 0 stays with the camera, or `[x, y]`), `sort: 'y'` to put what is lower down in front (a map's layer there is sorted a row at a time), `depth`, `opacity`, `colour`, `visible`, and `snap`, steps to a unit. A layer given as a number needs no setting up. In front goes by layer, then `order`, then height or depth where that is asked for, then whichever was set last.
 
 **Writing.** A font is part of a sheet, and `scene2d.set('score', { sheet: 'digits', text: '1,250' })` writes with it. The letters are squares from the sheet, so everything written with one font is one draw, however many texts there are. Use it for damage numbers, pixel fonts and speech. For name tags and other words in the page's own fonts, `engine.sprites` is simpler.
 
@@ -440,21 +440,25 @@ Neighbours in that order that share a sheet, a layer's tint and a `depth` are on
 New in 0.10.0. `{ width, height, tile, layers, tiles, rules, chunk }`. A map is only numbers, and needs no page. A cell holds 0 for nothing, or a frame of the sheet and one more, so 1 is frame 0. Cells are counted from the top left. The map stands with its bottom left corner at its place, and `tile` (1, or `[w, h]`) is a tile's size in units. Tiled's bits for turned tiles are understood (`FuseEngine.tileFlips`).
 
 - `layers: [{ name, data, order, layer, visible, collide, opacity }]`. `data` is a row at a time from the top. `layer` puts it on a layer of the scene.
-- `tiles: { 1: { solid: true }, 2: { oneWay: true }, 3: { shape: [[0, 0], [1, 0], [1, 1]] }, 4: { trigger: 'coin' }, 5: { play: 'water' } }` says what each number is. `shape` is a bulging outline from 0 to 1 with Y up, for slopes. `friction` and `bounce` go to the physics, and `play` is an animation of the sheet.
+- `tiles: { 1: { solid: true }, 2: { oneWay: true }, 3: { shape: [[0, 0], [1, 0], [1, 1]] }, 4: { trigger: 'coin' }, 5: { play: 'water' } }` says what each number is. `shape` is a bulging outline from 0 to 1 with Y up, for slopes. `friction` and `bounce` go to the physics, and `play` is an animation of the sheet. `foot` is for rows (below).
 - `get(x, y, layer?)`, `set(x, y, tile, layer?)`, `fill(x, y, w, h, tile, layer?)`, `cellAt(x, y)` and `middleOf(cx, cy)` between places and cells, `addLayer`, `setLayer`, `setTile`, `size`, `toJSON()`.
 - `setRule(name, tiles)` and `paint(x, y, name, layer?)`, or `paintAll(cells, name, layer?)`, for edges that choose themselves. `tiles` is 16 numbers, by which neighbours match: up 1, right 2, down 4, left 8. Or a function `(sides, x, y, map)`, which is told of corners too: top right 16, bottom right 32, bottom left 64, top left 128. `joins` names other rules that count as the same, and `outside: false` stops the edge of the map from counting. `paint(x, y, null)` rubs out. Cells put in with `set` belong to no rule.
 - `solids()` gives what is solid as few boxes as will do, and slopes as edges.
 
 Show it with `scene2d.set('level', { map, sheet: 'tiles' })`. It is kept on the card in squares of 32 tiles. Only those in view are drawn, and only those that changed are made again.
 
-**`FuseEngine.readTiled(json)`** opens a map saved from Tiled as JSON. It gives `{ map, sheet, image, layers, objects, properties, skipped }`, and fetches nothing: `image` is the picture's name.
+**Walking behind tiles.** Give a map's layer a `layer` whose `sort` is `'y'`, and put the people on that layer too. Its rows then go in front of and behind them by height, each tile by the bottom edge of its square. A tree two tiles high should go by its trunk: say `foot: 1` for the tiles of its top, which is how many tiles below them it stands. The ground goes in another layer. `order` does not count between rows and people, only height. Rows with nobody between them are one draw. A turned map cannot be sorted this way.
+
+**Several sheets.** `sheet: ['land', 'trees']` numbers the tiles of the second on from the end of the first. Or say where each begins: `[{ sheet: 'land', first: 1 }, { sheet: 'trees', first: 65, own: true }]`. With `own: true` its tiles keep their own size and stand on the bottom left of their square, so one tile can be a whole tree. Each sheet in view is a draw of its own.
+
+**`FuseEngine.readTiled(json, { tilesets }?)`** opens a map saved from Tiled as JSON. It gives `{ map, sheets, layers, objects, properties, skipped }`, and fetches nothing. Each of `sheets` is ready for `setSheet`, but `image` is only the picture's name, so put the picture there. `sheet` and `image` are those of the first, for a map with one. Tilesets kept in files of their own go in `tilesets`, by file name, as the JSON (`.tsj`) that Tiled exports.
 
     const t = FuseEngine.readTiled(json);
-    s.setSheet('tiles', { image, ...t.sheet });
+    for (const q of t.sheets) s.setSheet(q.name, { ...q, image: pictures[q.image] });
     for (const name in t.layers) s.setLayer(name, t.layers[name]);  // those that slide at their own pace
-    s.set('level', { map: t.map, sheet: 'tiles' });
+    s.set('level', { map: t.map, sheet: t.sheets.map(q => ({ sheet: q.name, first: q.first, own: q.own })) });
 
-One unit is one tile across. A tile with a shape in Tiled's collision editor is solid (the first shape counts), and `solid`, `oneWay`, `trigger`, `friction` and `bounce` may be set as properties of a tile. A layer with a property `collide` of false is only for show. `objects` are `{ id, name, type, layer, position, size, rotation, points, tile, visible, properties }`, measured from the map's bottom left with Y up, by their middles. Maps without edges are as big as what is on them. It needs square tiles, one tileset held in the map, and layers saved as CSV or plain base64. `skipped` says what was left out.
+One unit is one tile across. A tile with a shape in Tiled's collision editor is solid (the first shape counts), and `solid`, `oneWay`, `trigger`, `friction`, `bounce` and `foot` may be set as properties of a tile. A layer with a property `collide` of false is only for show, and one with `sort` of `y` is sorted with people by height, on a layer of the scene with its own name. `objects` are `{ id, name, type, layer, position, size, rotation, points, tile, visible, properties }`, measured from the map's bottom left with Y up, by their middles. Maps without edges are as big as what is on them. Tiles of another size than the map's squares keep it. It needs a map that is not isometric or hexagonal, tilesets that are each one picture, and layers saved as CSV or plain base64. `skipped` says what was left out.
 
 ### A flat camera: `FuseEngine.camera2d(engine, settings)`
 New in 0.10.0. It makes ordinary cameras for `setCamera`, so it works with solid scenes too. Without an engine (`null`, and a `size` function giving `[width, height]`) `step` only returns the camera.

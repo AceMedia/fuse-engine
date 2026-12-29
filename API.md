@@ -449,6 +449,8 @@ Writing with a distance field is never lit. Bloom does not reach flat things yet
     s.set('hills', { sheet: 'hills', layer: 'hills', repeat: 'x' });
     s.set('hero', { sheet: 'hero', play: 'run', position: [3, 2] });
 
+Three small games to look at: `examples/flat-platformer.html`, `examples/flat-rooms.html` and `examples/flat-in-3d.html`.
+
 ### Maps of tiles: `FuseEngine.tilemap(settings)`
 New in 0.10.0. `{ width, height, tile, layers, tiles, rules, chunk }`. A map is only numbers, and needs no page. A cell holds 0 for nothing, or a frame of the sheet and one more, so 1 is frame 0. Cells are counted from the top left. The map stands with its bottom left corner at its place, and `tile` (1, or `[w, h]`) is a tile's size in units. Tiled's bits for turned tiles are understood (`FuseEngine.tileFlips`).
 

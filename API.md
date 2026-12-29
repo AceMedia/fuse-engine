@@ -295,6 +295,8 @@ New in 0.10.0. Fire, smoke, sparks, dust, rain, snow, or your own.
 | `image` | a picture, as `addTexture` takes. Left out, a soft round dot |
 | `blend`, `sort` | `'blend'` or `'add'`; blended ones are drawn from the back unless `sort` is false |
 | `soft` | metres over which they fade where they meet the model |
+| `flat` | true: they start and are thrown in the X and Y plane they stand in, for flat games. `wander` and `wind` can still take them out of it |
+| `layer`, `order` | they are drawn among the sprites of `engine.scene2d`, on that layer and in that order, after sprites of the same order. The layer's `order`, `parallax`, `visible`, `depth` and `sort` apply, and its tint does not. The model hides them only if the layer's `depth` is `'test'`. `render({ sprites: false })` leaves them out as well |
 | `max`, `seed`, `warm`, `visible` | the most at once (100,000); a whole number; true: begin as if it had been going for a while |
 
 They are in the pictures `render()` makes, in every mode; `render({ particles: false })` leaves them out. Particles take no light and cast no shadow, are not seen in mirrors, and are drawn over glass even when they are behind it. Each emitter is sorted within itself, and emitters are drawn one after another. In Rendered they are laid over the traced picture, hidden by the model as they should be but with hard edges where they meet it, and bloom does not reach them. The trace goes on beneath them while they move. They do not count towards the model's bounds.
@@ -376,7 +378,7 @@ Where it goes:
 ### Flat games: sprites, sheets and layers with `engine.scene2d`
 New in 0.10.0. Sprites cut from sheets, moving pictures and maps of tiles. There is no separate 2D mode. Flat things stand in the same world as models, hang from nodes and are seen by any camera, so a scene can be all flat, all solid or any mix. They face along Z, with X to the right and Y up.
 
-They are drawn on the same layer as labels, over the model. So they keep their own colours in every style, they are in the pictures `render()` makes (`render({ sprites: false })` leaves them out), and moving them does not start Rendered afresh. They take no light, cast no shadow, are not seen in mirrors, and bloom and the tone curve leave them alone. Particles, labels and marks go on top of them.
+They are drawn on the same layer as labels, over the model. So they keep their own colours in every style, they are in the pictures `render()` makes (`render({ sprites: false })` leaves them out), and moving them does not start Rendered afresh. They take no light, cast no shadow, are not seen in mirrors, and bloom and the tone curve leave them alone. Labels and marks go on top of them, and so do particles unless they are given a `layer`.
 
 **`scene2d.setSheet(id, sheet)`** gives a picture and says how it is cut up:
 

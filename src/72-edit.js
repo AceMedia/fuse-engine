@@ -132,8 +132,10 @@ const EDIT = {
   reveal() { const flat = this.flat, mine = flat.items.filter(it => !!it.hidden !== flat.hides(it.node)); for (const it of mine) { it.hidden = !it.hidden; flat.join(it); if (this.onCard) this.sendOrder(it.i, it.count); } return mine; },
 
   // ---- between the page and the scene. x and y are CSS pixels from the canvas's top left corner.
+  // screen dots to each dot of the picture: more than one in Stylised, and where a flat camera draws at the art's own size
+  cellNow(mode = this.mode) { const c = this.scene2d ? this.scene2d.cell : 1; return c > 1 ? c : mode === 'stylised' ? Math.max(1, Math.round((this.canvas.height || 1) / this.options.stylised.rows)) : 1; },
   sight() { // the camera as the live view last had it, and how much of its picture the canvas shows: Stylised is drawn in big dots, and the last row may be cut
-    const c = this.canvas, W = c.width || 1, H = c.height || 1, cell = this.mode === 'stylised' ? Math.max(1, Math.round(H / this.options.stylised.rows)) : 1, w = Math.ceil(W / cell), h = Math.ceil(H / cell), o = this.options; return { cam: this.view(this.camera, w, h, this.flat && o.floor && this.mode !== 'wireframe' ? this.floorAt(o)[0] : null), kx: W / cell / w, ky: H / cell / h, w: c.clientWidth || W, h: c.clientHeight || H };
+    const c = this.canvas, W = c.width || 1, H = c.height || 1, cell = this.cellNow(), w = Math.ceil(W / cell), h = Math.ceil(H / cell), o = this.options; return { cam: this.view(this.camera, w, h, this.flat && o.floor && this.mode !== 'wireframe' ? this.floorAt(o)[0] : null), kx: W / cell / w, ky: H / cell / h, w: c.clientWidth || W, h: c.clientHeight || H };
   },
   unproject(x, y) {
     const { cam, kx, ky, w, h } = this.sight(), a = 2 * x / w * kx - 1, b = 2 * (1 - y / h) * ky - 1, m = cam.m, X = cam.ox + a * cam.hw, Y = cam.oy + b * cam.hh, off = k => m[k] * X + m[4 + k] * Y; if (cam.flat) { const n = cam.near; return { origin: [0, 1, 2].map(k => cam.eye[k] + off(k) + cam.fwd[k] * n), direction: V.norm(cam.fwd) }; } return { origin: [...cam.eye], direction: V.norm([0, 1, 2].map(k => off(k) + cam.fwd[k])) };

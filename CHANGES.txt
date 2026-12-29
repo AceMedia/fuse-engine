@@ -26,6 +26,7 @@ Not released yet
 * FuseEngine.readTiled opens maps made in Tiled, with their layers, what is solid, moving tiles and objects.
 * Sprites can flash and dissolve, and the edges of a panel can repeat instead of stretching.
 * camera2d can follow several players and draw back to fit them, and slide from one room to the next.
+* camera2d can draw everything at the art's own low resolution, so that turned sprites, smoke and even solid models are made of the same square dots at any window size.
 * Particles can take a layer and an order among the sprites, so smoke goes behind one thing and in front of another. flat keeps them on their plane.
 * Text for flat games: pixel fonts from a grid of letters, fonts from BMFont, or any font the page has, kept sharp at any size. It can wrap, line up and appear a letter at a time, and everything in one font is one draw.
 * Rows of tiles go in front of people and behind them by height, so somebody can walk behind a tree made of tiles.

@@ -119,12 +119,12 @@ const EDIT = {
   // a node and all that hangs from it, worked out and sent again
   movedNode(i) { this.movedNodes([i]); },
   movedNodes(ids, quick) {
-    const flat = this.flat, N = flat.model.nodes, under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
+    this.stirred = (this.stirred || 0) + 1; const flat = this.flat, N = flat.model.nodes, under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
   },
   setVisible(target, on = true) {
     if (this.flat && !this.busy) this.arrange();
     if (this.dead || !this.flat) return this.edit(() => { }); const i = findIn(this.flat.model.nodes, target, 'node'); this.edit(() => {
-      this.arrange(); const flat = this.flat, n = flat.model.nodes[i]; if (n.gone || !!n.hidden === !on) return; n.hidden = !on; const mine = this.reveal(); this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
+      this.arrange(); const flat = this.flat, n = flat.model.nodes[i]; if (n.gone || !!n.hidden === !on) return; n.hidden = !on; this.stirred = (this.stirred || 0) + 1; const mine = this.reveal(); this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
     });
   },
 

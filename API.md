@@ -369,6 +369,90 @@ Where it goes:
     engine.sprites.set('ann health', { bar: { value: 1 }, node: 'Player 2', position: [0, 2, 0], anchor: [0.5, 1] });
     engine.sprites.update('ann health', { bar: { value: 0.6 } });
 
+### Flat games: sprites, sheets and layers with `engine.scene2d`
+New in 0.10.0. Sprites cut from sheets, moving pictures and maps of tiles. There is no separate 2D mode. Flat things stand in the same world as models, hang from nodes and are seen by any camera, so a scene can be all flat, all solid or any mix. They face along Z, with X to the right and Y up.
+
+They are drawn on the same layer as labels, over the model. So they keep their own colours in every style, they are in the pictures `render()` makes (`render({ sprites: false })` leaves them out), and moving them does not start Rendered afresh. They take no light, cast no shadow, are not seen in mirrors, and bloom and the tone curve leave them alone. Particles, labels and marks go on top of them.
+
+**`scene2d.setSheet(id, sheet)`** gives a picture and says how it is cut up:
+
+- `image`: an image that has loaded, a canvas, an ImageBitmap or `{ width, height, data }`.
+- `tile` (a number or `[w, h]`, in dots) with `margin` and `spacing` cuts it into a grid, counted from 0 at the top left. Or `frames`, a list, or an object by name, of `[x, y, w, h]` or `{ x, y, w, h, trim, pivot, slice }`. `trim: [x, y, w, h]` is for packed sheets: where this part lay, and the size of the whole picture it was cut from.
+- `animations: { run: { frames: [0, 1, 2], fps: 12 }, die: { from: 8, to: 12, loop: false } }`. A plain list will do. `seconds` gives each frame its own time, and `pingpong` goes there and back.
+- `pixelsPerUnit` (16), `pivot` (`[0.5, 0.5]`, from the left and the bottom), `nearest` (true: sharp dots, with clean edges at any size) and `mipmaps` for smooth art seen small.
+
+Setting a sheet again with the same id swaps the picture. `removeSheet(id)` is refused while something shows it.
+
+**`scene2d.set(id, sprite)`** shows one thing, **`update(id, changes)`** changes part of it, and `remove(id)`, `clear()`, `ids` and `has(id)` are as for labels.
+
+- `sheet` and `frame` (a number or a name), or `play` (an animation), with `speed`, `at` (seconds in) and `restart: true`. With no sheet it is a plain square of `colour`, and needs a `size`.
+- `position` `[x, y]` or `[x, y, z]`, `rotation` (radians, or a quaternion), `scale`, `size` in units if not the art's own, `flipX`, `flipY`, `pivot`.
+- `colour` tints it, and `opacity`.
+- `slice`, four edges in dots (left, top, right, bottom) or one for all, that keep their size as it is stretched. For panels and boxes.
+- `repeat`: `'x'`, `'y'` or `'both'`, to fill the view with copies. For skies and hills.
+- `node`: it stands from that node, turns and hides with it, and goes when it is removed.
+- `facing`: `'fixed'`, `'upright'` or `'camera'`, as for labels, for flat people among solid things.
+- `layer` (a name or a number), `order`, and `depth`: `'always'` goes strictly by layer and order, `'test'` lets the model hide it, `'dim'` shows it faintly there. Left out, it is the layer's, which is `'always'` unless you say.
+- `visible`.
+
+**`scene2d.move(id, x, y, z?, angle?)`** is the quick way for what moves every frame. **`scene2d.step(seconds)`** moves the moving pictures on, and returns those that just ended, `[{ id, play }]`. Nothing is drawn again until a frame has changed.
+
+**`scene2d.setLayer(name, settings)`**: `order` (lower is further back), `parallax` (1 stays in the world, 0 stays with the camera, or `[x, y]`), `sort: 'y'` to put what is lower down in front, `depth`, `opacity`, `colour`, `visible`, and `snap`, steps to a unit. A layer given as a number needs no setting up. In front goes by layer, then `order`, then height or depth where that is asked for, then whichever was set last.
+
+Neighbours in that order that share a sheet, a layer's tint and a `depth` are one draw, however many there are. So keep things that overlap on as few sheets as you can. `engine.drawn2d` says how many sprites and draws the last picture took.
+
+**A sprite as a node.** `engine.addNode({ name: 'Hero', translation: [0, 1, 0], sprite: { sheet: 'hero', play: 'run' } })` makes one that is moved, parented, hidden and removed like any other node. `setNode(node, { sprite: { frame: 3 } })` changes it, and `sprite: null` takes it off. Its id is `node ` and the node's number.
+
+**`engine.pick2d(x, y, { solid, sprites, tiles, ignore }?)`** finds the topmost sprite or tile under a point on the canvas, in CSS pixels, or null: `{ type: 'sprite', id, node, frame, at, position, distance }` or `{ type: 'tile', id, layer, cell, tile, position, distance }`. `solid: true` looks through the clear parts of a picture. What goes by depth is not found behind the model. `ignore` is a list of ids.
+
+    const s = engine.scene2d;
+    s.setSheet('hero', { image, tile: 16, animations: { run: { frames: [0, 1, 2, 3], fps: 12 } } });
+    s.setLayer('hills', { order: -10, parallax: 0.5 });
+    s.set('hills', { sheet: 'hills', layer: 'hills', repeat: 'x' });
+    s.set('hero', { sheet: 'hero', play: 'run', position: [3, 2] });
+
+### Maps of tiles: `FuseEngine.tilemap(settings)`
+New in 0.10.0. `{ width, height, tile, layers, tiles, rules, chunk }`. A map is only numbers, and needs no page. A cell holds 0 for nothing, or a frame of the sheet and one more, so 1 is frame 0. Cells are counted from the top left. The map stands with its bottom left corner at its place, and `tile` (1, or `[w, h]`) is a tile's size in units. Tiled's bits for turned tiles are understood (`FuseEngine.tileFlips`).
+
+- `layers: [{ name, data, order, layer, visible, collide, opacity }]`. `data` is a row at a time from the top. `layer` puts it on a layer of the scene.
+- `tiles: { 1: { solid: true }, 2: { oneWay: true }, 3: { shape: [[0, 0], [1, 0], [1, 1]] }, 4: { trigger: 'coin' }, 5: { play: 'water' } }` says what each number is. `shape` is a bulging outline from 0 to 1 with Y up, for slopes. `friction` and `bounce` go to the physics, and `play` is an animation of the sheet.
+- `get(x, y, layer?)`, `set(x, y, tile, layer?)`, `fill(x, y, w, h, tile, layer?)`, `cellAt(x, y)` and `middleOf(cx, cy)` between places and cells, `addLayer`, `setLayer`, `setTile`, `size`, `toJSON()`.
+- `setRule(name, tiles)` and `paint(x, y, name, layer?)`, or `paintAll(cells, name, layer?)`, for edges that choose themselves. `tiles` is 16 numbers, by which neighbours match: up 1, right 2, down 4, left 8. Or a function `(sides, x, y, map)`, which is told of corners too: top right 16, bottom right 32, bottom left 64, top left 128. `joins` names other rules that count as the same, and `outside: false` stops the edge of the map from counting. `paint(x, y, null)` rubs out. Cells put in with `set` belong to no rule.
+- `solids()` gives what is solid as few boxes as will do, and slopes as edges.
+
+Show it with `scene2d.set('level', { map, sheet: 'tiles' })`. It is kept on the card in squares of 32 tiles. Only those in view are drawn, and only those that changed are made again.
+
+### A flat camera: `FuseEngine.camera2d(engine, settings)`
+New in 0.10.0. It makes ordinary cameras for `setCamera`, so it works with solid scenes too. Without an engine (`null`, and a `size` function giving `[width, height]`) `step` only returns the camera.
+
+- `height` (10 units from top to bottom), `zoom`, `position`.
+- `pixelPerfect: true` with `pixelsPerUnit` (16): every dot of the art covers the same whole number of screen dots, as many as still show `height`, and the camera and unturned sprites stop on whole dots.
+- `follow`: the id of a sprite, or a function that gives `[x, y]`. `deadZone` is how far it may stray, in all, before the camera moves, `lead` looks ahead, `smooth` is how soon it catches up in seconds (0.12), and `bounds: [left, bottom, right, top]` keeps it inside a level.
+- `fovY` gives it depth, for 2.5D: it sees as much as before where z is 0, and near things slide past far ones. `pitch` and `yaw` lean it.
+
+`step(seconds)` once a frame. `follow(what, now)`, `shake(strength, seconds)`, `set(settings)`, `view` (what can be seen, as for `bounds`), `scale` (screen dots to a unit) and `toWorld(x, y, z = 0)` from CSS pixels.
+
+### Flat physics: `FuseEngine.physics2d`
+New in 0.10.0. It is `FuseEngine.physics` with everything held to the X and Y plane, so layers, events, joining in with solid bodies, snapshots and moving things by hand all work the same. Places are `[x, y]` and turns are radians.
+
+- `createWorld({ gravity = -9.81 })`, a number or `[x, y]`, and 0 for a game seen from above.
+- `shapes.box(w, h)`, whole sizes, `shapes.circle(r)`, `shapes.capsule(r, height)` and `shapes.polygon(points)`, any outline, for things that do not fall.
+- `addBody(world, { id, shape, p, angle, kind, spin, oneWay, tag, ... })`. `spin: false` keeps it upright. `oneWay: true` is solid from above only, or give the side as `[x, y]`. The rest is as for `physics.addBody`, which takes `oneWay` as well, as `[x, y, z]`.
+- `addMap(world, id, map, { p, layer, friction, bounce }?)` stands a map's solid tiles in the world. Call it again when the map changes. `removeMap(world, id)`. A tile's `trigger` is the `tag` of its body.
+- `at(world, id)` gives `{ x, y, angle }`. `show(world, engine, pairs?)` puts each sprite where the body of the same name is.
+- `raycast(world, from, direction, max?, options?)`, `sweep(world, shape, from, direction, max?, options?)`, `overlaps(world, shape, p, options?)`, `setPlace`, `moveTo`, `setVelocity`, `applyForce`, `applyImpulse`, `drop(world, id, seconds?)`.
+- **`platformer(world, id, { speed, jump, coyote, buffer, cut, airJumps })`** drives a `kind: 'character'` with a capsule. `step({ x, jump, down })` before each step, with `jump` true while it is held. A tap jumps lower, a jump just after an edge (`coyote`, 0.08 s) or just before landing (`buffer`, 0.1 s) still counts, and down with jump drops through a one-way platform. `state` is `'idle'`, `'run'`, `'jump'` or `'fall'`, and `facing` is 1 or -1.
+- **`topDown(world, id, { speed, rate })`** drives a `kind: 'dynamic'` body seen from above, with `step({ x, y })`.
+
+        const P = FuseEngine.physics2d, world = P.createWorld();
+        P.addMap(world, 'level', map);
+        P.addBody(world, { id: 'hero', kind: 'character', shape: P.shapes.capsule(0.3, 0.95), p: [3, 3] });
+        const hero = P.platformer(world, 'hero', { speed: 6, jump: 3 }), camera = FuseEngine.camera2d(engine, { height: 11, pixelPerfect: true, follow: 'hero' });
+        function frame(seconds) {
+          P.advance(world, seconds, { each: () => hero.step({ x, jump }) });
+          P.show(world, engine); engine.scene2d.update('hero', { flipX: hero.facing < 0 }); engine.scene2d.step(seconds); camera.step(seconds);
+        }
+
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
 second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and

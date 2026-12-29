@@ -50,10 +50,10 @@ Object.assign(Engine.prototype, {
     }
   },
   // The sprites alone (with the particles, for Rendered) at the size of a finished picture, for render(): bottom row first, alpha multiplied in. Done in squares, so a big picture needs no big layer.
-  spritesFor(s, w, h, all, motes) {
-    const { camera } = s; if (!all.length && !motes.length || ['equirect', 'fisheye'].includes(camera.projection)) return null; const { gl } = this, c = this.canvas, S = 1024, cam = this.view(camera, w, h, null), E = this.eyeFor(cam, w, h, c.clientHeight ? h / c.clientHeight : 1, 1, 1, camera), out = new Uint8Array(w * h * 4); let L = null; try {
+  spritesFor(s, w, h, all, motes, flats = false) {
+    const { camera } = s; const two = flats && this.scene2d.any; if (!all.length && !motes.length && !two || ['equirect', 'fisheye'].includes(camera.projection)) return null; const { gl } = this, c = this.canvas, S = 1024, cam = this.view(camera, w, h, null), E = this.eyeFor(cam, w, h, c.clientHeight ? h / c.clientHeight : 1, 1, 1, camera), out = new Uint8Array(w * h * 4); let L = null; try {
       for (let y = 0; y < h; y += S) for (let x = 0; x < w; x += S) { const tw = Math.min(S, w - x), th = Math.min(S, h - y), P = [...E.VP]; for (let i = 0; i < 4; i++) { const v = i * 4; P[v] = P[v] * w / tw + P[v + 3] * ((w - 2 * x) / tw - 1); P[v + 1] = P[v + 1] * h / th + P[v + 3] * ((h - 2 * y) / th - 1); }
-        L = this.layerFor(tw, th, L); L.shape = ''; this.fillLayer(L, { ...E, VP: P, w: tw, h: th }, all, [], 'once', motes, s); const d = new Uint8Array(tw * th * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, L.out); gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, d); for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * w + x) * 4); }
+        L = this.layerFor(tw, th, L); L.shape = ''; this.fillLayer(L, { ...E, VP: P, w: tw, h: th }, all, [], 'once', motes, s, two); const d = new Uint8Array(tw * th * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, L.out); gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, d); for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * w + x) * 4); }
     } finally { this.dropLayer(L); } return out;
   },
   layOver(px, top, raw) { if (top) for (let i = 0; i < px.length; i += 4) { const a = top[i + 3] / 255; if (a || top[i] || top[i + 1] || top[i + 2]) for (let k = 0; k < 4; k++) { const v = top[i + k] / 255; px[i + k] = (k < 3 && raw ? a ? lin(Math.min(1, v / a)) * a : lin(v) : v) + px[i + k] * (1 - a); } } return px; }

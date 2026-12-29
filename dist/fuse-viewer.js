@@ -1335,7 +1335,7 @@ const STEADY = [1, .8, .65, .5]; // how much of the live view's resolution each 
 
 class Engine {
   constructor(canvas, opt) {
-    this.opt = { maxPixelRatio: 2, textureBudgetMB: 256, maxTextureSize: 2048, warm: true, ...opt }; this.canvas = canvas; this.own = !!opt.own; this.options = mergeOptions(DEFAULTS, {}); this.mode = 'preview'; this.lights = null; this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null }; this.camera = { position: [3, 2, 5], target: [0, 0, 0], fovY: .69 }; this.ears = {}; this.flat = null; this.info = null; this.running = false; this.n = 0; this.queue = Promise.resolve(); this.job = 0; this.cost = 0; this.pace = ladder({ steps: STEADY.length - 1 }); this.anim = { index: 0, time: 0, playing: false, last: 0 }; this.later = []; this.overlay = new Overlay(() => { this.overDirty = true; this.wake(); }); this.sprites = new Sprites(() => { this.overDirty = true; this.wake(); }); this.particles = new Particles(() => { this.overDirty = true; if (this.traced) this.wake(); else this.touch(); }, fn => { if (this.busy) this.later.push(fn); else fn(); }, it => this.moteAt(it));
+    this.opt = { maxPixelRatio: 2, textureBudgetMB: 256, maxTextureSize: 2048, warm: true, ...opt }; this.canvas = canvas; this.own = !!opt.own; this.options = mergeOptions(DEFAULTS, {}); this.mode = 'preview'; this.lights = null; this.world = { type: 'studio', strength: 1, rotation: 0, visible: false, background: null }; this.camera = { position: [3, 2, 5], target: [0, 0, 0], fovY: .69 }; this.ears = {}; this.flat = null; this.info = null; this.running = false; this.n = 0; this.queue = Promise.resolve(); this.job = 0; this.cost = 0; this.pace = ladder({ steps: STEADY.length - 1 }); this.anim = { index: 0, time: 0, playing: false, last: 0 }; this.later = []; this.overlay = new Overlay(() => { this.overDirty = true; this.wake(); }); this.sprites = new Sprites(() => { this.overDirty = true; this.wake(); }); this.scene2d = new Scene2D(() => { this.overDirty = true; this.wake(); }); this.particles = new Particles(() => { this.overDirty = true; if (this.traced) this.wake(); else this.touch(); }, fn => { if (this.busy) this.later.push(fn); else fn(); }, it => this.moteAt(it));
     this.setup(); this.onLost = e => { e.preventDefault(); this.lost = true; this.emit('lost', { message: 'The graphics card stopped for a moment. Trying to bring the picture back.' }); }; this.onBack = () => { this.lost = false; try { this.setup(); if (this.flat) this.upload(); this.touch(); this.emit('restored', {}); } catch (e) { this.emit('error', e); } };
     canvas.addEventListener('webglcontextlost', this.onLost); canvas.addEventListener('webglcontextrestored', this.onBack);
   }
@@ -1583,7 +1583,7 @@ class Engine {
     const before = this.poseAt, anim = this.anim; if (set.time != null) this.pose(set.animation || 0, set.time); let last = performance.now(); const every = set.pictureEvery || 1000, say = (n, frac) => { if (set.onProgress) set.onProgress({ samples: n, of: want, fraction: frac, ms: performance.now() - t0 }); };
     let laid; const finish = (px, n) => ({ width: w, height: h, data: this.tidy(this.layOver(px, laid, raw), w, h, float, raw, !!set.flip), samples: n, ms: performance.now() - t0, mode, stats: { card: this.g.card, triangles: this.flat.triangles, gpuBytes: this.g.bytes, shaderMs: (s.prog && this.g.progs[s.prog.trace] || {}).ms } }), done = async r => { if (set.passes && set.passes.length) { r.passes = await this.passes(set.passes, s, w, h, !!set.flip, stop, mode === 'rendered' ? want : 64); r.ms = performance.now() - t0; } return r; }; try {
       if (mode !== 'rendered' && ['equirect', 'fisheye'].includes(s.camera.projection)) throw new FuseError('unsupported', 'Only Rendered can draw with that kind of camera.');
-      laid = this.spritesFor(s, w, h, set.sprites === false ? [] : [...this.sprites.items.values()].filter(i => i.visible), mode === 'rendered' ? s.motes : []);
+      laid = this.spritesFor(s, w, h, set.sprites === false ? [] : [...this.sprites.items.values()].filter(i => i.visible), mode === 'rendered' ? s.motes : [], set.sprites !== false);
       await this.bentFirst(stop); if (mode !== 'rendered') {
         const st = mode === 'stylised', cell = st ? Math.max(1, Math.round(h / options.stylised.rows)) : 1, fw = Math.ceil(w / cell), fh = Math.ceil(h / cell), n = st ? 1 : want, F = this.shot && this.shot.F ? this.shot.F : null; this.shot = this.shot || {}; const S = this.shot.F = this.frameSet(fw, fh, F, 0); for (let i = 0; i < n; i++) { stop(); this.drawTriangles(S, s, i); if (i % 4 === 3 || i === n - 1) { await this.g.done(); say(i + 1, (i + 1) / n); } if (set.onPicture && i < n - 1 && performance.now() - last > every) { set.onPicture(finish(await this.g.read(S.acc, 0, 0, w, h, true), i + 1)); last = performance.now(); } }
         let px = await this.g.read(S.acc, 0, 0, fw, fh, true); if (cell > 1) { const o = new Float32Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const a = (y * w + x) * 4, b = ((y / cell | 0) * fw + (x / cell | 0)) * 4; o[a] = px[b]; o[a + 1] = px[b + 1]; o[a + 2] = px[b + 2]; o[a + 3] = px[b + 3]; } px = o; } return done(finish(px, n));
@@ -1807,12 +1807,12 @@ const EDIT = {
   // a node and all that hangs from it, worked out and sent again
   movedNode(i) { this.movedNodes([i]); },
   movedNodes(ids, quick) {
-    const flat = this.flat, N = flat.model.nodes, under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
+    this.stirred = (this.stirred || 0) + 1; const flat = this.flat, N = flat.model.nodes, under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
   },
   setVisible(target, on = true) {
     if (this.flat && !this.busy) this.arrange();
     if (this.dead || !this.flat) return this.edit(() => { }); const i = findIn(this.flat.model.nodes, target, 'node'); this.edit(() => {
-      this.arrange(); const flat = this.flat, n = flat.model.nodes[i]; if (n.gone || !!n.hidden === !on) return; n.hidden = !on; const mine = this.reveal(); this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
+      this.arrange(); const flat = this.flat, n = flat.model.nodes[i]; if (n.gone || !!n.hidden === !on) return; n.hidden = !on; this.stirred = (this.stirred || 0) + 1; const mine = this.reveal(); this.fileLights(); if (mine.length) this.altered('now'); else this.touch();
     });
   },
 
@@ -2526,6 +2526,18 @@ function createWorld({ gravity = [0, -9.81, 0], apart = null, stay = false } = {
 
 const meets = (world, a, b) => !world.apart || !world.apart[a.layer < b.layer ? `${a.layer}|${b.layer}` : `${b.layer}|${a.layer}`];
 
+/** How far a body reaches from its middle along a direction. */
+const reachAlong = (b, n) => { const s = b.shape; return s.type === 'box' ? spread(boxAxes(b), s.h, n) : s.r + (s.type === 'capsule' ? Math.abs(dot(axis(b.R, 1), n)) * s.h : 0); };
+/** Is one of these a one-way platform that the other is on the open side of, coming up through, or dropping through? Judged from where they are when a step begins. */
+function passes(world, a, b) {
+  if (!a.oneWay === !b.oneWay) return false;
+  const [p, o] = a.oneWay ? [a, b] : [b, a], n = turn(p.R, p.oneWay);
+  if (o.shape.type === 'mesh') return false;
+  if (o.through > world.time) return true;
+  const gap = dot(n, sub(o.p, p.p)) - reachAlong(p, n) - reachAlong(o, n);
+  return gap < -0.05 || (gap < -1e-3 && dot(n, sub(o.v, p.v)) > 0.5);
+}
+
 const bodyOf = (world, id) => lookup(world).byId.get(id) || null;
 
 function massOf(shape, mass) {
@@ -2544,12 +2556,13 @@ function massOf(shape, mass) {
  * Adds a body and returns it. kind: static | dynamic | kinematic | character. `offset` is from the thing's own middle to
  * the shape's, before turning. `hold` is the turn a character is drawn with, as its capsule always stands up straight.
  */
-function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null }) {
+function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null }) {
   if (bodyOf(world, id)) throw unsure(`There is already a body for ${id}`);
   if (!KINDS.includes(kind)) throw unsure(`A body is ${KINDS.join(', ')}, not ${kind}.`);
   if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule or mesh.');
   if (kind === 'dynamic' && shape.type === 'mesh') throw unsure('A mesh collider cannot fall. Use a box, sphere or capsule.');
   if (kind === 'character' && shape.type !== 'capsule') throw unsure('A character needs a capsule.');
+  if (oneWay && shape.type === 'mesh') throw unsure('A one-way platform cannot be a mesh. Use a box, sphere or capsule.');
   if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
   if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
   const R = matrixOf(q), o = turn(R, offset);
@@ -2557,7 +2570,7 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
     id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
     v: [0, 0, 0], w: [0, 0, 0], force: [0, 0, 0], ...(kind === 'dynamic' ? massOf(shape, mass) : { invMass: 0, invInertia: [0, 0, 0] }), mass,
     friction, bounce, gravityScale, lockMove: [...lockMove], lockTurn: [...lockTurn], trigger, layer, asleep: false, still: 0, target: null, driven: false,
-    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node
+    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0
   };
   if (shape.type === 'mesh') world.meshes[id] = shape.data;
   world.bodies.push(body); world.version++;
@@ -2658,6 +2671,7 @@ function raycast(world, from, direction, max = 1000, options = {}) {
   for (const b of asked(world, options)) {
     const x = boundsOfBody(b);
     if (!passes([x[0], x[1], x[2], 0, x[3], x[4], x[5]], 0)) continue;
+    if (b.oneWay && dot(d, turn(b.R, b.oneWay)) >= 0) continue; // it is open from this side
     const hit = rayBody(b, from, d, far());
     if (hit && (!best || hit.t < best.distance)) best = { id: b.id, distance: hit.t, point: along(from, d, hit.t), normal: hit.n };
   }
@@ -2677,6 +2691,7 @@ function sweep(world, shape, at, direction, max = 1000, options = {}) {
   for (const b of asked(world, options)) {
     const y = boundsOfBody(b);
     if (!passes([y[0], y[1], y[2], 0, y[3], y[4], y[5]], 0)) continue;
+    if (b.oneWay && dot(d, turn(b.R, b.oneWay)) >= 0) continue;
     const hit = castBody(A, b, d, far());
     if (hit && (!best || hit.t < best.distance)) best = { id: b.id, distance: hit.t, point: hit.p, normal: hit.n };
   }
@@ -2707,7 +2722,7 @@ function restore(world, snap) {
 function moveCharacter(world, b, dt) {
   const c = b.character, { r, h } = b.shape, steep = Math.cos(c.maxSlope / DEG), g = world.gravity[1] * b.gravityScale, begin = [...b.p];
   const hoped = hypot(b.v[0], b.v[1], b.v[2]) + hypot(...c.move) + 20, area = boundsOfBody(b, hoped * dt + c.stepHeight + 0.1);
-  const others = world.bodies.filter((o) => { if (o === b || o.trigger || !meets(world, o, b)) return false; const x = boundsOfBody(o); return x[0] <= area[3] && x[3] >= area[0] && x[1] <= area[4] && x[4] >= area[1] && x[2] <= area[5] && x[5] >= area[2]; });
+  const others = world.bodies.filter((o) => { if (o === b || o.trigger || !meets(world, o, b) || passes(world, o, b)) return false; const x = boundsOfBody(o); return x[0] <= area[3] && x[3] >= area[0] && x[1] <= area[4] && x[4] >= area[1] && x[2] <= area[5] && x[5] >= area[2]; });
   const touches = (margin) => others.flatMap((o) => collide(b, o, margin).map((k) => ({ o, p: k.p, n: [-k.n[0], -k.n[1], -k.n[2]], s: k.s })));
   const foot = () => b.p[1] - h - r, met = new Set();
   /** The top of whatever is just beyond a contact, if it is low enough to step on and flat enough to stand on. */
@@ -2881,7 +2896,7 @@ function tick(world, dt) {
     if (p[1] > q[4] || p[4] < q[1] || p[2] > q[5] || p[5] < q[2]) return;
     let A = x.b, B = y.b;
     if (A.n > B.n) [A, B] = [B, A];
-    if (!meets(world, A, B)) return;
+    if (!meets(world, A, B) || passes(world, A, B)) return;
     if (A.trigger || B.trigger) {
       if (A.trigger && B.trigger) return;
       const [t, o] = A.trigger ? [A, B] : [B, A];
@@ -2991,7 +3006,7 @@ function tick(world, dt) {
     const by = [v[o + 6], v[o + 7], v[o + 8]], far = hypot(...by), core = b.shape.type === 'box' ? Math.min(...b.shape.h) : b.shape.r || 0;
     if (b.invMass && far > core * 0.5) { // a last guard for fast tumbling things: the middle may not cross a still surface
       const d = by.map((x) => x / far); let stop = far;
-      for (const y of fixed) { if (y.b.trigger || !meets(world, y.b, b)) continue; const hit = rayBody(y.b, b.p, d, far); if (hit) stop = Math.min(stop, Math.max(0, hit.t - core * 0.5)); }
+      for (const y of fixed) { if (y.b.trigger || !meets(world, y.b, b) || passes(world, y.b, b)) continue; const hit = rayBody(y.b, b.p, d, far); if (hit) stop = Math.min(stop, Math.max(0, hit.t - core * 0.5)); }
       for (let k = 0; k < 3; k++) by[k] = d[k] * stop;
     }
     b.p = [b.p[0] + by[0], b.p[1] + by[1], b.p[2] + by[2]];
@@ -3281,20 +3296,20 @@ Object.assign(Engine.prototype, {
   },
   dropLayer(L) { if (L && L.g === this.g) this.g.free(...L.held); },
   drawOverlay() {
-    const { g, gl, m, canvas: c, overlay, sprites } = this, W = c.width, H = c.height; for (const s of [overlay, sprites, this.particles]) for (const k of s.old.splice(0)) if (k.g === g) g.free(...k.held);
-    const marks = [...overlay.items.values()].filter(i => i.visible), tags = this.sprites.items.size ? [...sprites.items.values()].filter(i => i.visible) : [], motes = this.traced && this.particles.items.size ? this.particles.shown() : []; if (!marks.length && !tags.length && !motes.length || !m) { this.overDirty = false; return; }
-    const names = [marks.length && 'over', tags.length && 'sprite', motes.length && 'mote', (motes.length || [...marks, ...tags].some(i => i.depth !== 'always')) && 'shadow', marks.some(i => i.outline) && 'mask', marks.some(i => i.outline) && 'around'].filter(Boolean); names.forEach(n => g.start(n)); if (!names.every(n => g.ready(n))) { this.overDirty = true; return; }
-    const L = this.layer = this.layerFor(W, H, this.layer), { cam, kx, ky, w } = this.sight(), E = this.eyeFor(cam, W, H, W / w, kx, ky), shape = this.geometry + ' ' + E.VP.join(), key = shape + ' ' + overlay.version + ' ' + sprites.version + ' ' + (motes.length ? this.particles.version : ''); if (key !== L.key) { this.fillLayer(L, E, tags, marks, shape, motes); L.key = key; }
+    const { g, gl, m, canvas: c, overlay, sprites } = this, W = c.width, H = c.height; for (const s of [overlay, sprites, this.particles, this.scene2d]) for (const k of s.old.splice(0)) if (k.g === g) g.free(...k.held);
+    const marks = [...overlay.items.values()].filter(i => i.visible), tags = this.sprites.items.size ? [...sprites.items.values()].filter(i => i.visible) : [], motes = this.traced && this.particles.items.size ? this.particles.shown() : [], two = this.scene2d.any; if (!marks.length && !tags.length && !motes.length && !two || !m) { this.overDirty = false; return; }
+    const names = [two && 'flat2', marks.length && 'over', tags.length && 'sprite', motes.length && 'mote', (motes.length || two && this.scene2d.tests || [...marks, ...tags].some(i => i.depth !== 'always')) && 'shadow', marks.some(i => i.outline) && 'mask', marks.some(i => i.outline) && 'around'].filter(Boolean); names.forEach(n => g.start(n)); if (!names.every(n => g.ready(n))) { this.overDirty = true; return; }
+    const L = this.layer = this.layerFor(W, H, this.layer), { cam, kx, ky, w } = this.sight(), E = this.eyeFor(cam, W, H, W / w, kx, ky), shape = this.geometry + ' ' + E.VP.join(), key = shape + ' ' + (this.stirred || 0) + ' ' + overlay.version + ' ' + sprites.version + ' ' + this.scene2d.version + ' ' + (motes.length ? this.particles.version : ''); if (key !== L.key) { this.fillLayer(L, E, tags, marks, shape, motes, this, two); L.key = key; }
     g.flat(null, W, H); this.over(); g.set(g.use('copy'), { uC: L.t, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); this.overDirty = false;
   },
   over() { const { gl } = this; gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); },
-  // Everything on the layer: the depth of the model first where it is wanted, then outlines, labels from the back, and marks in their own order.
-  fillLayer(L, E, tags, marks, shape, motes = [], from = this) {
+  // Everything on the layer: the depth of the model first where it is wanted, then outlines, flat things (82), labels from the back, and marks in their own order.
+  fillLayer(L, E, tags, marks, shape, motes = [], from = this, two = false) {
     this.bend(); const { g, gl, m, flat } = this, { w, h, VP } = E; gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0);
-    if (L.shape !== shape && (motes.length || [...tags, ...marks].some(i => i.depth !== 'always'))) { L.shape = shape; gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); g.set(g.use('shadow'), { uVP: VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); if (flat.solidCount) gl.drawElements(gl.TRIANGLES, flat.solidCount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); } // glass hides nothing
+    if (L.shape !== shape && (motes.length || two && this.scene2d.tests || [...tags, ...marks].some(i => i.depth !== 'always'))) { L.shape = shape; gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); g.set(g.use('shadow'), { uVP: VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); if (flat.solidCount) gl.drawElements(gl.TRIANGLES, flat.solidCount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); } // glass hides nothing
     gl.depthMask(false); const round = marks.filter(i => i.outline), lined = round.length && this.outlines(L, E, round);
     gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.clear(gl.COLOR_BUFFER_BIT); this.over(); if (lined) { gl.disable(gl.DEPTH_TEST); g.set(g.use('copy'), { uC: L.edges.t[2], uBox: [0, 0, 1, 1] }); g.tri(); }
-    if (motes.length) this.layMotes(E, motes, from); if (tags.length) this.drawSprites(E, tags); for (const it of marks) this.drawMark(E, it); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); this.settleLayer(L, L.out);
+    if (two) this.draw2d(E); if (motes.length) this.layMotes(E, motes, from); if (tags.length) this.drawSprites(E, tags); for (const it of marks) this.drawMark(E, it); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); this.settleLayer(L, L.out);
   },
   settleLayer(L, to) { const { gl } = this; gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, L.draw); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to); gl.blitFramebuffer(0, 0, L.w, L.h, 0, 0, L.w, L.h, gl.COLOR_BUFFER_BIT, gl.NEAREST); },
   // how a thing is drawn against the model: [compare, strength] for each go
@@ -3516,19 +3531,19 @@ Object.assign(Engine.prototype, {
   addNode(d = {}) {
     const flat = this.opened(), { nodes, meshes, roots } = flat.model, scale = flat.model.lightScale, mesh = d.mesh == null ? -1 : findIn(meshes, d.mesh, 'mesh'), skin = d.skin == null ? -1 : findIn(flat.model.skins, d.skin, 'skin'), parent = d.parent == null ? -1 : findIn(nodes, d.parent, 'node'), base = { ...GONE_NODE(), gone: false }, light = lampFrom(d.light, scale), camera = lensFrom(d.camera), place = d.matrix || d.translation || d.rotation || d.scale != null ? placeOf(base, d) : {};
     if (mesh >= 0 && meshes[mesh].prims.reduce((s, p) => s + p.pos.length / 3, flat.vertices) > 2e7) throw new FuseError('too-big', 'That would make the scene too big: the limit is ten million triangles.');
-    if (skin >= 0) { if (mesh < 0) throw unsure('A skin goes with a mesh: say which.'); fitsBones(meshes[mesh], flat.model.skins[skin], 'that skin'); } const i = putIn(nodes, null); nodes[i] = { ...base, ...place, name: d.name != null ? String(d.name) : `Node ${i + 1}`, parent, mesh, skin, light, camera, index: d.index || 0, part: partOf(d), hidden: d.visible === false }; if (parent < 0) roots.push(i); else nodes[parent].children.push(i); this.change(mesh >= 0 ? { items: true } : {}); return i;
+    if (skin >= 0) { if (mesh < 0) throw unsure('A skin goes with a mesh: say which.'); fitsBones(meshes[mesh], flat.model.skins[skin], 'that skin'); } if (d.sprite) this.scene2d.read(d.sprite, null); const i = putIn(nodes, null); nodes[i] = { ...base, ...place, name: d.name != null ? String(d.name) : `Node ${i + 1}`, parent, mesh, skin, light, camera, index: d.index || 0, part: partOf(d), hidden: d.visible === false }; if (parent < 0) roots.push(i); else nodes[parent].children.push(i); if (d.sprite) this.scene2d.set(`node ${i}`, { ...d.sprite, node: i }); this.change(mesh >= 0 ? { items: true } : {}); return i;
   },
-  // name, mesh, light, camera, place, parent and whether it shows, any of them
+  // name, mesh, light, camera, sprite, place, parent and whether it shows, any of them
   setNode(target, d) {
     if (!d || typeof d !== 'object') throw unsure('Say what to change.'); const flat = this.opened(), { nodes, meshes, lightScale } = flat.model, i = findIn(nodes, target, 'node'), n = nodes[i], o = {}; if (d.name != null) o.name = String(d.name); if (d.mesh !== undefined) { o.mesh = d.mesh == null ? -1 : findIn(meshes, d.mesh, 'mesh'); if (o.mesh !== n.mesh) o.skin = -1; } if (d.skin !== undefined) { o.skin = d.skin == null ? -1 : findIn(flat.model.skins, d.skin, 'skin'); if (o.skin >= 0) { const k = o.mesh ?? n.mesh; if (k < 0) throw unsure('A skin goes with a mesh: say which.'); fitsBones(meshes[k], flat.model.skins[o.skin], 'that skin'); } } if (o.skin != null && o.skin !== n.skin) o.posed = null; if (d.light !== undefined) o.light = lampFrom(d.light, lightScale); if (d.camera !== undefined) o.camera = lensFrom(d.camera); if (d.index != null) o.index = d.index; if (d.holdout !== undefined || d.shadowCatcher !== undefined) o.part = partOf(d);
     const moves = d.matrix || d.translation || d.rotation || d.scale != null; if (moves) placeOf(n, d); if (d.parent !== undefined && d.parent !== null) findIn(nodes, d.parent, 'node');
-    this.batch(() => { if (Object.keys(o).length) this.change('mesh' in o || 'part' in o || 'skin' in o ? { items: true } : {}, () => { if (n.gone) return false; Object.assign(n, o); }); if (d.parent !== undefined) this.setParent(i, d.parent, { keepPlace: !moves }); if (moves) this.setTransform(i, d.matrix || { translation: d.translation, rotation: d.rotation, scale: d.scale }); if (d.visible !== undefined) this.setVisible(i, d.visible); });
+    this.batch(() => { if (Object.keys(o).length) this.change('mesh' in o || 'part' in o || 'skin' in o ? { items: true } : {}, () => { if (n.gone) return false; Object.assign(n, o); }); if (d.parent !== undefined) this.setParent(i, d.parent, { keepPlace: !moves }); if (moves) this.setTransform(i, d.matrix || { translation: d.translation, rotation: d.rotation, scale: d.scale }); if (d.visible !== undefined) this.setVisible(i, d.visible); }); if (d.sprite !== undefined) { const S = this.scene2d, id = `node ${i}`; if (!d.sprite) S.remove(id); else if (S.has(id)) S.update(id, d.sprite); else S.set(id, { ...d.sprite, node: i }); }
   },
   // take a node out, with everything under it. Its meshes and materials stay, to be used again: see dropUnused()
   removeNode(target) {
     const flat = this.opened(), M0 = flat.model, N = M0.nodes, i = findIn(N, target, 'node'), what = {}; this.change(what, () => {
       if (N[i].gone) return false; const under = flat.under(i), names = new Set([...under].map(k => N[k].name)), p = N[i].parent; if (p >= 0) N[p].children = N[p].children.filter(k => k !== i); M0.roots = M0.roots.filter(k => k !== i); if ([...under].some(k => N[k].mesh >= 0)) what.items = true;
-      for (const k of under) N[k] = GONE_NODE(); for (const s of M0.skins) if (s.joints.some(j => under.has(j))) for (const j of s.joints) if (under.has(j)) N[j].gone = 'joint'; /* a skin still counts on this number */ for (const a of M0.animations) a.tracks = a.tracks.filter(t => !under.has(t.node)); for (const n of N) if (n && n.name != null) names.delete(n.name); for (const s of [this.overlay, this.sprites, this.particles]) if (s) s.forget(under, names);
+      for (const k of under) N[k] = GONE_NODE(); for (const s of M0.skins) if (s.joints.some(j => under.has(j))) for (const j of s.joints) if (under.has(j)) N[j].gone = 'joint'; /* a skin still counts on this number */ for (const a of M0.animations) a.tracks = a.tracks.filter(t => !under.has(t.node)); for (const n of N) if (n && n.name != null) names.delete(n.name); for (const s of [this.overlay, this.sprites, this.particles, this.scene2d]) if (s) s.forget(under, names);
     });
   },
   // Hang a node from another, or from nothing with null. keepPlace: it stays where it is in the world; otherwise its own place is kept, and it goes along with its new parent.
@@ -3621,10 +3636,10 @@ Object.assign(Engine.prototype, {
     }
   },
   // The sprites alone (with the particles, for Rendered) at the size of a finished picture, for render(): bottom row first, alpha multiplied in. Done in squares, so a big picture needs no big layer.
-  spritesFor(s, w, h, all, motes) {
-    const { camera } = s; if (!all.length && !motes.length || ['equirect', 'fisheye'].includes(camera.projection)) return null; const { gl } = this, c = this.canvas, S = 1024, cam = this.view(camera, w, h, null), E = this.eyeFor(cam, w, h, c.clientHeight ? h / c.clientHeight : 1, 1, 1, camera), out = new Uint8Array(w * h * 4); let L = null; try {
+  spritesFor(s, w, h, all, motes, flats = false) {
+    const { camera } = s; const two = flats && this.scene2d.any; if (!all.length && !motes.length && !two || ['equirect', 'fisheye'].includes(camera.projection)) return null; const { gl } = this, c = this.canvas, S = 1024, cam = this.view(camera, w, h, null), E = this.eyeFor(cam, w, h, c.clientHeight ? h / c.clientHeight : 1, 1, 1, camera), out = new Uint8Array(w * h * 4); let L = null; try {
       for (let y = 0; y < h; y += S) for (let x = 0; x < w; x += S) { const tw = Math.min(S, w - x), th = Math.min(S, h - y), P = [...E.VP]; for (let i = 0; i < 4; i++) { const v = i * 4; P[v] = P[v] * w / tw + P[v + 3] * ((w - 2 * x) / tw - 1); P[v + 1] = P[v + 1] * h / th + P[v + 3] * ((h - 2 * y) / th - 1); }
-        L = this.layerFor(tw, th, L); L.shape = ''; this.fillLayer(L, { ...E, VP: P, w: tw, h: th }, all, [], 'once', motes, s); const d = new Uint8Array(tw * th * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, L.out); gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, d); for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * w + x) * 4); }
+        L = this.layerFor(tw, th, L); L.shape = ''; this.fillLayer(L, { ...E, VP: P, w: tw, h: th }, all, [], 'once', motes, s, two); const d = new Uint8Array(tw * th * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, L.out); gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, d); for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * w + x) * 4); }
     } finally { this.dropLayer(L); } return out;
   },
   layOver(px, top, raw) { if (top) for (let i = 0; i < px.length; i += 4) { const a = top[i + 3] / 255; if (a || top[i] || top[i + 1] || top[i + 2]) for (let k = 0; k < 4; k++) { const v = top[i + k] / 255; px[i + k] = (k < 3 && raw ? a ? lin(Math.min(1, v / a)) * a : lin(v) : v) + px[i + k] * (1 - a); } } return px; }
@@ -3788,6 +3803,319 @@ function windmill() {
 const SAMPLES = { doughnut: ['Pink doughnut', doughnut], materials: ['Twelve materials', materials], knot: ['Bronze knot, 260,000 triangles', knot], windmill: ['Windmill, moving', windmill] };
 FuseEngine.samples = Object.keys(SAMPLES); FuseEngine.sampleNames = Object.fromEntries(Object.entries(SAMPLES).map(([k, v]) => [k, v[0]])); FuseEngine.sample = name => { if (!SAMPLES[name]) throw new FuseError('bad-file', `There is no sample called ${name}.`); return SAMPLES[name][1](); };
 FuseEngine.shapes = { sheet, ball, spin, cube, join }; FuseEngine.addSample = (key, name, make) => { SAMPLES[key] = [name, make]; if (!FuseEngine.samples.includes(key)) FuseEngine.samples.push(key); FuseEngine.sampleNames[key] = name; };
+
+// ---- flat things that live in the scene: sprites from a sheet, moving pictures, and maps made of tiles (83). There is no "2D mode": they can stand among
+// 3D models, hang from nodes and be seen by any camera, or be all there is. They are drawn on the layer over the model (76), so they keep their own colours
+// in every style. What is in front goes by layer, then order; one that asks for depth: 'test' is also hidden by the model in front of it.
+const FLAT_VS = HEAD + `layout(location=0) in vec3 aAt; layout(location=1) in vec3 aX; layout(location=2) in vec3 aY; layout(location=3) in vec4 aR; layout(location=4) in vec4 aC;
+uniform mat4 uVP; uniform float uNear; out vec2 vUv; flat out vec4 vR,vC;
+void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1); vUv=vec2(mix(aR.x,aR.z,c.x),mix(aR.w,aR.y,c.y)); vR=vec4(min(aR.xy,aR.zw),max(aR.xy,aR.zw)); vC=aC; vec4 p=uVP*vec4(aAt+aX*c.x+aY*c.y,1.); p.z-=uNear*(p.w-p.z); p.z=clamp(p.z,-p.w,p.w); gl_Position=p; }`;
+// Sharp: each dot of the picture is flat, with an edge one screen dot wide. At a whole number of screen dots to a picture dot it is exactly nearest. It never reads past its own frame.
+const FLAT_FS = HEAD + `in vec2 vUv; flat in vec4 vR,vC; out vec4 o; uniform sampler2D uC; uniform vec2 uSize; uniform bool uSharp; uniform vec4 uTint;
+void main(){ vec2 t=vUv,w=max(fwidth(vUv),vec2(1e-6)); if(uSharp){ vec2 f=floor(t+.5); t=f+clamp((t-f)/w,-.5,.5); } t=clamp(t,vR.xy+.5,vR.zw-.5); o=texture(uC,t/uSize)*vC*uTint; }`;
+PROGRAMS.flat2 = [FLAT_VS, FLAT_FS];
+
+const SORTS = ['order', 'y'], REPEATS = ['x', 'y', 'both'], EACH2 = 14; // numbers for one square: a corner, two sides, a part of the picture, a colour
+// a colour as the card wants it, in one number: alpha multiplied in
+const inkBytes = (c, k = 1) => { const a = clamp(c[3] * k, 0, 1), f = v => { v = clamp(v, 0, 1); return Math.round((v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055) * a * 255); }; return (f(c[0]) | f(c[1]) << 8 | f(c[2]) << 16 | Math.round(a * 255) << 24) >>> 0; };
+const inkParts = (c, k) => { const v = inkBytes(c, k); return [0, 8, 16, 24].map(s => (v >>> s & 255) / 255); };
+const pair = (v, what, least = 0) => { const p = typeof v === 'number' ? [v, v] : [...numbers(v, what, 2, 1)]; if (!(p[0] > least && p[1] > least)) throw unsure(`${what} must be above ${least}.`); return p; };
+
+// One part of a sheet. pivot: from its left and its bottom, 0 to 1. slice: left, top, right and bottom edges that keep their size. trim: [x, y, width, height], where this part lies in the whole picture it was cut from
+function frameFrom(f, W, H, name, pivot) {
+  const o = Array.isArray(f) ? { x: f[0], y: f[1], w: f[2], h: f[3] } : f || {}; if (!['x', 'y', 'w', 'h'].every(k => Number.isFinite(o[k])) || !(o.w > 0 && o.h > 0) || o.x < 0 || o.y < 0 || o.x + o.w > W || o.y + o.h > H) throw unsure(`Frame ${name} is not inside the picture, which is ${W} by ${H} dots.`);
+  const trim = o.trim ? [...numbers(o.trim, 'trim', 4, 1)] : [0, 0, o.w, o.h]; if (!(trim[2] > 0 && trim[3] > 0)) throw unsure('trim is [x, y, width, height], with a size above 0.'); return { name, x: o.x, y: o.y, w: o.w, h: o.h, trim, pivot: o.pivot ? [...numbers(o.pivot, 'pivot', 2, 1)] : pivot, slice: o.slice ? sliceOf(o.slice) : null };
+}
+const sliceOf = v => { const s = typeof v === 'number' ? [v, v, v, v] : [...numbers(v, 'slice', 4, 1)]; if (s.some(x => x < 0)) throw unsure('slice is four edges in dots, 0 or more: left, top, right, bottom.'); return s; };
+function sheetFrom(d) {
+  if (!d || !isPicture(d.image)) throw unsure('A sheet needs an image that has already loaded: an image, a canvas, an ImageBitmap, or { width, height, data }.'); const p = d.image, W = p.videoWidth || p.naturalWidth || p.width, H = p.videoHeight || p.naturalHeight || p.height; if (p.data && p.data.length !== W * H * 4) throw unsure('The image has the wrong number of dots.');
+  const ppu = d.pixelsPerUnit ?? 16, pivot = d.pivot ? [...numbers(d.pivot, 'pivot', 2, 1)] : [.5, .5], frames = [], names = new Map; if (!(ppu > 0 && ppu < 1e6)) throw unsure('pixelsPerUnit must be above 0.');
+  if (d.tile != null) { const [w, h] = pair(d.tile, 'tile'), m = d.margin || 0, s = d.spacing || 0; if (!(m >= 0 && s >= 0)) throw unsure('margin and spacing are in dots, 0 or more.'); for (let y = m; y + h <= H; y += h + s) for (let x = m; x + w <= W; x += w + s) frames.push(frameFrom([x, y, w, h], W, H, frames.length, pivot)); if (!frames.length) throw unsure('No tile of that size fits in the picture.'); }
+  if (d.frames) for (const [k, f] of Object.entries(d.frames)) { if (!Array.isArray(d.frames)) names.set(k, frames.length); frames.push(frameFrom(f, W, H, Array.isArray(d.frames) ? frames.length : k, pivot)); } if (!frames.length) frames.push(frameFrom([0, 0, W, H], W, H, 0, pivot));
+  const sheet = { image: p.close ? stillOf(p) : p, print: ++prints, w: W, h: H, ppu, nearest: d.nearest !== false, mipmaps: !!d.mipmaps, frames, names, anims: new Map, card: null };
+  for (const [k, a0] of Object.entries(d.animations || {})) { const a = Array.isArray(a0) ? { frames: a0 } : a0 || {}, fps = a.fps ?? 10; let list = a.frames ? Array.from(a.frames, f => frameIn(sheet, f)) : null; if (!list && Number.isInteger(a.from) && Number.isInteger(a.to)) { list = []; for (let i = a.from; a.from <= a.to ? i <= a.to : i >= a.to; i += a.from <= a.to ? 1 : -1) list.push(frameIn(sheet, i)); } if (!list || !list.length) throw unsure(`Animation ${k} needs frames, or from and to.`); if (!(fps > 0)) throw unsure('fps must be above 0.');
+    let secs = a.seconds ? [...numbers(a.seconds, 'seconds', 1, list.length)] : list.map(() => 1 / fps); if (secs.some(v => !(v > 0))) throw unsure('seconds must be above 0 for every frame.'); if (a.pingpong && list.length > 2) { list = [...list, ...list.slice(1, -1).reverse()]; secs = [...secs, ...secs.slice(1, -1).reverse()]; } let t = 0; sheet.anims.set(k, { name: k, list, ends: secs.map(s => t += s), total: t, loop: a.loop !== false }); }
+  return sheet;
+}
+const frameIn = (sheet, f) => { const i = typeof f === 'number' ? f : sheet.names.get(f); if (!sheet.frames[i]) throw unsure(`The sheet has no frame called ${f}.`); return i; };
+const frameNow = (a, t) => { if (a.loop) t = (t % a.total + a.total) % a.total; for (let i = 0; i < a.ends.length; i++) if (t < a.ends[i] - 1e-9) return a.list[i]; return a.list[a.list.length - 1]; };
+
+class Scene2D extends Shelf {
+  constructor(changed) { super(changed); this.sheets = new Map; this.layers = new Map; this.list = null; this.grid = null; this.count = 0; }
+  // ---- sheets: a picture and the parts of it
+  setSheet(id, d) { const was = this.sheets.get(id), s = sheetFrom(d); for (const it of this.items.values()) if (it.sheet === id && !it.map) { if (it.play != null && !s.anims.has(it.play)) throw unsure(`${it.play} is being played, and the new sheet has no such animation.`); if (!s.frames[it.frame]) throw unsure('The new sheet is short of a frame that is in use.'); } if (was) { s.card = was.card; for (const it of this.items.values()) if (it.sheet === id && it.card) { this.old.push(it.card); it.card = null; } } this.sheets.set(id, s); for (const it of this.items.values()) if (it.sheet === id && it.play != null) it.anim = s.anims.get(it.play); this.touch(); return this; }
+  removeSheet(id) { const s = this.sheets.get(id); if (!s) return false; for (const it of this.items.values()) if (it.sheet === id) throw unsure(`The sheet ${id} is in use: remove what shows it first.`); if (s.card) this.old.push(s.card); this.sheets.delete(id); return true; }
+  sheetOf(id) { const s = this.sheets.get(id); if (!s) throw unsure(`There is no sheet called ${id}: setSheet() it first.`); return s; }
+  // ---- layers. A number is a layer with nothing set, at that height
+  setLayer(name, d = {}) {
+    const L = { ...this.layerOf(name) }, given = k => d[k] !== undefined; if (given('order')) { if (!Number.isFinite(d.order)) throw unsure('order is a number.'); L.order = d.order; } if (given('parallax')) L.parallax = typeof d.parallax === 'number' ? [d.parallax, d.parallax] : [...numbers(d.parallax, 'parallax', 2, 1)]; if (given('sort')) L.sort = oneOf(d.sort, SORTS, 'sort'); if (given('depth')) L.depth = oneOf(d.depth, DEPTHS, 'depth');
+    if (given('opacity')) L.opacity = share01(d.opacity, 'opacity'); if (given('colour')) L.colour = inkOf(d.colour); if (given('visible')) L.visible = !!d.visible; if (given('snap')) { if (d.snap != null && !(d.snap > 0)) throw unsure('snap is how many steps there are to a unit, above 0.'); L.snap = d.snap; } L.tint = L.opacity === 1 && L.colour.every(v => v === 1) ? null : inkParts(L.colour, L.opacity); this.layers.set(name, L); this.touch(); return this;
+  }
+  layerOf(name) { return this.layers.get(name) || (this.plain ||= new Map).get(name) || (this.plain.set(name, { name, order: typeof name === 'number' ? name : 0, parallax: [1, 1], sort: 'order', depth: 'always', opacity: 1, colour: [1, 1, 1, 1], visible: true, snap: null, tint: null }), this.plain.get(name)); }
+
+  // ---- sprites and maps
+  set(id, d) { if (!d || typeof d !== 'object') throw unsure('Say what to show: a sheet, a map, or a size and a colour.'); const it = this.read(d, null); if (this.items.has(id)) this.shelve(id); it.id = id; it.n = ++this.count; this.items.set(id, it); this.list = null; if (it.map) it.map.watch(this); this.touch(); return this; }
+  update(id, d) { const was = this.items.get(id); if (!was) throw unsure(`There is nothing called ${id} to change: set() it first.`); if (!d || typeof d !== 'object') throw unsure('Say what to change.'); const it = this.read(d, was); if (was.map && (it.map !== was.map || it.sheet !== was.sheet)) { this.shelve(id); it.card = null; if (it.map !== was.map) this.unwatch(was.map, id); it.map.watch(this); } Object.assign(was, it); if (was.map) this.list = null; this.touch(); return this; }
+  // The quick way for things that move every frame: nothing is checked but that it is there.
+  move(id, x, y, z, angle) { const it = this.items.get(id); if (!it) return false; const p = it.position; p[0] = x; p[1] = y; if (z !== undefined) p[2] = z; if (angle !== undefined) { it.angle = angle; it.turn = null; } this.touch(); return true; }
+  unwatch(map, but) { for (const [id, it] of this.items) if (id !== but && it.map === map) return; map.watchers.delete(this); }
+  remove(id) { const it = this.items.get(id); if (!super.remove(id)) return false; this.list = null; if (it.map) this.unwatch(it.map); return true; }
+  clear() { for (const it of this.items.values()) if (it.map) it.map.watchers.delete(this); super.clear(); this.list = null; }
+  forget(gone, names) { for (const [id, it] of [...this.items]) if (it.node != null && (gone.has(it.node) || names.has(it.node))) this.remove(id); }
+  read(d, was) {
+    const it = { sheet: null, frame: 0, play: null, anim: null, at: 0, speed: 1, ended: false, map: null, position: [0, 0, 0], angle: 0, turn: null, scale: [1, 1], size: null, flipX: false, flipY: false, pivot: null, slice: null, repeat: null, colour: [1, 1, 1, 1], opacity: 1, rgba: 0xffffffff, node: null, layer: 0, order: 0, depth: null, dim: .25, facing: 'fixed', visible: true, card: null, ...was }, given = k => d[k] !== undefined, before = it.sheet;
+    if (given('map')) { if (!(d.map instanceof Tilemap)) throw unsure('map is made with FuseEngine.tilemap().'); it.map = d.map; } if (given('sheet')) { it.sheet = d.sheet; } const s = it.sheet != null ? this.sheetOf(it.sheet) : null; if (it.map && !s) throw unsure('A map needs a sheet to take its tiles from.'); if (it.sheet !== before && !given('frame')) it.frame = 0; if (it.sheet !== before && !given('play')) { it.play = it.anim = null; }
+    if (given('frame')) { if (!s) throw unsure('frame goes with a sheet.'); it.frame = frameIn(s, d.frame); if (!given('play')) it.play = it.anim = null; } if (given('play') && (d.play !== it.play || it.sheet !== before) || d.restart) { it.play = given('play') ? d.play ?? null : it.play; it.anim = it.play == null ? null : s && s.anims.get(it.play); if (it.play != null && !it.anim) throw unsure(`The sheet has no animation called ${it.play}.`); it.at = 0; it.ended = false; } if (given('at')) { if (!Number.isFinite(d.at)) throw unsure('at is a time in seconds.'); it.at = d.at; it.ended = false; } if (given('speed')) { if (!Number.isFinite(d.speed)) throw unsure('speed is a number: 1 is as made.'); it.speed = d.speed; } if (it.anim) it.frame = frameNow(it.anim, it.at);
+    if (given('position')) { const p = d.position; numbers(p, 'position', 1); if (p.length < 2 || p.length > 3) throw unsure('position is [x, y] or [x, y, z].'); it.position = [p[0], p[1], p[2] ?? (was ? was.position[2] : 0)]; } if (given('rotation')) { if (typeof d.rotation === 'number' && Number.isFinite(d.rotation)) { it.angle = d.rotation; it.turn = null; } else { const q = [...numbers(d.rotation, 'rotation', 4, 1)], l = Math.hypot(...q); if (!l) throw unsure('rotation must be an angle, or a quaternion: x, y, z, w.'); it.turn = q.map(v => v / l); it.angle = 0; } }
+    if (given('scale')) it.scale = typeof d.scale === 'number' ? [...numbers([d.scale, d.scale], 'scale', 2, 1)] : [...numbers(d.scale, 'scale', 2, 1)]; if (given('size')) it.size = d.size == null ? null : pair(d.size, 'size'); if (!it.map && !s && !it.size) throw unsure('Say what to show: a sheet, or a size for a plain square.'); if (given('pivot')) it.pivot = d.pivot ? [...numbers(d.pivot, 'pivot', 2, 1)] : null; if (given('slice')) it.slice = d.slice ? sliceOf(d.slice) : null; if (given('repeat')) it.repeat = d.repeat ? oneOf(d.repeat === true ? 'both' : d.repeat, REPEATS, 'repeat') : null;
+    if (given('colour')) it.colour = inkOf(d.colour || [1, 1, 1, 1]); if (given('opacity')) it.opacity = share01(d.opacity, 'opacity'); if (given('colour') || given('opacity')) it.rgba = inkBytes(it.colour, it.opacity); if (given('node')) { if (d.node != null && typeof d.node !== 'string' && !Number.isInteger(d.node)) throw unsure('node is a number or a name.'); it.node = d.node; } if (given('layer')) { if (typeof d.layer !== 'string' && !Number.isFinite(d.layer)) throw unsure('layer is a name or a number.'); it.layer = d.layer; } if (given('order')) { if (!Number.isFinite(d.order)) throw unsure('order is a number.'); it.order = d.order; }
+    if (given('depth')) it.depth = d.depth == null ? null : oneOf(d.depth, DEPTHS, 'depth'); if (given('dim')) it.dim = share01(d.dim, 'dim'); if (given('facing')) it.facing = oneOf(d.facing, FACINGS, 'facing'); for (const k of ['flipX', 'flipY', 'visible']) if (given(k)) it[k] = !!d[k]; return it;
+  }
+  // Moves the moving pictures on. Returns those that came to their end just now: [{ id, play }]. The picture is only drawn again when a frame has changed.
+  step(seconds) {
+    if (!(seconds >= 0 && seconds < 1e9)) throw unsure('step() takes the seconds since the last one, 0 or more.'); const over = []; let fresh = false; for (const it of this.items.values()) { if (it.map) { it.at += seconds; if (it.map.moving && it.map.framesAt(this.sheets.get(it.sheet), it.at) !== it.frames) fresh = true; continue; } if (!it.anim || it.ended) continue; it.at += seconds * it.speed; const f = frameNow(it.anim, it.at); if (f !== it.frame) { it.frame = f; fresh = true; } if (!it.anim.loop && it.at >= it.anim.total - 1e-9) { it.ended = true; over.push({ id: it.id, play: it.play }); } } if (fresh) this.touch(); return over;
+  }
+  // does anything here go by the model's depth?
+  get tests() { for (const it of this.items.values()) if (it.visible) { const L = this.layerOf(it.layer); if (L.visible && (it.depth || L.depth) !== 'always') return true; } return false; }
+  get any() { for (const it of this.items.values()) if (it.visible) return true; return false; }
+  // Everything there is to draw, the furthest back first. far(position): how far in front of the camera a place is
+  sorted(spot, far) {
+    if (!this.list) { this.list = []; for (const it of this.items.values()) if (it.map) it.map.layers.forEach((t, i) => this.list.push({ it, tiles: t, i, lo: 0, order: 0, k: 0, n: it.n })); else this.list.push({ it, tiles: null, i: 0, lo: 0, order: 0, k: 0, n: it.n }); }
+    const all = this.list; let last = null, ok = true; for (const e of all) { const { it, tiles } = e, L = e.L = this.layerOf(tiles && tiles.layer != null ? tiles.layer : it.layer); e.on = it.visible && L.visible && !(tiles && !tiles.visible); e.lo = L.order; e.order = it.order + (tiles ? tiles.order : 0); e.depth = it.depth || L.depth; const sorts = !tiles && L.sort === 'y', deep = e.depth !== 'always'; if (e.on && (sorts || deep)) { const p = spot(it); if (!p) e.on = false; else e.k = sorts ? -p[1] : -far(p); } else e.k = 0; if (last && ok && inOrder(last, e) > 0) ok = false; last = e; } if (!ok) all.sort(inOrder); return all;
+  }
+}
+const inOrder = (a, b) => a.lo - b.lo || a.order - b.order || a.k - b.k || a.n - b.n || a.i - b.i;
+const T2 = { o: [0, 0, 0], x: [0, 0, 0], y: [0, 0, 0] }; // where the sprite being worked on is: a corner and two sides
+
+Object.assign(Engine.prototype, {
+  // where a node is, null when it is hidden or gone, or undefined when there is none to follow
+  under2d(it) { if (it.node == null) return undefined; const { flat } = this; if (!flat) return null; const N = flat.model.nodes, i = typeof it.node === 'number' ? it.node : N.findIndex(n => n.name === it.node); return !N[i] || N[i].gone || flat.hides(i) ? null : flat.world[i]; },
+  // The place a sprite hangs from, slid along for its layer. Parallax goes by where the camera is in x and y: 1 stays in the world, 0 stays with the camera.
+  spot2d(cam, it, L) { const B = this.under2d(it); if (B === null) return null; const p = B ? M.point(B, it.position) : it.position, [a, b] = L.parallax; return a === 1 && b === 1 ? p : [p[0] + cam.eye[0] * (1 - a), p[1] + cam.eye[1] * (1 - b), p[2]]; },
+  grid2d(cam, L) { return L.snap || cam.flat && this.scene2d.grid || 0; },
+  // Works out T2 for a sprite, whole. Flipping turns it over about its pivot. Returns false when it is not to be seen.
+  stand2d(cam, it, L, f, s) {
+    const p = this.spot2d(cam, it, L); if (!p) return false; const { o, x, y } = T2, w = it.size ? it.size[0] : f.trim[2] / s.ppu, h = it.size ? it.size[1] : f.trim[3] / s.ppu, W = w * it.scale[0], H = h * it.scale[1], c = Math.cos(it.angle), z = Math.sin(it.angle); let piv = it.pivot || f.pivot, a = it.flipX ? 1 - piv[0] : piv[0], b = it.flipY ? 1 - piv[1] : piv[1];
+    if (it.facing === 'fixed') { x[0] = c * W; x[1] = z * W; x[2] = 0; y[0] = -z * H; y[1] = c * H; y[2] = 0; const B = it.node != null ? this.under2d(it) : null; if (it.turn || B) { const R = it.turn ? M.trs([0, 0, 0], it.turn, [1, 1, 1]) : null, m = B && R ? M.mul(B, R) : B || R; for (const v of [x, y]) { const [i, j] = v; for (let k = 0; k < 3; k++) v[k] = m[k] * i + m[4 + k] * j; } } }
+    else { let X = cam.m.slice(0, 3), Y = cam.m.slice(4, 7); if (it.facing === 'upright') { const to = cam.flat ? V.mul(cam.fwd, -1) : V.sub(cam.eye, p), q = V.cross([0, 1, 0], to); if (V.len(q) > 1e-9) X = V.norm(q); Y = [0, 1, 0]; } for (let k = 0; k < 3; k++) { x[k] = (X[k] * c + Y[k] * z) * W; y[k] = (Y[k] * c - X[k] * z) * H; } }
+    for (let k = 0; k < 3; k++) o[k] = p[k] - x[k] * a - y[k] * b; const g = this.grid2d(cam, L); if (g && !x[1] && !y[0] && !x[2] && !y[2]) { o[0] = Math.round(o[0] * g) / g; o[1] = Math.round(o[1] * g) / g; } return true;
+  },
+  // For a sprite that repeats: the first and last copy each way that the camera can see, [x from, x to, y from, y to]. It is taken to face the camera, near enough.
+  copies2d(cam, it) {
+    if (!it.repeat) return null; const { o, x, y } = T2, z = V.dot(V.sub(o, cam.eye), cam.fwd), k = cam.flat ? 1 : z; if (k <= 0) return null; const at = [0, 1, 2].map(i => cam.eye[i] + cam.fwd[i] * z + cam.m[i] * cam.ox * k + cam.m[4 + i] * cam.oy * k), r = Math.hypot(cam.hw, cam.hh) * k, turned = x[1] || y[0] || cam.m[1] || cam.m[4], run = (v, q, on) => { if (!on) return [0, 0]; const l = V.dot(v, v), m = V.dot(V.sub(at, o), v) / l, e = (turned ? r : q * k) / Math.sqrt(l), a = Math.floor(m - e), b = Math.floor(m + e); return b - a > 512 ? [Math.floor(m) - 256, Math.floor(m) + 256] : [a, b]; }; return [...run(x, cam.hw, it.repeat !== 'y'), ...run(y, cam.hh, it.repeat !== 'x')];
+  },
+  sheetOnCard(s) {
+    const { g, gl } = this; let c = s && s.card; if (!s) { if (!this.white2 || this.white2.g !== g) this.white2 = { g, t: g.tex2(1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255])) }; return this.white2.t; } if (c && c.g === g && c.print === s.print) return c.t; if (s.w > g.max || s.h > g.max) throw new FuseError('too-big', `A sheet can be ${g.max} dots across at most here.`);
+    const lv = s.mipmaps ? Math.floor(Math.log2(Math.max(s.w, s.h))) + 1 : 1; if (!c || c.g !== g || c.w !== s.w || c.h !== s.h || c.lv !== lv) { if (c && c.g === g) g.free(...c.held); const t = g.tex2(s.w, s.h, gl.RGBA8, 0, 0, null, gl.LINEAR, lv); c = s.card = { g, t, w: s.w, h: s.h, lv, held: [t] }; }
+    gl.bindTexture(gl.TEXTURE_2D, c.t); this.plainDots(); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); try { const p = s.image; if (p.data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, s.w, s.h, gl.RGBA, gl.UNSIGNED_BYTE, ArrayBuffer.isView(p.data) ? p.data : Uint8Array.from(p.data)); else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, stillOf(p, s.w, s.h)); } finally { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); } if (lv > 1) gl.generateMipmap(gl.TEXTURE_2D); c.print = s.print; return c.t;
+  },
+  // the list of squares: put() adds one, and it grows as it needs to
+  squares2d() { return this.sq ||= { n: 0, f: new Float32Array(EACH2 * 256), u: null, put(o0, o1, o2, x0, x1, x2, y0, y1, y2, a, b, c, d, rgba) { if ((this.n + 1) * EACH2 > this.f.length) { const f = new Float32Array(this.f.length * 2); f.set(this.f); this.f = f; this.u = null; } if (!this.u) this.u = new Uint32Array(this.f.buffer); const f = this.f, i = this.n++ * EACH2; f[i] = o0; f[i + 1] = o1; f[i + 2] = o2; f[i + 3] = x0; f[i + 4] = x1; f[i + 5] = x2; f[i + 6] = y0; f[i + 7] = y1; f[i + 8] = y2; f[i + 9] = a; f[i + 10] = b; f[i + 11] = c; f[i + 12] = d; this.u[i + 13] = rgba; } }; },
+  // one copy of the sprite in T2, i across and j up from the first, as one square, or up to nine when its edges keep their size
+  write2d(q, it, f, s, i, j) {
+    const { o, x, y } = T2, [tx, ty, tw, th] = f.trim, a0 = o[0] + x[0] * i + y[0] * j, a1 = o[1] + x[1] * i + y[1] * j, a2 = o[2] + x[2] * i + y[2] * j, cut = s && (it.slice || f.slice);
+    if (!cut) { let l = tx / tw, r = (tx + f.w) / tw, b = 1 - (ty + f.h) / th, t = 1 - ty / th, u0 = f.x, u1 = f.x + f.w, v0 = f.y, v1 = f.y + f.h; if (it.flipX) { [l, r] = [1 - r, 1 - l]; [u0, u1] = [u1, u0]; } if (it.flipY) { [b, t] = [1 - t, 1 - b]; [v0, v1] = [v1, v0]; } const w = r - l, h = t - b; q.put(a0 + x[0] * l + y[0] * b, a1 + x[1] * l + y[1] * b, a2 + x[2] * l + y[2] * b, x[0] * w, x[1] * w, x[2] * w, y[0] * h, y[1] * h, y[2] * h, u0, v0, u1, v1, it.rgba); return; }
+    const W = V.len(x) * s.ppu, H = V.len(y) * s.ppu, line = (a, b, most, all) => { const k = Math.min(1, all / Math.max(1e-9, a + b)); return [[0, 0], [a * k / all, a], [1 - b * k / all, most - b], [1, most]]; }, A = line(cut[0], cut[2], f.w, W), B = line(cut[3], cut[1], f.h, H); // [how far along it, how far into the picture]
+    for (let m = 0; m < 3; m++) for (let n = 0; n < 3; n++) { let l = A[m][0], r = A[m + 1][0], b = B[n][0], t = B[n + 1][0], u0 = f.x + A[m][1], u1 = f.x + A[m + 1][1], v1 = f.y + f.h - B[n][1], v0 = f.y + f.h - B[n + 1][1]; if (r - l < 1e-7 || t - b < 1e-7 || u1 <= u0 || v1 <= v0) continue; if (it.flipX) { [l, r] = [1 - r, 1 - l]; [u0, u1] = [u1, u0]; } if (it.flipY) { [b, t] = [1 - t, 1 - b]; [v0, v1] = [v1, v0]; } const w = r - l, h = t - b; q.put(a0 + x[0] * l + y[0] * b, a1 + x[1] * l + y[1] * b, a2 + x[2] * l + y[2] * b, x[0] * w, x[1] * w, x[2] * w, y[0] * h, y[1] * h, y[2] * h, u0, v0, u1, v1, it.rgba); }
+  },
+  // the points in an array where its squares begin, for one draw
+  aim2d(from) { const { gl } = this, S = EACH2 * 4, o = from * S; [[0, 3, 0], [1, 3, 12], [2, 3, 24], [3, 4, 36]].forEach(([i, n, at]) => gl.vertexAttribPointer(i, n, gl.FLOAT, false, S, o + at)); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, S, o + 52); },
+  array2d() { const { g, gl } = this, vao = g.hold('VertexArray', gl.createVertexArray(), 0), b = g.hold('Buffer', gl.createBuffer(), 0); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); for (let i = 0; i < 5; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); } this.aim2d(0); gl.bindVertexArray(null); return { g, vao, b, held: [vao, b] }; },
+  fill2d(A, q) { const { g, gl } = this, d = q.f.subarray(0, q.n * EACH2); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, A.b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW); const h = g.held.get(A.b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } },
+  // Everything flat, for one eye. Neighbours in the order that share a sheet go to the card as one draw.
+  draw2d(E) {
+    const S = this.scene2d, { g, gl } = this, { cam, VP } = E, runs = [], q = this.squares2d(); q.n = 0; const all = S.sorted(it => this.spot2d(cam, it, S.layerOf(it.layer)), p => V.dot(V.sub(p, cam.eye), cam.fwd)), PLAIN2 = { x: 0, y: 0, w: 1, h: 1, trim: [0, 0, 1, 1], pivot: [.5, .5], slice: null }; let run = null, sprites = 0;
+    for (const e of all) {
+      if (!e.on) continue; const { it, L } = e, s = it.sheet == null ? null : S.sheets.get(it.sheet); if (e.tiles) { run = null; this.runs2d(cam, VP, e, s, runs); continue; } const f = s ? s.frames[it.frame] : PLAIN2; if (!this.stand2d(cam, it, L, f, s)) continue;
+      const n = q.n, R = this.copies2d(cam, it); if (R) { for (let j = R[2]; j <= R[3]; j++) for (let i = R[0]; i <= R[1]; i++) this.write2d(q, it, f, s, i, j); } else { if (cam.flat) { const { o, x, y } = T2, a = o[0] + (x[0] + y[0]) / 2, b = o[1] + (x[1] + y[1]) / 2, c = o[2] + (x[2] + y[2]) / 2, r = Math.abs(x[0]) + Math.abs(x[1]) + Math.abs(x[2]) + Math.abs(y[0]) + Math.abs(y[1]) + Math.abs(y[2]); if (Math.abs(VP[0] * a + VP[4] * b + VP[8] * c + VP[12]) > 1 + r * Math.hypot(VP[0], VP[4], VP[8]) || Math.abs(VP[1] * a + VP[5] * b + VP[9] * c + VP[13]) > 1 + r * Math.hypot(VP[1], VP[5], VP[9])) continue; } /* out of view */ this.write2d(q, it, f, s, 0, 0); }
+      if (q.n === n) continue; sprites++; if (!run || run.s !== s || run.tint !== L.tint || run.depth !== e.depth || run.dim !== it.dim && e.depth === 'dim') runs.push(run = { s, tint: L.tint, depth: e.depth, dim: it.dim, from: n, n: 0, A: null, m: null }); run.n += q.n - n;
+    }
+    this.drawn2d = { sprites, squares: q.n + runs.reduce((a, r) => a + (r.A ? r.n : 0), 0), draws: runs.length }; if (!runs.length) return; if (q.n) { if (!this.own2 || this.own2.g !== g) this.own2 = this.array2d(); this.fill2d(this.own2, q); } const p = g.use('flat2');
+    for (const r of runs) { const t = this.sheetOnCard(r.s); g.set(p, { uVP: r.m ? M.mul(VP, r.m) : VP, uC: t, uSize: r.s ? [r.s.w, r.s.h] : [1, 1], uSharp: !r.s || r.s.nearest, uNear: r.depth === 'always' ? 0 : cam.flat ? 2e-4 : 2e-3 }); const A = r.A || this.own2; gl.bindVertexArray(A.vao); gl.bindBuffer(gl.ARRAY_BUFFER, A.b); this.aim2d(r.from); for (const [c, k] of this.goes(r)) { this.compare(c); const T = r.tint || [1, 1, 1, 1]; g.set(p, { uTint: k === 1 ? T : T.map(v => v * k) }); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, r.n); } } gl.bindVertexArray(null);
+  },
+
+  // The topmost sprite or tile under a point on the canvas, or null. solid: only where the picture itself can be seen there. What a model hides is not found when it goes by depth.
+  pick2d(x, y, { solid = false, sprites = true, tiles = true, ignore = [] } = {}) {
+    if (this.dead || !this.flat) return null; const S = this.scene2d, { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), all = S.sorted(it => this.spot2d(cam, it, S.layerOf(it.layer)), p => V.dot(V.sub(p, cam.eye), cam.fwd)); let wall;
+    const hides = (e, t) => { if (e.depth === 'always') return false; if (wall === undefined) { const h = this.pick(x, y); wall = h ? V.dot(V.sub(h.position, O), D) : Infinity; } return e.depth === 'test' && wall < t - 1e-3 * Math.max(1, t); }, meet = (o, X, Y) => { const n = V.cross(X, Y), d = V.dot(n, D); if (Math.abs(d) < 1e-12) return null; const t = V.dot(V.sub(o, O), n) / d; if (t < 0 && !cam.flat) return null; const p = V.add(O, V.mul(D, t)), r = V.sub(p, o), k = 1 / V.dot(n, n); return { t, p, a: V.dot(V.cross(r, Y), n) * k, b: V.dot(V.cross(X, r), n) * k }; };
+    for (let i = all.length - 1; i >= 0; i--) {
+      const e = all[i], { it, L, tiles: T } = e; if (!e.on || ignore.includes(it.id)) continue; const s = it.sheet == null ? null : S.sheets.get(it.sheet);
+      if (T) { if (!tiles) continue; const m = this.stand2dMap(cam, it, T.layer != null ? S.layerOf(T.layer) : L); if (!m) continue; const h = meet([m[12], m[13], m[14]], [m[0], m[1], m[2]], [m[4], m[5], m[6]]); if (!h || hides(e, h.t)) continue; const [cx, cy] = it.map.cellAt(h.a, h.b), v = it.map.get(cx, cy, e.i); if (!v) continue; return { type: 'tile', id: it.id, layer: T.name, cell: [cx, cy], tile: v & TILE_ID, position: h.p, distance: h.t }; }
+      if (!sprites) continue; const f = s ? s.frames[it.frame] : { trim: [0, 0, 1, 1], pivot: [.5, .5], x: 0, y: 0, w: 1, h: 1 }; if (!this.stand2d(cam, it, L, f, s)) continue; const h = meet(T2.o, T2.x, T2.y); if (!h) continue; let { a, b } = h; if (it.repeat) { if (it.repeat !== 'y') a -= Math.floor(a); if (it.repeat !== 'x') b -= Math.floor(b); } if (a < 0 || a > 1 || b < 0 || b > 1 || hides(e, h.t)) continue; if (it.flipX) a = 1 - a; if (it.flipY) b = 1 - b;
+      const px = Math.floor(a * f.trim[2] - f.trim[0]), py = Math.floor((1 - b) * f.trim[3] - f.trim[1]); if (solid && s && !(it.slice || f.slice)) { if (px < 0 || py < 0 || px >= f.w || py >= f.h) continue; if (!s.dots) s.dots = dotsFrom(s.image).data; if (s.dots[((f.y + py) * s.w + f.x + px) * 4 + 3] < 26) continue; } return { type: 'sprite', id: it.id, node: it.node, frame: s ? f.name : null, at: [a, b], position: h.p, distance: h.t };
+    } return null;
+  }
+});
+
+// ---- maps made of square tiles, for any kind of game seen from the side or from above. A map is only numbers, so it needs no page: the engine draws it (scene2d.set(id, { map, sheet })) and the physics can stand on it (85).
+// A cell holds 0 for nothing, or a tile's number, which is its frame in the sheet and one more. The top bits turn it over, as in Tiled. Row 0 is the top one, and the map stands on its place with its bottom left corner.
+const TILE_X = 0x80000000, TILE_Y = 0x40000000, TILE_D = 0x20000000, TILE_ID = 0x1fffffff, WAYS = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]]; // up, right, down, left, then the corners from top right
+class Tilemap {
+  constructor({ width, height, tile = 1, layers = [{ name: 'main' }], tiles = {}, rules = {}, chunk = 32 } = {}) {
+    if (!(Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 && width * height <= 16e6)) throw unsure('A map needs a width and a height in tiles, up to sixteen million tiles.'); if (!(Number.isInteger(chunk) && chunk >= 4 && chunk <= 256)) throw unsure('chunk is a whole number from 4 to 256.');
+    this.width = width; this.height = height; this.tile = pair(tile, 'tile'); this.chunk = chunk; this.across = Math.ceil(width / chunk); this.down = Math.ceil(height / chunk); this.watchers = new Set; this.layers = []; this.tiles = {}; this.rules = {}; this.moving = false; this.version = 0; for (const k in tiles) this.setTile(+k, tiles[k]); for (const k in rules) this.setRule(k, rules[k]); for (const l of layers) this.addLayer(l);
+  }
+  watch(w) { this.watchers.add(w); }
+  changed(list) { this.version++; for (const w of this.watchers) { if (list) w.list = null; w.touch(); } }
+  // data: the cells, a row at a time from the top. collide: false when it is only for show
+  addLayer({ name, data, order = this.layers.length, layer = null, visible = true, collide = true, opacity = 1 } = {}) { const n = this.width * this.height, D = new Uint32Array(n); if (data) { if (data.length !== n) throw unsure(`The layer ${name} must hold ${n} tiles, not ${data.length}.`); D.set(data); } this.layers.push({ name: name != null ? String(name) : `Layer ${this.layers.length + 1}`, data: D, land: null, order, layer, visible: !!visible, collide: !!collide, opacity: share01(opacity, 'opacity'), marks: new Uint32Array(this.across * this.down).fill(1) }); this.changed(true); return this.layers.length - 1; }
+  setLayer(ref, d) { const l = this.at(ref); for (const k of ['name', 'order', 'layer', 'visible', 'collide']) if (d[k] !== undefined) l[k] = d[k]; if (d.opacity !== undefined) l.opacity = share01(d.opacity, 'opacity'); this.changed(); return this; }
+  at(ref = 0) { const l = typeof ref === 'number' ? this.layers[ref] : this.layers.find(x => x.name === ref); if (!l) throw unsure(`The map has no layer called ${ref}.`); return l; }
+  // What a kind of tile is: { solid, oneWay, shape: [[x, y], ...], trigger, friction, bounce, play }, or null for only a picture. shape is a bulging outline from 0 to 1, y up. play: an animation of the sheet
+  setTile(n, d) {
+    if (!(Number.isInteger(n) && n > 0 && n <= TILE_ID)) throw unsure('Tiles are numbered from 1.'); if (d == null) delete this.tiles[n]; else { const t = { ...d }; if (t.shape) { numbers(t.shape.flat(), 'shape', 2); if (t.shape.length < 3) throw unsure('shape needs at least three corners.'); t.solid = true; } if (t.oneWay && t.shape) throw unsure('A tile that is solid from above only cannot have a shape.'); this.tiles[n] = t; }
+    this.moving = Object.values(this.tiles).some(t => t.play != null); for (const l of this.layers) l.marks.forEach((_, i) => l.marks[i]++); this.changed(); return this;
+  }
+  get(x, y, layer = 0) { return x >= 0 && y >= 0 && x < this.width && y < this.height ? this.at(layer).data[y * this.width + x] : 0; }
+  put(l, x, y, n) { if (!(x >= 0 && y >= 0 && x < this.width && y < this.height)) return false; const i = y * this.width + x; if (l.data[i] === n >>> 0) return false; l.data[i] = n; l.marks[(y / this.chunk | 0) * this.across + (x / this.chunk | 0)]++; return true; }
+  set(x, y, n, layer = 0) { const l = this.at(layer); if (l.land && x >= 0 && y >= 0 && x < this.width && y < this.height) l.land[y * this.width + x] = 0; if (this.put(l, x, y, n)) this.changed(); return this; }
+  fill(x, y, w, h, n, layer = 0) { const l = this.at(layer); let any = false; for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (this.put(l, i, j, n)) any = true; if (any) this.changed(); return this; }
+
+  // ---- edges that choose themselves. A rule is a list of 16 tiles by which neighbours match (up 1, right 2, down 4, left 8), or a function (sides, x, y, map) where corners count too: top right 16, bottom right 32, bottom left 64, top left 128, each only when both sides by it match.
+  // joins: other rules that count as the same. outside: does past the edge of the map count? It does unless you say.
+  setRule(name, r) { const d = Array.isArray(r) || typeof r === 'function' ? { tiles: r } : r || {}; if (typeof d.tiles !== 'function' && !(Array.isArray(d.tiles) && d.tiles.length === 16)) throw unsure(`The rule ${name} needs 16 tiles, or a function that picks one.`); const was = this.rules[name]; this.rules[name] = { name, no: was ? was.no : Object.keys(this.rules).length + 1, tiles: d.tiles, joins: d.joins || [], outside: d.outside !== false }; return this; }
+  // paint(x, y, 'grass') or paint(x, y, null) to rub out: the tile and its neighbours choose their pictures again
+  paint(x, y, name, layer = 0) { return this.paintAll([[x, y]], name, layer); }
+  paintAll(cells, name, layer = 0) {
+    const l = this.at(layer), rule = name == null ? null : this.rules[name]; if (name != null && !rule) throw unsure(`The map has no rule called ${name}.`); l.land ||= new Uint16Array(this.width * this.height); const due = new Set; let any = false; for (const [x, y] of cells) { if (!(x >= 0 && y >= 0 && x < this.width && y < this.height)) continue; l.land[y * this.width + x] = rule ? rule.no : 0; if (!rule && this.put(l, x, y, 0)) any = true; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (x + i >= 0 && y + j >= 0 && x + i < this.width && y + j < this.height) due.add((y + j) * this.width + x + i); }
+    const by = Object.values(this.rules); for (const i of due) { const r = by.find(q => q.no === l.land[i]); if (!r) continue; const cx = i % this.width, cy = i / this.width | 0, m = this.sides(l, cx, cy, r), n = typeof r.tiles === 'function' ? r.tiles(m, cx, cy, this) : r.tiles[m & 15]; if (this.put(l, cx, cy, n || 0)) any = true; } if (any) this.changed(); return this;
+  }
+  sides(l, x, y, r) { const like = new Set([r.no, ...r.joins.map(k => this.rules[k] && this.rules[k].no)]), is = WAYS.map(([i, j]) => { const a = x + i, b = y + j; return a < 0 || b < 0 || a >= this.width || b >= this.height ? r.outside : like.has(l.land[b * this.width + a]); }); let m = 0; for (let k = 0; k < 4; k++) { if (is[k]) m |= 1 << k; if (is[4 + k] && is[k] && is[(k + 1) % 4]) m |= 16 << k; } return m; }
+
+  // ---- places, in the map's own space: metres from its bottom left corner, y up
+  cellAt(x, y) { return [Math.floor(x / this.tile[0]), this.height - 1 - Math.floor(y / this.tile[1])]; }
+  middleOf(cx, cy) { return [(cx + .5) * this.tile[0], (this.height - cy - .5) * this.tile[1]]; }
+  get size() { return [this.width * this.tile[0], this.height * this.tile[1]]; }
+
+  // ---- what is solid: [{ x, y, w, h, tile, oneWay, trigger, friction, bounce }], as few boxes as will do, by their middles; and slopes as { points, walls } in the same list
+  solids(layer) {
+    const out = [], [tw, th] = this.tile, W = this.width, H = this.height, all = layer !== undefined ? [this.at(layer)] : this.layers.filter(l => l.collide), kindOf = n => { const t = this.tiles[n & TILE_ID]; return t && (t.solid || t.oneWay || t.trigger != null && t.trigger !== false) ? t : null; };
+    for (const l of all) {
+      const key = new Array(W * H).fill(null), done = new Uint8Array(W * H), slopes = new Map; l.data.forEach((n, i) => { const t = n && kindOf(n); if (!t) return; if (t.shape) { const k = JSON.stringify([t.trigger, t.friction, t.bounce]); if (!slopes.has(k)) slopes.set(k, { t, list: [] }); slopes.get(k).list.push([i, n]); return; } key[i] = JSON.stringify([!!t.oneWay, t.trigger ?? null, t.friction ?? null, t.bounce ?? null]); });
+      for (let i = 0; i < key.length; i++) { if (key[i] === null || done[i]) continue; const x = i % W, y = i / W | 0, t = kindOf(l.data[i]); let w = 1, h = 1; while (x + w < W && key[i + w] === key[i] && !done[i + w]) w++; if (!t.oneWay) for (; y + h < H; h++) { let same = true; for (let k = 0; k < w && same; k++) same = key[i + h * W + k] === key[i] && !done[i + h * W + k]; if (!same) break; } for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) done[i + b * W + a] = 1; out.push({ x: (x + w / 2) * tw, y: (H - y - h / 2) * th, w: w * tw, h: h * th, tile: l.data[i] & TILE_ID, layer: l.name, oneWay: !!t.oneWay, trigger: t.trigger ?? null, friction: t.friction, bounce: t.bounce }); }
+      const full = (x, y) => { if (x < 0 || y < 0 || x >= W || y >= H) return false; const t = kindOf(l.data[y * W + x]); return !!t && t.solid && !t.shape && !t.trigger; };
+      for (const { t, list } of slopes.values()) { // Outlines of neighbours that meet edge to edge are left out, so nothing catches on the joins
+        const edges = new Map, on = (a, b) => Math.abs(a - b) < 1e-6; for (const [i, n] of list) { const x = i % W, y = i / W | 0, pts = turned(this.tiles[n & TILE_ID].shape, n), P = pts.map(([a, b]) => [(x + a) * tw, (H - 1 - y + b) * th]); pts.forEach((a, k) => { const b = pts[(k + 1) % pts.length], p = P[k], q = P[(k + 1) % P.length]; if (on(a[0], b[0]) && (on(a[0], 0) && full(x - 1, y) || on(a[0], 1) && full(x + 1, y)) || on(a[1], b[1]) && (on(a[1], 0) && full(x, y + 1) || on(a[1], 1) && full(x, y - 1))) return; const name = (u, v) => `${u.map(z => Math.round(z * 1e4))} ${v.map(z => Math.round(z * 1e4))}`; if (edges.has(name(q, p))) edges.delete(name(q, p)); else edges.set(name(p, q), [p, q]); }); }
+        out.push({ walls: [...edges.values()], tile: list[0][1] & TILE_ID, layer: l.name, oneWay: false, trigger: null, friction: t.friction, bounce: t.bounce }); }
+    } return out;
+  }
+  // which frame each moving tile shows at a time, as one word, to know when a chunk must be made again
+  framesAt(sheet, t) { let s = ''; for (const k in this.tiles) { const a = this.tiles[k].play; if (a != null && sheet && sheet.anims.has(a)) s += k + ':' + frameNow(sheet.anims.get(a), t) + ' '; } return s; }
+  toJSON() { const rules = {}; for (const r of Object.values(this.rules)) if (typeof r.tiles !== 'function') rules[r.name] = { tiles: r.tiles, joins: r.joins, outside: r.outside }; return { width: this.width, height: this.height, tile: this.tile, chunk: this.chunk, tiles: this.tiles, rules, layers: this.layers.map(l => ({ name: l.name, data: [...l.data], order: l.order, layer: l.layer, visible: l.visible, collide: l.collide, opacity: l.opacity })) }; }
+}
+// a tile's outline the way the tile is turned, going round the same way as before
+function turned(shape, n) { let p = shape.map(([x, y]) => { if (n & TILE_D) [x, y] = [1 - y, 1 - x]; if (n & TILE_X) x = 1 - x; if (n & TILE_Y) y = 1 - y; return [x, y]; }), area = 0; p.forEach((a, i) => { const b = p[(i + 1) % p.length]; area += a[0] * b[1] - b[0] * a[1]; }); return area < 0 ? p.reverse() : p; }
+FuseEngine.tilemap = opt => new Tilemap(opt);
+FuseEngine.tileFlips = { x: TILE_X, y: TILE_Y, turn: TILE_D };
+
+Object.assign(Engine.prototype, {
+  // where a map stands: its corner, and one metre each way
+  stand2dMap(cam, it, L) { const B = this.under2d(it), p = this.spot2d(cam, it, L); if (!p) return null; const R = M.trs([0, 0, 0], it.turn || [0, 0, Math.sin(it.angle / 2), Math.cos(it.angle / 2)], [it.scale[0], it.scale[1], 1]), m = B ? M.mul(B, R) : R, g = this.grid2d(cam, L); m[12] = p[0]; m[13] = p[1]; m[14] = p[2]; if (g && !m[1] && !m[4]) { m[12] = Math.round(p[0] * g) / g; m[13] = Math.round(p[1] * g) / g; } return m; },
+  // the chunks of one layer of a map that can be seen, each a draw of its own that the card already has
+  runs2d(cam, VP, e, s, runs) {
+    const { it, L, tiles: T, i: no } = e, { map } = it, m = this.stand2dMap(cam, it, L); if (!m) return; const P = M.mul(VP, m), C = map.chunk, [tw, th] = map.tile, { g } = this; if (!it.card || it.card.g !== g) it.card = { g, held: [], chunks: new Map }; if (map.moving) it.frames = map.framesAt(s, it.at); const k = it.opacity * T.opacity * L.opacity, tint = k === 1 && it.rgba === 0xffffffff && !L.tint ? null : inkParts([0, 1, 2, 3].map(j => it.colour[j] * L.colour[j]), k);
+    for (let y = 0; y < map.down; y++) for (let x = 0; x < map.across; x++) {
+      const x0 = x * C * tw, x1 = Math.min(map.width, (x + 1) * C) * tw, y1 = (map.height - y * C) * th, y0 = (map.height - Math.min(map.height, (y + 1) * C)) * th, out = [0, 0, 0, 0]; for (const [a, b] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { const X = P[0] * a + P[4] * b + P[12], Y = P[1] * a + P[5] * b + P[13], W = P[3] * a + P[7] * b + P[15]; if (X > W) out[0]++; if (X < -W) out[1]++; if (Y > W) out[2]++; if (Y < -W) out[3]++; } if (out.includes(4)) continue;
+      const at = y * map.across + x, key = no + ' ' + at; let c = it.card.chunks.get(key); if (!c || c.mark !== T.marks[at] || c.of !== T || c.moving && c.frames !== it.frames) c = this.chunk2d(it, T, x, y, s, c, key, T.marks[at]); if (c.n) runs.push({ s, tint, depth: e.depth, dim: it.dim, from: 0, n: c.n, A: c, m });
+    }
+  },
+  chunk2d(it, T, x, y, s, was, key, mark) {
+    const { map, card } = it, C = map.chunk, [tw, th] = map.tile, W = map.width, c = was || this.array2d(), q = { ...this.squares2d(), n: 0, f: new Float32Array(EACH2 * C * C), u: null }; c.moving = false; for (let j = y * C; j < Math.min(map.height, (y + 1) * C); j++) for (let i = x * C; i < Math.min(W, (x + 1) * C); i++) {
+      const v = T.data[j * W + i]; if (!v) continue; const id = v & TILE_ID, t = map.tiles[id]; let no = id - 1; if (t && t.play != null && s.anims.has(t.play)) { no = frameNow(s.anims.get(t.play), it.at); c.moving = true; } const f = s.frames[no]; if (!f) continue; const X = i * tw, Y = (map.height - 1 - j) * th, H = v & TILE_X, U = v & TILE_Y;
+      if (v & TILE_D) { const dx = H ? 0 : 1, dy = U ? 1 : 0; q.put(X + dx * tw, Y + (1 - dy) * th, 0, 0, U ? th : -th, 0, H ? tw : -tw, 0, 0, f.x, f.y, f.x + f.w, f.y + f.h, 0xffffffff); } else q.put(X, Y, 0, tw, 0, 0, 0, th, 0, H ? f.x + f.w : f.x, U ? f.y + f.h : f.y, H ? f.x : f.x + f.w, U ? f.y : f.y + f.h, 0xffffffff);
+    } c.n = q.n; c.mark = mark; c.of = T; c.frames = it.frames; this.fill2d(c, q); card.chunks.set(key, c); card.held = [...card.chunks.values()].flatMap(k => [k.vao, k.b]); return c;
+  }
+});
+
+// ---- a camera for flat games. It faces the x and y plane, follows something, stays inside a level, shakes, and can keep every dot of the art on whole dots of the screen.
+// It only makes an ordinary camera for engine.setCamera(), so it goes with 3D scenes too: give it a fovY and near things slide past far ones by themselves. engine may be left out: then step() just gives the camera back.
+FuseEngine.camera2d = (engine, opt = {}) => {
+  const size = opt.size || (() => engine ? [engine.canvas.width || 1, engine.canvas.height || 1] : [1280, 720]), good = (v, what) => { if (!(v > 0 && v < 1e9)) throw unsure(`${what} must be above 0.`); return v; };
+  const me = {
+    position: [0, 0], height: 10, pixelsPerUnit: 16, pixelPerfect: false, zoom: 1, deadZone: [0, 0], smooth: .12, lead: [0, 0], bounds: null, fovY: null, pitch: 0, yaw: 0, distance: 10, target: null,
+    set(d) {
+      for (const k of ['height', 'pixelsPerUnit', 'zoom', 'distance']) if (d[k] !== undefined) me[k] = good(d[k], k); if (d.position) me.position = [...numbers(d.position, 'position', 2, 1)]; if (d.pixelPerfect !== undefined) me.pixelPerfect = !!d.pixelPerfect; if (d.deadZone !== undefined) me.deadZone = typeof d.deadZone === 'number' ? [d.deadZone, d.deadZone] : [...numbers(d.deadZone, 'deadZone', 2, 1)]; if (d.lead !== undefined) me.lead = [...numbers(d.lead, 'lead', 2, 1)]; if (d.smooth !== undefined) { if (!(d.smooth >= 0)) throw unsure('smooth is in seconds, 0 or more.'); me.smooth = d.smooth; }
+      if (d.bounds !== undefined) { const b = d.bounds && [...numbers(d.bounds, 'bounds', 4, 1)]; if (b && !(b[2] >= b[0] && b[3] >= b[1])) throw unsure('bounds is [left, bottom, right, top].'); me.bounds = b || null; } for (const k of ['pitch', 'yaw']) if (d[k] !== undefined) me[k] = d[k]; if (d.fovY !== undefined) { if (d.fovY != null && !(d.fovY > 0 && d.fovY < 3)) throw unsure('fovY is an angle in radians.'); me.fovY = d.fovY; } if (d.follow !== undefined) me.target = d.follow; return me;
+    },
+    // what: a function that gives [x, y], the id of a sprite, or null to stand still. now: go there at once
+    follow(what, now = false) { me.target = what; if (now) { const p = aim(); if (p) { me.position = [p[0] + me.lead[0], p[1] + me.lead[1]]; pace = [0, 0]; } } return me; },
+    // a knock that dies away. strength is how far it may move, in units
+    shake(strength = .3, seconds = .35) { if (!(strength >= 0 && seconds > 0)) throw unsure('shake() takes how far, and for how many seconds.'); if (strength >= power()) quake = { strength, seconds, t: 0 }; return me; },
+    // dots of the screen to one unit
+    get scale() { const [, h] = size(); return me.exact ? me.pixelsPerUnit * me.dots : h / (me.height / me.zoom); },
+    get exact() { return me.pixelPerfect && !me.fovY && !me.pitch && !me.yaw; },
+    // screen dots to each dot of the art: as many whole ones as will still show the height asked for
+    get dots() { const [, h] = size(); return Math.max(1, Math.floor(h * me.zoom / (me.height * me.pixelsPerUnit) + 1e-6)); },
+    // what can be seen, [left, bottom, right, top], where z is 0
+    get view() { const [w, h] = size(), s = me.scale, [x, y] = shown; return [x - w / s / 2, y - h / s / 2, x + w / s / 2, y + h / s / 2]; },
+    // Follows, for some seconds, and hands the camera to the engine if it has changed.
+    step(seconds = 0) {
+      const p = aim(), P = me.position; if (p) for (const k of [0, 1]) { const off = p[k] + me.lead[k] - P[k], half = me.deadZone[k] / 2, to = P[k] + (Math.abs(off) > half ? off - Math.sign(off) * half : 0); if (!me.smooth) { P[k] = to; continue; } if (!(seconds > 0)) continue; const w = 2 / me.smooth, x = w * seconds, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), d = P[k] - to, t = (pace[k] + w * d) * seconds; pace[k] = (pace[k] - w * t) * e; P[k] = to + (d + t) * e; } // a spring that never overshoots
+      const [w, h] = size(), s = me.scale, seen = [w / s, h / s]; if (me.bounds) for (const k of [0, 1]) { const a = me.bounds[k] + seen[k] / 2, b = me.bounds[2 + k] - seen[k] / 2, to = a > b ? (a + b) / 2 : clamp(P[k], a, b); if (to !== P[k]) { P[k] = to; pace[k] = 0; } }
+      const q = power(), t = quake ? quake.t * 38 : 0; shown = [P[0] + q * Math.sin(t * 1.13 + 1) * Math.cos(t * .37), P[1] + q * Math.sin(t * .97 + 4) * Math.cos(t * .53 + 2)]; if (quake && (quake.t += seconds) >= quake.seconds) quake = null;
+      if (me.exact) shown = shown.map((v, k) => { const half = [w, h][k] / 2; return (Math.round(v * s - half) + half) / s; });
+      const far = me.fovY ? seen[1] / 2 / Math.tan(me.fovY / 2) : me.distance, c = Math.cos(me.pitch), back = [Math.sin(me.yaw) * c, Math.sin(me.pitch), Math.cos(me.yaw) * c], at = [shown[0], shown[1], 0], cam = { position: at.map((v, k) => v + back[k] * far), target: at, up: [0, 1, 0], ...(me.fovY ? { projection: 'perspective', fovY: me.fovY } : { projection: 'orthographic', orthoHeight: seen[1] }) };
+      if (engine) { const grid = me.exact ? s : null; if (engine.scene2d.grid !== grid) { engine.scene2d.grid = grid; engine.scene2d.touch(); } const sign = JSON.stringify(cam); if (sign !== sent) { sent = sign; engine.setCamera(cam); } } return cam;
+    },
+    // a point on the canvas, in CSS pixels, as [x, y] on the plane at z
+    toWorld(x, y, z = 0) { if (!engine) throw unsure('toWorld() needs an engine.'); const { origin: o, direction: d } = engine.unproject(x, y); if (Math.abs(d[2]) < 1e-9) return null; const t = (z - o[2]) / d[2]; return [o[0] + d[0] * t, o[1] + d[1] * t]; }
+  };
+  let pace = [0, 0], quake = null, shown = [0, 0], sent = null; const power = () => quake ? quake.strength * (1 - quake.t / quake.seconds) ** 2 : 0;
+  const aim = () => { const t = me.target; if (t == null) return null; if (typeof t === 'function') return t(); const it = engine && engine.scene2d.items.get(t); if (!it) return null; const B = engine.under2d(it); return B === null ? null : B ? M.point(B, it.position) : it.position; };
+  me.set(opt); shown = [...me.position]; if (me.target != null) me.follow(me.target, true); return me;
+};
+
+// ---- physics for flat games. It is the same world as FuseEngine.physics (74), with everything held to the x and y plane, so step, advance, events, layers, snapshots and moving platforms are all the same, and flat and solid things can share it.
+FuseEngine.physics2d = (() => {
+  const P = FuseEngine.physics, DEEP = 50, turnOf = a => [0, 0, Math.sin(a / 2), Math.cos(a / 2)], two = (p, what) => [...numbers(p, what, 2, 1)], three = p => [p[0], p[1], 0];
+  const shapes = {
+    box: (w, h = w) => ({ type: 'box', h: [w / 2, h / 2, Math.max(w, h)] }), circle: r => P.shapes.sphere(r), capsule: (r, height) => P.shapes.capsule(r, height),
+    // any outline, in order round the edge, for things that do not fall
+    polygon(points) { let area = 0; points.forEach((a, i) => { const b = points[(i + 1) % points.length]; area += a[0] * b[1] - b[0] * a[1]; }); if (points.length < 3 || !area) throw unsure('A polygon needs at least three corners that are not in a line.'); const p = area < 0 ? [...points].reverse() : points; return walls(p.map((a, i) => [a, p[(i + 1) % p.length]])); }
+  };
+  // edges, solid on their left, as tall walls
+  function walls(edges) { const v = []; for (const [a, b] of edges) v.push(a[0], a[1], -DEEP, b[0], b[1], -DEEP, b[0], b[1], DEEP, a[0], a[1], -DEEP, b[0], b[1], DEEP, a[0], a[1], DEEP); return P.shapes.mesh(new Float32Array(v)); }
+  const deepen = s => s.type === 'box' ? { type: 'box', h: [s.h[0], s.h[1], DEEP] } : s; // still things reach far each way, so the nearest way out is never towards you
+
+  const createWorld = ({ gravity = -9.81, ...rest } = {}) => P.createWorld({ gravity: typeof gravity === 'number' ? [0, gravity, 0] : three(gravity), ...rest });
+  // p: [x, y], angle: radians, spin: false to stay upright. oneWay: solid from above only, or [x, y], the side it is solid from
+  function addBody(world, { p = [0, 0], angle = 0, spin = true, oneWay = null, shape, kind = 'static', offset = [0, 0], tag = null, ...rest }) {
+    if (oneWay && shape && shape.type === 'mesh') throw unsure('A one-way platform is a box.'); const way = oneWay === true ? [0, 1] : oneWay, l = way && Math.hypot(...way), b = P.addBody(world, { ...rest, kind, shape: shape && kind !== 'dynamic' && kind !== 'character' ? deepen(shape) : shape, p: three(two(p, 'p')), q: turnOf(angle), offset: three(offset), lockMove: [false, false, true], lockTurn: [true, true, !spin], oneWay: way ? [way[0] / l, way[1] / l, 0] : null }); if (tag != null) b.tag = tag; return b;
+  }
+  const at = (world, id) => { const q = P.placeOf(world, id); return q && { x: q.t[0], y: q.t[1], angle: 2 * Math.atan2(q.r[2], q.r[3]) }; };
+  const place = (p, angle) => ({ t: three(p), ...(angle === undefined ? {} : { r: turnOf(angle) }) }), flat = h => h && { id: h.id, distance: h.distance, point: h.point.slice(0, 2), normal: h.normal.slice(0, 2) };
+
+  // The solid tiles of a map (83), as few still bodies as will do. Call it again when the map has changed. Bodies are called `id 0`, `id 1` and so on; triggers carry the tile's own word as their tag.
+  function addMap(world, id, map, { p = [0, 0], layer = 'default', friction = .6, bounce = 0, of } = {}) {
+    removeMap(world, id); return map.solids(of).map((s, i) => addBody(world, { id: `${id} ${i}`, shape: s.walls ? walls(s.walls) : shapes.box(s.w, s.h), p: s.walls ? p : [p[0] + s.x, p[1] + s.y], oneWay: s.oneWay || null, trigger: s.trigger != null && s.trigger !== false, tag: typeof s.trigger === 'string' ? s.trigger : null, friction: s.friction ?? friction, bounce: s.bounce ?? bounce, layer }).id);
+  }
+  function removeMap(world, id) { const old = world.bodies.filter(b => typeof b.id === 'string' && b.id.startsWith(id + ' ') && /^\d+$/.test(b.id.slice(String(id).length + 1))); for (const b of old) P.removeBody(world, b.id); return old.length; }
+
+  // Puts sprites where bodies are. pairs: { sprite: body } by name, or nothing when they share names
+  function show(world, engine, pairs = null) { const S = engine.scene2d; let n = 0; const go = (id, b) => { const it = b && S.items.get(id); if (!it || b.kind === 'static' && pairs === null) return; const o = at(world, b.id); if (it.position[0] !== o.x || it.position[1] !== o.y || b.kind !== 'character' && it.angle !== o.angle) { S.move(id, o.x, o.y, undefined, b.kind === 'character' ? undefined : o.angle); n++; } }; if (pairs) for (const id in pairs) go(id, P.bodyOf(world, pairs[id])); else for (const b of world.bodies) go(b.id, b); return n; }
+
+  // Somebody who runs and jumps, seen from the side. Call step({ x, jump, down }) before each physics step; jump is whether it is held. coyote: how long after an edge a jump still counts, and buffer: how long before landing. cut: how much of a rise is kept when jump is let go
+  function platformer(world, id, { speed, jump, coyote = .08, buffer = .1, cut = .45, airJumps = 0 } = {}) {
+    const first = P.bodyOf(world, id); if (!first || !first.character) throw unsure(`There is no character called ${id}.`); let since = Infinity, wait = 0, held = false, rising = false, left = airJumps; const me = {
+      id, facing: 1, state: 'idle',
+      step({ x = 0, jump: press = false, down = false } = {}, dt = P.STEP) {
+        const b = P.bodyOf(world, id); if (!b) return false; const c = b.character, tall = jump ?? c.jump, g = -world.gravity[1] * b.gravityScale; if (c.grounded) { since = 0; left = airJumps; rising = false; } else since += dt; wait = press && !held ? buffer + dt : wait - dt; held = press; const under = c.grounded ? P.bodyOf(world, c.ground) : null;
+        if (wait > 0 && down && under && under.oneWay) { b.through = world.time + .3; c.grounded = false; wait = 0; since = Infinity; } else if (wait > 0 && (since <= coyote || left > 0) && g > 0) { if (since > coyote) left--; P.setVelocity(world, id, [b.v[0], Math.sqrt(2 * g * tall) + Math.max(0, under ? under.v[1] : 0), 0]); wait = 0; since = Infinity; rising = true; } else if (rising && !press) { if (b.v[1] > 0) b.v[1] *= cut; rising = false; }
+        const go = clamp(x, -1, 1); if (go) me.facing = Math.sign(go); P.setCharacterInput(world, id, { move: [go * (speed ?? c.speed), 0, 0] }); me.state = c.grounded ? Math.abs(b.v[0]) > .1 ? 'run' : 'idle' : b.v[1] > 0 ? 'jump' : 'fall'; return true;
+      }
+    }; return me;
+  }
+  // Somebody seen from above, in a world with no gravity: a body that falls, held upright. step({ x, y }) before each physics step
+  function topDown(world, id, { speed = 5, rate = 60 } = {}) { const first = P.bodyOf(world, id); if (!first || first.kind !== 'dynamic') throw unsure(`${id} must be a dynamic body.`); const me = { id, facing: [0, -1], moving: false, step({ x = 0, y = 0 } = {}, dt = P.STEP) { const b = P.bodyOf(world, id); if (!b) return false; const l = Math.max(1, Math.hypot(x, y)), dx = x / l * speed - b.v[0], dy = y / l * speed - b.v[1], d = Math.hypot(dx, dy), k = d > rate * dt ? rate * dt / d : 1; me.moving = !!(x || y); if (me.moving) me.facing = Math.abs(x) > Math.abs(y) ? [Math.sign(x), 0] : [0, Math.sign(y)]; if (d > 1e-9) P.setVelocity(world, id, [b.v[0] + dx * k, b.v[1] + dy * k, 0]); return true; } }; return me; }
+
+  return {
+    shapes, createWorld, addBody, addMap, removeMap, show, at, platformer, topDown, step: P.step, advance: P.advance, removeBody: P.removeBody, bodyOf: P.bodyOf, snapshot: P.snapshot, restore: P.restore,
+    setPlace: (world, id, p, angle) => P.setTransform(world, id, place(p, angle)), moveTo: (world, id, p, angle) => P.moveTo(world, id, place(p, angle)), setVelocity: (world, id, v, spin) => P.setVelocity(world, id, three(v), spin === undefined ? undefined : [0, 0, spin]), applyForce: (world, id, f) => P.applyForce(world, id, three(f)), applyImpulse: (world, id, j, where) => P.applyImpulse(world, id, three(j), where ? three(where) : null),
+    raycast: (world, from, to, max, o) => flat(P.raycast(world, three(from), three(to), max, o)), sweep: (world, shape, from, to, max, o) => flat(P.sweep(world, shape, three(from), three(to), max, o)), overlaps: (world, shape, p, o) => P.overlaps(world, shape, three(p), o),
+    // lets something drop through the platforms it stands on that are solid from above only
+    drop(world, id, seconds = .3) { const b = P.bodyOf(world, id); if (!b) return false; b.through = world.time + seconds; P.wake(b); return true; }
+  };
+})();
 
 // ---- turning, sliding and zooming, by mouse, touch or keyboard
 FuseEngine.controls = (engine, el = engine.canvas, opt = {}) => {

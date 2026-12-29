@@ -38,6 +38,8 @@ New in 0.10, for building: start from an empty scene (`engine.clear()`) and add,
 
 Also new in 0.10: particles (`engine.particles`: fire, smoke, sparks, dust, rain, snow and your own), bloom and colour grading (`engine.setLook`, all off until asked for), and whole poses at once (`setPose`, `setTransforms`, `addSkin`), bent by the graphics card. Rendered shows a pose exactly once it stops moving, and Preview until then. See "Posing characters", "Particles" and "Bloom and colour" in `API.md`.
 
+And flat games, new in 0.10: sprites from sheets with moving pictures (`engine.scene2d`), layers that slide at their own pace, maps of tiles (`FuseEngine.tilemap`), a camera that follows and keeps pixel art sharp (`FuseEngine.camera2d`), and physics for running, jumping and walking about (`FuseEngine.physics2d`). It is not a separate mode. Sprites and tiles stand in the same world as models, so a game can be flat, solid or somewhere between. See "Flat games" in `API.md`.
+
     await engine.clear();
     const box = engine.addMesh({ ...FuseEngine.shapes.cube(0, 0, 0, 1, 1, 1), material: engine.addMaterial({ colour: [0.8, 0.3, 0.1] }) });
     engine.addNode({ name: 'Box', mesh: box, translation: [0, 1, 0] });
@@ -199,6 +201,7 @@ No figures were taken on a phone.
 `node test/edit.mjs` checks editing, picking and the overlay's list without a browser; `editing` in `test/run.mjs` compares edited models with the same ones opened afresh, in every mode, and prints what an edit costs beside `load()`.
 `node test/live.mjs` checks scenes built while they are open, marks and sprites without a browser; `building` compares such scenes with the same ones opened whole, in every mode, and `marks` looks for each mark and sprite where it should be.
 `node test/motion.mjs` checks poses, particles and the look's settings without a browser. `posing` compares meshes bent by the card with the page's own sums in every mode, `particles` looks for them in every mode, `looks` checks bloom and colour (and, with an older build at `test/old-engine.js`, that nothing changes by default), and `posecost` prints what a pose costs.
+`node test/scene2d.mjs` checks sprites, layers, maps of tiles, the flat camera and flat physics without a browser. `platformer` plays a level and checks every dot of it, `mixed` puts sprites among models in every mode, and `manysprites` prints what up to 20,000 cost.
 `node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).

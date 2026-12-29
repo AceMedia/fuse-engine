@@ -17,6 +17,13 @@ Not released yet
 * Bloom and colour, with engine.setLook: bloom, contrast, saturation, warmth, tint and dark corners, beside the exposure and tone curve there were. It works in all five styles. It is all off until you ask, and then pictures are exactly as they were.
 * setPose moves every bone of a character in one call, and the graphics card does the bending. addSkin, and joints and weights in addMesh, give bones to meshes you make yourself.
 * setTransforms places many nodes as one change. For 500 boxes it took 2 ms, where setTransform for each took 50 ms.
+* Flat games. engine.scene2d shows sprites cut from sheets, with moving pictures, flips, tints, turning points and panels that stretch without spoiling their corners. They share the world with models, so flat and solid mix as you like: strictly by layer and order, or hidden by what is in front.
+* Layers that slide at their own pace as the camera moves, and layers where whatever is lower down goes in front.
+* Maps of tiles, with FuseEngine.tilemap: several layers, moving tiles, slopes, edges that choose themselves, and only what is in view is drawn.
+* FuseEngine.camera2d follows a sprite, stays inside a level, shakes, and can keep every dot of pixel art on whole dots of the screen.
+* FuseEngine.physics2d holds the same physics flat, with platforms you can jump up through, and helpers for running and jumping or for walking about seen from above. One-way platforms work in the full physics too.
+* pick2d finds the sprite or tile under a point. addNode can make a node that is a sprite.
+* Fixed: a label on a node with no surfaces stayed where it was when that node moved.
 * The live Rendered style shows Preview while a character is being posed, and starts afresh a quarter of a second after it stops. Finished pictures always show the pose exactly.
 
 = 0.9.0 =

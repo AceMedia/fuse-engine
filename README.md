@@ -194,7 +194,7 @@ No figures were taken on a phone.
 
 ## Tests
 
-`node test/unit.mjs` needs no browser. `node test/run.mjs NAME...` runs cases from `test/cases.mjs` in headless Chrome (needs Playwright). `light` compares lamps with Cycles, `models` checks moving and still models written by Blender (`test/make-blender-models.py`) against where Blender puts every corner, `drop` drags files and a folder onto the viewer,
+`node test/unit.mjs` needs no browser. `node test/run.mjs NAME...` runs cases from `test/cases.mjs` in headless Chrome (needs Playwright; on Linux it uses Playwright's own Chromium, and under WSL `GALLIUM_DRIVER=d3d12` puts it on the graphics card). `light` compares lamps with Cycles, `models` checks moving and still models written by Blender (`test/make-blender-models.py`) against where Blender puts every corner, `drop` drags files and a folder onto the viewer,
 `formats` opens the same scene from every kind of file, `wait` checks what people see while Rendered gets ready, and `speed` and `cold` are only meaningful on an idle machine.
 `node test/helpers.mjs` checks the clouds, flight, floors and recorded answers without a browser; `clouds`, `flying` and `steady` in `test/run.mjs` check them in one.
 `node test/scenes.mjs` checks the 0.7 helpers without a browser; `culling`, `farshadows`, `shaders`, `prepare` and `scenes` in `test/run.mjs` check the rest and the example pages.

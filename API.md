@@ -580,6 +580,25 @@ Which files open, from `node test/sound-browser.mjs` on Linux with Chromium 159 
 
 AAC depends on the system, so it may not open everywhere. Safari has not been tested. A three minute stereo song (2 MB, Opus) took 67 to 68 MB of the browser's memory opened whole, and 0 to 3 MB streamed.
 
+### Tunes: `FuseSynth`, in `dist/fuse-synth.js`
+
+A file of its own (`import FuseSynth from 'fuse-engine/synth'`), so pages without it load nothing more. `FuseSynth.create({ sound, group: 'music', voices: 'synth' or 'chip', most: 48 })` plays through a `FuseEngine.sound`, so its groups, ducking and pause work on tunes too.
+
+- `FuseSynth.readMidi(bytes)` opens MIDI files of type 0 and 1, with changes of tempo, volume, panning, the sustain pedal and pitch bends. `warnings` says what was left out. Type 2, files timed in film frames, and damaged ones are refused with a sentence that says why.
+- `FuseSynth.readTune({ fuseTune: 1, tempo: 120, steps: 4, loop, channels })` reads a tune written by hand. `steps` is how many to a beat, and `loop` is `true` or `[from step, to step]`.
+- `play(tune, { loop, volume, tempo: 1, key: 0, from, group, voices, onBeat })` returns `{ playing, time, beat, stop(fade), seek(seconds), tempo(times), key(semitones), volume(v), channel(number, v) }`. Notes are planned ahead on the audio clock, so a slow frame does not put them out. `onBeat(number)` is called to within about 25 ms, for things you can see.
+
+A channel is `{ voice, notes, volume, pan, attack, decay, sustain, release, arpeggio }`. Voices: `pulse` (with `duty`, 0.125 to 0.75), `wave` (with `shape`, 32 numbers from 0 to 15), `noise` (`short: true` for a harsher one), `drums`, and `piano bell organ guitar bass strings choir brass reed flute lead pad glass pluck block`.
+
+`notes` has one step each, split by spaces: `C4` a note, `-` it goes on, `.` quiet, `C4*3` three steps long, `C4>G4` slides, `C4:E4:G4` goes round them fast, `C4~` wavers, `C4!` is louder, and `|` is only for reading. Drums are `k` kick, `s` snare, `h` hat, `o` open hat, `c` cymbal, `t` `l` toms and `p` clap.
+
+    synth.play(FuseSynth.readTune({ fuseTune: 1, tempo: 140, loop: true, channels: [
+      { voice: 'pulse', duty: 0.25, notes: 'C4 E4 G4 C5 | A3 C4 E4 A4' },
+      { voice: 'wave',  notes: 'C3*4 A2*4' },
+      { voice: 'drums', notes: 'k h s h k h s h' } ] }));
+
+The instruments are waves and noise, so MIDI files will not sound like a real orchestra. With `'chip'`, notes struck together on one channel go round fast, as those machines did it. `sound.out(group)` gives `{ audio, to }` for anything else of your own that makes sound.
+
 ### Controls and samples
 `FuseEngine.controls(engine, element?, { turntable, wheel: true | false | 'ctrl' })` adds mouse, touch and keyboard control. It returns `{ turntable, view(name), state, dispose() }`; `turntable` is in radians a
 second and names are front, back, left, right, top and bottom. `FuseEngine.samples` lists the built-in models, `await FuseEngine.sample(name)` makes one, and

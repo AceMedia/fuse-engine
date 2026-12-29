@@ -18,6 +18,7 @@ Not released yet
 * Many sounds in one file, and cues that choose between sounds, change their pitch and volume a little, or play several together.
 * Sounds can have a priority and a limit. When there are too many, the least important makes way, then the quietest, then the oldest. Loops too far off to hear rest until you come back.
 * Sounds load a few at a time with the wanted ones first, and those not used lately are let go when there are too many. A sound can have several files, and the first the browser plays is used.
+* Fuse Synth, a small file of its own, plays MIDI files and tunes written as text, with a little synth or with old handheld voices: two pulses, a wave and noise. Tempo, key and each channel's volume can change as it plays.
 * Sound now stops while the page is hidden. background: true keeps it going.
 * Particles, with engine.particles: fire, smoke, sparks, dust, rain and snow, or your own. They come from a place or follow a node, fade where they meet the model, and are in finished pictures. The same seed and time always give the same picture.
 * Bloom and colour, with engine.setLook: bloom, contrast, saturation, warmth, tint and dark corners, beside the exposure and tone curve there were. It works in all five styles. It is all off until you ask, and then pictures are exactly as they were.

@@ -49,6 +49,11 @@ Not released yet
 * pick2d finds the sprite or tile under a point. addNode can make a node that is a sprite.
 * The ground grid has no end. It used to fade away as you moved back from the model; now smaller lines hand over to larger ones and there is always a grid. grid can be an object that sets its cell, heavier lines, size, colours and the lines through the middle, and it is drawn in the live Rendered style too.
 * backdrop puts a plain colour, a fade or a simple sky and ground behind the model in the live view, without changing the light. floor can be only a shadow on the ground, with shadow: true.
+* When a browser will not start 3D, the engine asks in gentler ways and waits a moment before it gives up. The error then says what happened: reason is a fixed word, such as blocked-by-browser or busy, and detail is the browser's own text. It used to tell people to get a newer browser, even when theirs was fine.
+* FuseEngine.canDraw() says whether 3D will start here, why not, and whether the browser offers WebGPU. The engine itself still draws with WebGL 2.
+* Fixed: Firefox stopped the page while shaders were built, for two seconds in one test. They are now built one at a time with the page left free, what is on screen first. Shaders of your own, through FuseEngine.shaders, too.
+* engine.warm builds the shaders for the modes you name and reports how far it has got, for a loading bar. prepare reports it as well.
+* When a browser draws without the graphics card, as some do after the card has hung, engine.software says so and engine.notice is a sentence to show people: restart your browser.
 * Fixed: a label on a node with no surfaces stayed where it was when that node moved.
 * The live Rendered style shows Preview while a character is being posed, and starts afresh a quarter of a second after it stops. Finished pictures always show the pose exactly.
 * Fuse Character, a file of its own, gives characters the moves of the player in Fuse Quest: run, step up, jump, vault, mantle, roll, slide, roll out of a fall, and swim. It can also run along a wall, hang from a ledge, go along it and jump again in the air, which that player cannot. Each is a switch and a few numbers, there are two sets to begin from, Parkour and Walk and run, and the numbers fit themselves to how tall a character is. It works with keys, a gamepad and touch.

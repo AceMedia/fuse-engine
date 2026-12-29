@@ -32,12 +32,33 @@ The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or
 
 | Call | What it does |
 |---|---|
-| `FuseEngine.supported()` | `{ ok, reason, card }`. `reason` is a plain sentence to show people |
+| `FuseEngine.supported()` | `{ ok, reason, card, software, notice }`. `reason` is a plain sentence to show people |
+| `FuseEngine.canDraw()` | `{ ok, reason, detail, webgpu, software, notice }`: the same question for code, asked afresh each time and with no engine left behind. See [When 3D will not start](#when-3d-will-not-start) |
 | `await FuseEngine.create(canvas?, options?)` | Makes an engine. Options: `alpha`, `maxPixelRatio` (2), `textureBudgetMB` (256), `maxTextureSize` (2048), `warm` (true: get Rendered ready in the background) |
 | `FuseEngine.fromBlender(m16)` | Z up to Y up, for objects, cameras and lights |
 | `FuseEngine.samples` | Names of the built-in models. `FuseEngine.sample(name)` returns GLB bytes or a scene description |
 | `FuseEngine.controls(engine, element?, options?)` | Orbit, pan, zoom by mouse, touch and keyboard |
 | `FuseEngine.MODES`, `PRESETS`, `VERSION` | Lists |
+
+### When 3D will not start
+
+A browser that has WebGL 2 can still refuse it: it is turned off for that graphics driver, graphics acceleration is off, or the card is busy. `create()` asks in four ways (the power you chose and not slow, the same but slow will do, no choice of power, then low power), and if that fails it waits a quarter of a second and then three quarters and asks again, unless the browser's answer is final. Then it rejects with a `FuseError` whose `message` is a plain sentence to show people, whose `reason` is one of these words, and whose `detail` is the browser's own text, if it gave any.
+
+| `reason` | What happened |
+|---|---|
+| `blocked-by-browser` | The browser has WebGL 2 and has turned it off on this device |
+| `acceleration-off` | Graphics acceleration is off, or the driver did not start. A browser that has run short before this page drew anything can say the same |
+| `no-webgl2` | There is no WebGL 2 in this browser, or it is switched off in its settings |
+| `busy` | It worked on this page before, or the browser says it has run out: too many 3D views, or no memory left on the card |
+| `lost` | The graphics card stopped, and the browser is holding 3D back |
+| `missing-feature` | WebGL 2 started, but without float pictures |
+| `unknown` | None of these could be told from what the browser said |
+
+**Drawing without the graphics card.** After a card has hung, a browser may still start 3D but draw it on the processor, often until it is restarted. `engine.software` is then `true` and `engine.notice` is a sentence to show people: "This browser is drawing without your graphics card, so 3D will be slow. Restart your browser. If that does not help, turn on graphics acceleration in its settings." Otherwise `notice` is empty. Both are looked at again when a stopped card comes back, and `restored` carries them. `canDraw()` and `supported()` give them too, before there is an engine; in `canDraw()`, `notice` is the plain sentence for a refusal as well. This is found by asking for a context with `failIfMajorPerformanceCaveat`, not by timing. The card's name counts only when it is the name of a drawing program, because Firefox reports a made-up card. One gap: Firefox on Linux grants that context even when it draws in software, and hides the name, so there `software` stays `false`.
+
+`detail` can name the graphics card, so think before you send it anywhere; `reason` is safe to count. `webgpu` in `canDraw()` is only whether the browser offers WebGPU. The engine draws with WebGL 2.
+
+A browser keeps only so many WebGL contexts alive on a page, and Chrome drops the oldest one after 16. Use one engine for many pictures where you can, and `dispose()` of those you have finished with.
 
 ## Engine
 
@@ -180,8 +201,20 @@ Glass: a file with `transmission` but no `volume` is thin glass by the glTF rule
 `engine.on(event, fn)`: `'progress' | 'mode' | 'error' | 'load' | 'lost' | 'restored' | 'camera'`; returns a function that removes it.
 The view pauses itself while the page is hidden or the canvas is out of sight.
 
-### `await engine.prepare(modes?)`
-Gets modes ready before anybody asks for them, so the first change to one does not hold up the page. Call it behind a loading screen, after `load()`: `await engine.prepare(['preview', 'stylised'])`. Its shaders are built in the background, then each mode is drawn once at 16 dots across, out of sight. That small draw can still take some tens of milliseconds, which is why it belongs in the loading. With no model open it only builds the shaders.
+### `await engine.warm(modes?, { onProgress }?)`
+Builds the shaders for some modes with the page left free, and tells you how far it has got, so you can show a loading bar. `modes` is one name or a list; left out, it is the mode in use. `onProgress({ done, of, fraction })` is called at the start and each time one is finished; `fraction` counts shaders, and the path tracer, which is built last, takes longer than any other.
+
+```js
+await engine.load(file);
+await engine.warm(['preview', 'rendered'], { onProgress: p => { bar.value = p.fraction; } });
+```
+
+Call it after `load()`, `setWorld()` and `setLook()`, because what is needed depends on them. With no model open it builds what it can guess. What is ready already is not built again. You do not have to call it: the live view draws nothing new until its shaders are ready, and does not stop the page meanwhile.
+
+Browsers with `KHR_parallel_shader_compile` build them all at once in the background. Firefox does not have it, and used to stop the page until every shader begun so far was finished. There the engine now builds one at a time, what is on screen first, and asks about each only when the graphics card has passed it. While one is being built the live view keeps its last picture, because drawing then would stop the page. A finished picture from `render()` waits in the same way.
+
+### `await engine.prepare(modes?, { onProgress }?)`
+The same as `warm`, then each mode is drawn once at 16 dots across, out of sight, because a graphics card can put off some of the work until the first draw. That small draw can still take some tens of milliseconds, so call it behind a loading screen, after `load()`: `await engine.prepare(['preview', 'stylised'])`. With no model open it only builds the shaders.
 
 `engine.inView(pad = 0)` gives a function `(min, max) => boolean` that says whether a box is in the live view. `pad` widens the sides: 0.15 is 15% more.
 
@@ -769,7 +802,7 @@ These need no engine either, apart from `inView`. Each has a small page in `exam
     const see = () => { const inView = engine.inView(.15); return things.filter(t => inView(t.min, t.max)).sort(byDistance); };
     if (!hold.keep(engine.getCamera())) list = see();
 
-`FuseEngine.shaders(gl)` builds shaders of your own in the background, on any WebGL2 context. `add(name, vertex, fragment, { rehearse })` starts one. `ready(name)` says whether it can be used without a wait, so leave the effect out until it can. `take(name)` hands the program over, and waits if it must. `await all()` waits for the lot, `failed` lists any that did not compile, and `dispose()` puts away what was not taken.
+`FuseEngine.shaders(gl)` builds shaders of your own in the background, on any WebGL2 context. `add(name, vertex, fragment, { rehearse })` starts one. `ready(name)` says whether it can be used without a wait, so leave the effect out until it can. `take(name)` hands the program over, and waits if it must. `await all()` waits for the lot (one at a time in Firefox, where asking `ready(name)` moves that one to the front), `failed` lists any that did not compile, and `dispose()` puts away what was not taken.
 `rehearse` draws it once out of sight, as some drivers build a finished program again on its first draw. `true` means one plain colour target. For anything else say what it will draw into: `{ colours: [gl.RGBA8, gl.RGBA16F], depth: gl.DEPTH_COMPONENT24, attributes: { aJoints: { size: 4, type: gl.UNSIGNED_BYTE, integer: true } } }`; `colours: []` is depth alone. Everything it touches on the context is put back. Where the browser cannot say when a shader is finished there is no rehearsal.
 
 `FuseEngine.heights(work, { step: 0.25, key, most: 200000, check: 64 })` remembers the height of the ground on a grid, and reads heights worked out before. `corner(i, j)` is `work(i * step, j * step)` to the last digit, `at(x, z)` is anywhere in between, and `bytes()` is a file of everything asked so far. Later, `offer(bytes)` takes that file and is true if it is in use.

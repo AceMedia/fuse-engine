@@ -68,7 +68,6 @@
     async _open() {
       const job = ++this._job;
       if (!FE) return this._fail({ message: 'Fuse Engine did not load.' });
-      const sup = FE.supported(); if (!sup.ok) return this._fail({ message: sup.reason });
       this._say.textContent = 'Opening the model';
       try {
         const engine = await FE.create(this._canvas, { textureBudgetMB: 96, warm: this.getAttribute('mode') === 'rendered' });

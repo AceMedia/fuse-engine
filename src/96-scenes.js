@@ -34,22 +34,25 @@ FuseEngine.hold = ({ frames = 3, ms = 100, turn = .055, move = 1.5, lens = .05, 
 // corners for one, so a rehearsal draws it once out of sight: three corners on one spot, into targets of a single dot.
 FuseEngine.shaders = (gl, { every = 30 } = {}) => {
   const list = new Map, par = gl.getExtension('KHR_parallel_shader_compile'); let timer = 0, dead = false; const waiting = [];
-  const settled = q => q.state === 'ready' || q.state === 'failed', kick = () => { if (!timer && !dead) timer = setTimeout(settle, every); };
+  const settled = q => q.state === 'ready' || q.state === 'failed', kick = () => { if (par && !timer && !dead) timer = setTimeout(settle, every); };
   const finish = q => {
-    if (settled(q) || gl.isContextLost()) return; if (!gl.getProgramParameter(q.program, gl.LINK_STATUS)) { q.why = q.parts.map(s => gl.getShaderInfoLog(s) || '').join('\n') + (gl.getProgramInfoLog(q.program) || ''); q.state = 'failed'; gl.deleteProgram(q.program); q.program = null; }
-    else { gl.getUniformLocation(q.program, 'fuse'); if (q.rehearse && par) try { rehearse(gl, q.program, q.rehearse); } catch (e) { q.unrehearsed = String(e.message || e); } q.state = 'ready'; } q.parts.forEach(s => gl.deleteShader(s)); q.parts = [];
+    if (settled(q) || gl.isContextLost()) return; if (!gl.getProgramParameter(q.p, gl.LINK_STATUS)) { q.why = q.parts.map(s => gl.getShaderInfoLog(s) || '').join('\n') + (gl.getProgramInfoLog(q.p) || ''); q.state = 'failed'; gl.deleteProgram(q.p); q.p = null; }
+    else { gl.getUniformLocation(q.p, 'fuse'); if (q.rehearse && par) try { rehearse(gl, q.p, q.rehearse); } catch (e) { q.unrehearsed = String(e.message || e); } q.state = 'ready'; } q.parts.forEach(s => gl.deleteShader(s)); q.parts = [];
   };
-  const settle = () => { timer = 0; if (dead) return; let left = false; if (!gl.isContextLost()) for (const q of list.values()) { if (settled(q)) continue; if (!par || gl.getProgramParameter(q.program, par.COMPLETION_STATUS_KHR)) { finish(q); if ([...list.values()].some(x => !settled(x))) left = true; break; } left = true; } // one a turn, so the page breathes in between
+  const launch = q => { if (settled(q)) return; q.p = gl.createProgram(); q.parts = q.from.map(([k, src]) => { const s = gl.createShader(k); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(q.p, s); return s; }); gl.linkProgram(q.p); };
+  // no extension: one at a time, for the reason given at Line
+  const line = par ? null : new Line(gl, launch, finish, () => waiting.splice(0).forEach(f => f()));
+  const settle = () => { timer = 0; if (dead) return; let left = false; if (!gl.isContextLost()) for (const q of list.values()) { if (settled(q)) continue; if (gl.getProgramParameter(q.p, par.COMPLETION_STATUS_KHR)) { finish(q); if ([...list.values()].some(x => !settled(x))) left = true; break; } left = true; } // one a turn, so the page breathes in between
     if (left) kick(); else waiting.splice(0).forEach(f => f()); };
   const need = name => { const q = list.get(name); if (!q) throw new FuseError('unsupported', `There is no shader called ${name} here.`); return q; };
   return {
-    add(name, vertex, fragment, { rehearse = null } = {}) { if (list.has(name)) throw new FuseError('unsupported', `There is already a shader called ${name}.`); const program = gl.createProgram(), parts = [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]].map(([k, src]) => { const s = gl.createShader(k); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(program, s); return s; }); gl.linkProgram(program); list.set(name, { program, parts, rehearse: rehearse === true ? {} : rehearse, state: 'building', why: '' }); kick(); },
+    add(name, vertex, fragment, { rehearse = null } = {}) { if (list.has(name)) throw new FuseError('unsupported', `There is already a shader called ${name}.`); const q = { p: null, from: [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]], parts: [], rehearse: rehearse === true ? {} : rehearse, state: 'building', why: '' }; list.set(name, q); if (line) line.add(q); else { launch(q); kick(); } },
     // Finished, rehearsed and safe to use without a wait? Leave the effect out until it is.
-    ready(name) { return need(name).state === 'ready'; },
+    ready(name) { const q = need(name); if (line) line.first(q); return q.state === 'ready'; },
     // The program, and it is yours from here. If it is not ready yet this waits for it, as if you had built it there and then.
-    take(name) { const q = need(name); if (gl.isContextLost()) return null; finish(q); list.delete(name); if (q.state === 'failed') throw new FuseError('unsupported', `The ${name} shader did not compile here: ${q.why.slice(0, 1500)}`); return q.program; },
+    take(name) { const q = need(name); if (gl.isContextLost()) return null; if (!q.p && q.state === 'building') launch(q); finish(q); list.delete(name); if (q.state === 'failed') throw new FuseError('unsupported', `The ${name} shader did not compile here: ${q.why.slice(0, 1500)}`); return q.p; },
     all() { return new Promise(k => { if ([...list.values()].every(settled)) k(); else { waiting.push(k); kick(); } }); }, get failed() { return [...list].filter(([, q]) => q.state === 'failed').map(([name, q]) => ({ name, why: q.why })); },
-    dispose() { dead = true; clearTimeout(timer); for (const q of list.values()) { q.parts.forEach(s => gl.deleteShader(s)); if (q.program) gl.deleteProgram(q.program); } list.clear(); waiting.splice(0).forEach(f => f()); }
+    dispose() { dead = true; line?.stop(); clearTimeout(timer); for (const q of list.values()) { q.parts.forEach(s => gl.deleteShader(s)); if (q.p) gl.deleteProgram(q.p); } list.clear(); waiting.splice(0).forEach(f => f()); }
   };
 };
 // how: colours, the formats drawn into ([RGBA8] unless told; [] for depth alone); depth: a depth format; attributes: { aJoints: { size: 4, type: gl.UNSIGNED_BYTE, integer: false, normalized: false } }.

@@ -81,8 +81,6 @@ class Particles extends Shelf {
 Object.assign(Engine.prototype, {
   moteAt(it) { let B = null; if (it.node != null) { const { flat } = this; if (!flat) return null; const N = flat.model.nodes, i = typeof it.node === 'number' ? it.node : N.findIndex(n => n.name === it.node); if (!N[i] || N[i].gone || flat.hides(i)) return null; B = flat.world[i]; } const m = M.trs(it.position, it.rotation, [1, 1, 1]); return B ? M.mul(B, m) : m; },
   motesFor(s) { return s.motes || this.particles.shown(); },
-  // programs a mode will need besides its own
-  moreFor(mode) { const out = [], k = this.lookFor({ options: this.options }), dots = this.particles.shown().length; if (dots) out.push('mote'); if (k) { out.push(...(mode === 'rendered' ? ['grade', 'join2'] : ['join2'])); if (k.bloom > 0) out.push('glow'); } else if (dots) out.push('join2'); return out; },
   // Particles over a picture in linear light: into a target of their own, with the depth the model left behind.
   drawMotes(F, s, cam, VP, list, soft) {
     const { g, gl } = this, { w, h } = F; if (!F.moteT) { F.moteT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.moteF = g.fbo([F.moteT], F.ms ? null : F.d); } gl.bindFramebuffer(gl.FRAMEBUFFER, F.ms ? F.draw : F.moteF); gl.viewport(0, 0, w, h); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);

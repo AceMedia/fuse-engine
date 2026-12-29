@@ -101,7 +101,7 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
     const p = whereIs(v), h = p ? heardFrom(p, ear, v.range) : null, full = v.heard = p === null ? 0 : v.loud * v.own * (h ? h.gain : 1), to = mix.bus(name).in; if (how.fade > 0) { gain.gain.setValueAtTime(0, v.when); gain.gain.linearRampToValueAtTime(full, v.when + how.fade); v.fading = v.when + how.fade; } else gain.gain.value = full; if (pan) { if (h) pan.pan.value = h.pan; gain.connect(pan); pan.connect(to); } else gain.connect(to);
     v.done = () => { v.ended = true; live.delete(v); gain.disconnect(); if (pan) pan.disconnect(); if (v.stream) v.stream.end(); heardNow(); };
     v.stop = (fade = .03) => { if (v.ended) return; v.ended = true; live.delete(v); const t = audio.currentTime, end = t + Math.max(.005, fade), g = gain.gain, now = g.value; g.cancelScheduledValues(t); g.setValueAtTime(now, t); g.linearRampToValueAtTime(0, end); if (v.halt) v.halt(end); if (!drawn()) setTimeout(() => { gain.disconnect(); if (pan) pan.disconnect(); }, (fade + 2) * 1000); heardNow(); };
-    v.handle = { get playing() { return !v.ended; }, get time() { return v.ended ? 0 : placeIn(v); }, stop: v.stop, volume(x) { v.loud = level(x); if (!v.ended && whereIs(v) === undefined) { v.heard = v.loud * v.own; slide(gain.gain, v.heard); } }, move(at) { v.at = at; v.node = null; } };
+    v.handle = { get playing() { return !v.ended; }, get time() { return v.ended ? 0 : placeIn(v); }, stop: v.stop, volume(x) { v.loud = level(x); if (!v.ended && whereIs(v) === undefined) { v.heard = v.loud * v.own; mix.glide(gain.gain, v.heard, .03); } }, move(at) { v.at = at; v.node = null; } };
     live.add(v); v.file.used = ++clock; if (h && !h.gain && v.loop) { v.from0 = 0; v.began = v.when; v.asleep = true; } else sounds(v, c); heardNow(); return v;
   }
   /** Finds room for one more, from the least important, then the quietest, then the oldest. False when everything there matters more. */
@@ -125,7 +125,7 @@ FuseEngine.sound = ({ engine = null, groups = {}, volume = 1, most = 48, page = 
     }
     if (!room(group, +(how.priority ?? c.priority) || 0, path, how.set)) return dud(); c.played = now; return begin(c, how, group, path).handle;
   }
-  const letGo = c => { if (c.ahead) { c.ahead.end(); c.ahead = null; } if (!c.sheet) { c.gone = true; opened.delete(c); c.quit?.abort(); } };
+  const letGo = c => { if (c.ahead) { c.ahead.end(); c.ahead = null; } const w = c.sheet; if (w) { if (![...clips.values()].some(q => q !== c && q.sheet === w)) letGo(w); } else { c.gone = true; opened.delete(c); c.quit?.abort(); } };
   const api = {
     /** False where nothing can ever be heard. */
     get supported() { return !dead; },

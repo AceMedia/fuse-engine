@@ -63,8 +63,8 @@ class Mixer {
     for (const n of [b.in, b.vol, b.duck, ...list.map(p => p.last)]) if (n) n.disconnect(); let end = b.in; for (const p of list) { if (p.back) p.last.connect(p.back); end.connect(p.first); end = p.last; } if (end !== b.vol) end.connect(b.vol); end = b.vol; if (b.duck) { end.connect(b.duck); end = b.duck; }
     b.end = end; end.connect(to ? this.bus(to).in : this.main); for (const k in b.sends) end.connect(b.sends[k]); if (this.meters[name]) end.connect(this.meters[name]);
   }
-  /** From where it is to a new value: quick changes settle, slow ones go in a straight line. */
-  glide(p, v, seconds) { const t = this.audio.currentTime; if (seconds <= .1) { p.setTargetAtTime(v, t, seconds); return; } const now = p.value; p.cancelScheduledValues(t); p.setValueAtTime(now, t); p.linearRampToValueAtTime(v, t + seconds); }
+  /** From where it is to a new value, whatever it was on its way to: quick changes settle, slow ones go in a straight line. */
+  glide(p, v, seconds) { const t = this.audio.currentTime, now = p.value; p.cancelScheduledValues(t); p.setValueAtTime(now, t); if (seconds <= .1) p.setTargetAtTime(v, t, seconds); else p.linearRampToValueAtTime(v, t + seconds); }
   /** Changes a bus. What is not named stays as it was, and null takes a thing away. */
   change(name, { volume, ...rest } = {}) {
     const was = this.sets[name], next = { ...was }; for (const [k, v] of Object.entries(rest)) { if (!BUS_KEYS.includes(k)) throw unsure(`A bus has no "${k}". It has volume, ${BUS_KEYS.join(', ')}.`); if (v == null || v === false) delete next[k]; else next[k] = copyOf(v); }

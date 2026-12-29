@@ -383,6 +383,7 @@ They are drawn on the same layer as labels, over the model. So they keep their o
 - `image`: an image that has loaded, a canvas, an ImageBitmap or `{ width, height, data }`.
 - `tile` (a number or `[w, h]`, in dots) with `margin` and `spacing` cuts it into a grid, counted from 0 at the top left. Or `frames`, a list, or an object by name, of `[x, y, w, h]` or `{ x, y, w, h, trim, pivot, slice }`. `trim: [x, y, w, h]` is for packed sheets: where this part lay, and the size of the whole picture it was cut from.
 - `animations: { run: { frames: [0, 1, 2], fps: 12 }, die: { from: 8, to: 12, loop: false } }`. A plain list will do. `seconds` gives each frame its own time, and `pingpong` goes there and back.
+- `atlas`: the JSON, read or as text, that Aseprite, TexturePacker and others save beside the picture. Its frames, their names, trims and turning points, its animations or tags with their times, and its slices are all taken. A slice is also a frame by its own name, with edges that keep their size if it has a middle. `animations` you give are added to it. Frames packed on their side are fine for sprites, but not for `slice` or for maps. `FuseEngine.readAtlas(json)` gives `{ frames, animations }` if you want to look first.
 - `pixelsPerUnit` (16), `pivot` (`[0.5, 0.5]`, from the left and the bottom), `nearest` (true: sharp dots, with clean edges at any size) and `mipmaps` for smooth art seen small.
 
 Setting a sheet again with the same id swaps the picture. `removeSheet(id)` is refused while something shows it.
@@ -392,7 +393,8 @@ Setting a sheet again with the same id swaps the picture. `removeSheet(id)` is r
 - `sheet` and `frame` (a number or a name), or `play` (an animation), with `speed`, `at` (seconds in) and `restart: true`. With no sheet it is a plain square of `colour`, and needs a `size`.
 - `position` `[x, y]` or `[x, y, z]`, `rotation` (radians, or a quaternion), `scale`, `size` in units if not the art's own, `flipX`, `flipY`, `pivot`.
 - `colour` tints it, and `opacity`.
-- `slice`, four edges in dots (left, top, right, bottom) or one for all, that keep their size as it is stretched. For panels and boxes.
+- `slice`, four edges in dots (left, top, right, bottom) or one for all, that keep their size as it is stretched. For panels and boxes. With `sliceRepeat: true` the edges and the middle repeat, dot for dot, where they would stretch.
+- `flash` (0 to 1) takes it towards `flashColour` (white), for a hit. `dissolve` (0 to 1) takes its dots away one by one, with an edge of `dissolveColour` if you give one. Sprites with the same settings beside each other do not share a draw while these last.
 - `repeat`: `'x'`, `'y'` or `'both'`, to fill the view with copies. For skies and hills.
 - `node`: it stands from that node, turns and hides with it, and goes when it is removed.
 - `facing`: `'fixed'`, `'upright'` or `'camera'`, as for labels, for flat people among solid things.

@@ -1,6 +1,6 @@
 // Quick checks that need no browser: the tree finds the same triangle as trying them all, and its depth fits the shader's stack.
 import fs from 'fs'; import path from 'path'; const here = path.dirname(new URL(import.meta.url).pathname), src = path.join(here, '../src');
-const c = {}; new Function('globalThis', ['10-math', '20-load', '30-scene', '40-bvh'].map(f => fs.readFileSync(path.join(src, f + '.js'), 'utf8')).join('\n') + ';globalThis.X={buildTree,V,M,weld,Flat,loadObj,loadStl,pack,sample}')(c); const { buildTree, V, M } = c.X;
+const c = {}; new Function('globalThis', ['10-math', '20-load', '30-scene', '40-bvh', '48-grid'].map(f => fs.readFileSync(path.join(src, f + '.js'), 'utf8')).join('\n') + ';globalThis.X={gridNumbers,dropNumbers,buildTree,V,M,weld,Flat,loadObj,loadStl,pack,sample}')(c); const { buildTree, V, M } = c.X;
 let bad = 0; const ok = (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; };
 let s = 7; const R = () => (s = Math.imul(s ^ s >>> 15, 2246822519) + 1013904223 >>> 0) / 4294967296;
 const hit = (P, I, t, o, d) => { const p = k => [P[I[t * 3 + k] * 3], P[I[t * 3 + k] * 3 + 1], P[I[t * 3 + k] * 3 + 2]], a = p(0), e = V.sub(p(1), a), f = V.sub(p(2), a), h = V.cross(d, f), g = V.dot(e, h); if (Math.abs(g) < 1e-14) return 1e30; const q = V.sub(o, a), u = V.dot(q, h) / g; if (u < 0 || u > 1) return 1e30; const r = V.cross(q, e), v = V.dot(d, r) / g; if (v < 0 || u + v > 1) return 1e30; const x = V.dot(f, r) / g; return x > 0 ? x : 1e30; };
@@ -13,4 +13,10 @@ for (const [name, n, make] of [['scattered', 3000, () => [R(), R(), R()]], ['clu
 { const m = M.trs([1, 2, 3], V.norm([.1, .2, .3]).concat(.9).map((x, i, a) => x / Math.hypot(...a)), [2, 3, .5]), i = M.mul(m, M.inv(m)); ok('matrix inverse', i.every((v, k) => Math.abs(v - (k % 5 ? 0 : 1)) < 1e-9)); }
 { // the second Sobol column by bit folding is a proper (0,2) net: 256 points fill every 256-cell grid shape once
   const rev = x => { x = (x >>> 1 & 0x55555555 | (x & 0x55555555) << 1) >>> 0; x = (x >>> 2 & 0x33333333 | (x & 0x33333333) << 2) >>> 0; x = (x >>> 4 & 0x0f0f0f0f | (x & 0x0f0f0f0f) << 4) >>> 0; x = (x >>> 8 & 0x00ff00ff | (x & 0x00ff00ff) << 8) >>> 0; return (x >>> 16 | x << 16) >>> 0; }, fold = i => { i ^= i >>> 16 & 0xffff; i ^= i >>> 8 & 0xff00ff; i ^= i >>> 4 & 0x0f0f0f0f; i ^= i >>> 2 & 0x33333333; i ^= i >>> 1 & 0x55555555; return i >>> 0; }; let fine = true; for (let a = 0; a <= 8; a++) { const S = new Set; for (let i = 0; i < 256; i++) S.add(Math.floor(rev(i) / 2 ** 32 * 2 ** a) + ',' + Math.floor(rev(fold(i)) / 2 ** 32 * 2 ** (8 - a))); if (S.size !== 256) fine = false; } ok('sample pattern is evenly spread', fine); }
+{ // the endless grid: what the shader is given
+  const { gridNumbers, dropNumbers } = c.X, n = gridNumbers({ grid: { height: 0, step: 1, big: 10, x: [1, 0, 0], y: false } }, 0, 2), off = gridNumbers({ grid: false }, 0, 2), old = gridNumbers({ grid: true, floor: true }, 3, 2);
+  ok('grid numbers fill eight vectors', n.length === 32 && n.every(Number.isFinite)); ok('grid step, heavier lines and strength', n[1] === 1 && n[2] === 10 && n[3] === 1 && off[3] === 0);
+  ok('grid axis colours', n[16] === 1 && n[19] > 0 && n[23] === 0); ok('grid: true sits just over the floor, and has no end', old[0] > 3 && old[4] === 0 && old[7] < 0); ok('a grid with an end has no finer lines', gridNumbers({ grid: { size: 12 } }, 0, 2)[7] === 0);
+  ok('a backdrop is all numbers', dropNumbers({ options: { backdrop: { top: [.2, .3, .4] } }, mode: 'solid', world: {} }).every(Number.isFinite));
+}
 process.exit(bad ? 1 : 0);

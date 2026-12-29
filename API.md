@@ -378,7 +378,7 @@ Where it goes:
 ### Flat games: sprites, sheets and layers with `engine.scene2d`
 New in 0.10.0. Sprites cut from sheets, moving pictures and maps of tiles. There is no separate 2D mode. Flat things stand in the same world as models, hang from nodes and are seen by any camera, so a scene can be all flat, all solid or any mix. They face along Z, with X to the right and Y up.
 
-They are drawn on the same layer as labels, over the model. So they keep their own colours in every style, they are in the pictures `render()` makes (`render({ sprites: false })` leaves them out), and moving them does not start Rendered afresh. They take no light, cast no shadow, are not seen in mirrors, and bloom and the tone curve leave them alone. Labels and marks go on top of them, and so do particles unless they are given a `layer`.
+They are drawn on the same layer as labels, over the model. So they keep their own colours in every style, they are in the pictures `render()` makes (`render({ sprites: false })` leaves them out), and moving them does not start Rendered afresh. They take no light unless they ask for it (see Light below), cast no shadow on models, are not seen in mirrors, and bloom and the tone curve leave them alone. Labels and marks go on top of them, and so do particles unless they are given a `layer`.
 
 **`scene2d.setSheet(id, sheet)`** gives a picture and says how it is cut up:
 
@@ -405,7 +405,7 @@ Setting a sheet again with the same id swaps the picture. `removeSheet(id)` is r
 
 **`scene2d.move(id, x, y, z?, angle?)`** is the quick way for what moves every frame. **`scene2d.step(seconds)`** moves the moving pictures on, and returns those that just ended, `[{ id, play }]`. Nothing is drawn again until a frame has changed.
 
-**`scene2d.setLayer(name, settings)`**: `order` (lower is further back), `parallax` (1 stays in the world, 0 stays with the camera, or `[x, y]`), `sort: 'y'` to put what is lower down in front (a map's layer there is sorted a row at a time), `depth`, `opacity`, `colour`, `visible`, and `snap`, steps to a unit. A layer given as a number needs no setting up. In front goes by layer, then `order`, then height or depth where that is asked for, then whichever was set last.
+**`scene2d.setLayer(name, settings)`**: `order` (lower is further back), `parallax` (1 stays in the world, 0 stays with the camera, or `[x, y]`), `sort: 'y'` to put what is lower down in front (a map's layer there is sorted a row at a time), `depth`, `opacity`, `colour`, `visible`, `lit`, and `snap`, steps to a unit. A layer given as a number needs no setting up. In front goes by layer, then `order`, then height or depth where that is asked for, then whichever was set last.
 
 **Writing.** A font is part of a sheet, and `scene2d.set('score', { sheet: 'digits', text: '1,250' })` writes with it. The letters are squares from the sheet, so everything written with one font is one draw, however many texts there are. Use it for damage numbers, pixel fonts and speech. For name tags and other words in the page's own fonts, `engine.sprites` is simpler.
 
@@ -424,6 +424,19 @@ Text takes all the settings of a sprite but flips, `slice` and `dissolve` on a d
 
 Neighbours in that order that share a sheet, a layer's tint and a `depth` are one draw, however many there are. So keep things that overlap on as few sheets as you can. `engine.drawn2d` says how many sprites and draws the last picture took.
 
+**Light.** Sprites keep their own colours unless they ask. `lit: true`, on a sprite, a map or a layer, has them lit by a shader of its own. What does not ask costs what it did.
+
+- `scene2d.setLighting({ ambient, scene })`: `ambient` is how bright lit things are away from any lamp, a number or a colour (1). With `scene: true` they take the first eight lights of the solid scene too, and its world, by `ambient`. Models throw no shadow on them.
+- `scene2d.setLight(id, { position, radius, colour, strength, falloff, height, cone, direction, blend, soft, shadows, visible, on })` makes a lamp in the plane, or changes one. `radius` (6) is its reach, and `falloff` (1.5) how soon it dies away. `cone` is an angle for a torch that points along `direction`, with `blend` of its edge soft. `on` is the id of a sprite it goes with, and then `position` is from that. `moveLight(id, x, y, direction?)` is the quick way, and `removeLight(id)`. The nearest sixteen in view are used.
+- Shadows: `shade: true` on a map has its solid tiles stop light. They are lit themselves, and what is behind them is dark. `scene2d.setWall(id, [[x, y], ...], { closed }?)` marks an edge that stops light from both sides, and `null` takes it away. `soft` (0.15 units) blurs the edge of a lamp's shadows, and `shadows: false` leaves them out.
+- `normals` in a sheet is a picture of the same size that says which way each dot faces, green up. `height` (1) is how far in front of the plane a lamp is, for these. Flipped and turned sprites are right, but frames packed on their side are not.
+
+Writing with a distance field is never lit. Bloom does not reach flat things yet.
+
+    s.setLayer('cave', { lit: true }); s.setLighting({ ambient: 0.05 });
+    s.set('level', { map, sheet: 'tiles', layer: 'cave', shade: true });
+    s.setLight('torch', { on: 'hero', position: [0.3, 0.8], radius: 7, colour: [1, 0.7, 0.4] });
+
 **A sprite as a node.** `engine.addNode({ name: 'Hero', translation: [0, 1, 0], sprite: { sheet: 'hero', play: 'run' } })` makes one that is moved, parented, hidden and removed like any other node. `setNode(node, { sprite: { frame: 3 } })` changes it, and `sprite: null` takes it off. Its id is `node ` and the node's number.
 
 **`engine.pick2d(x, y, { solid, sprites, tiles, ignore }?)`** finds the topmost sprite or tile under a point on the canvas, in CSS pixels, or null: `{ type: 'sprite', id, node, frame, at, position, distance }` or `{ type: 'tile', id, layer, cell, tile, position, distance }`. `solid: true` looks through the clear parts of a picture. What goes by depth is not found behind the model. `ignore` is a list of ids.
@@ -440,7 +453,7 @@ Neighbours in that order that share a sheet, a layer's tint and a `depth` are on
 New in 0.10.0. `{ width, height, tile, layers, tiles, rules, chunk }`. A map is only numbers, and needs no page. A cell holds 0 for nothing, or a frame of the sheet and one more, so 1 is frame 0. Cells are counted from the top left. The map stands with its bottom left corner at its place, and `tile` (1, or `[w, h]`) is a tile's size in units. Tiled's bits for turned tiles are understood (`FuseEngine.tileFlips`).
 
 - `layers: [{ name, data, order, layer, visible, collide, opacity }]`. `data` is a row at a time from the top. `layer` puts it on a layer of the scene.
-- `tiles: { 1: { solid: true }, 2: { oneWay: true }, 3: { shape: [[0, 0], [1, 0], [1, 1]] }, 4: { trigger: 'coin' }, 5: { play: 'water' } }` says what each number is. `shape` is a bulging outline from 0 to 1 with Y up, for slopes. `friction` and `bounce` go to the physics, and `play` is an animation of the sheet. `foot` is for rows (below).
+- `tiles: { 1: { solid: true }, 2: { oneWay: true }, 3: { shape: [[0, 0], [1, 0], [1, 1]] }, 4: { trigger: 'coin' }, 5: { play: 'water' } }` says what each number is. `shape` is a bulging outline from 0 to 1 with Y up, for slopes. `friction` and `bounce` go to the physics, and `play` is an animation of the sheet. `foot` is for rows (below), and `shadow: false` lets light through a solid tile.
 - `get(x, y, layer?)`, `set(x, y, tile, layer?)`, `fill(x, y, w, h, tile, layer?)`, `cellAt(x, y)` and `middleOf(cx, cy)` between places and cells, `addLayer`, `setLayer`, `setTile`, `size`, `toJSON()`.
 - `setRule(name, tiles)` and `paint(x, y, name, layer?)`, or `paintAll(cells, name, layer?)`, for edges that choose themselves. `tiles` is 16 numbers, by which neighbours match: up 1, right 2, down 4, left 8. Or a function `(sides, x, y, map)`, which is told of corners too: top right 16, bottom right 32, bottom left 64, top left 128. `joins` names other rules that count as the same, and `outside: false` stops the edge of the map from counting. `paint(x, y, null)` rubs out. Cells put in with `set` belong to no rule.
 - `solids()` gives what is solid as few boxes as will do, and slopes as edges.
@@ -458,7 +471,7 @@ Show it with `scene2d.set('level', { map, sheet: 'tiles' })`. It is kept on the 
     for (const name in t.layers) s.setLayer(name, t.layers[name]);  // those that slide at their own pace
     s.set('level', { map: t.map, sheet: t.sheets.map(q => ({ sheet: q.name, first: q.first, own: q.own })) });
 
-One unit is one tile across. A tile with a shape in Tiled's collision editor is solid (the first shape counts), and `solid`, `oneWay`, `trigger`, `friction`, `bounce` and `foot` may be set as properties of a tile. A layer with a property `collide` of false is only for show, and one with `sort` of `y` is sorted with people by height, on a layer of the scene with its own name. `objects` are `{ id, name, type, layer, position, size, rotation, points, tile, visible, properties }`, measured from the map's bottom left with Y up, by their middles. Maps without edges are as big as what is on them. Tiles of another size than the map's squares keep it. It needs a map that is not isometric or hexagonal, tilesets that are each one picture, and layers saved as CSV or plain base64. `skipped` says what was left out.
+One unit is one tile across. A tile with a shape in Tiled's collision editor is solid (the first shape counts), and `solid`, `oneWay`, `trigger`, `friction`, `bounce`, `foot` and `shadow` may be set as properties of a tile. A layer with a property `collide` of false is only for show, and one with `sort` of `y` is sorted with people by height, on a layer of the scene with its own name. `objects` are `{ id, name, type, layer, position, size, rotation, points, tile, visible, properties }`, measured from the map's bottom left with Y up, by their middles. Maps without edges are as big as what is on them. Tiles of another size than the map's squares keep it. It needs a map that is not isometric or hexagonal, tilesets that are each one picture, and layers saved as CSV or plain base64. `skipped` says what was left out.
 
 ### A flat camera: `FuseEngine.camera2d(engine, settings)`
 New in 0.10.0. It makes ordinary cameras for `setCamera`, so it works with solid scenes too. Without an engine (`null`, and a `size` function giving `[width, height]`) `step` only returns the camera.

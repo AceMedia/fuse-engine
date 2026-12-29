@@ -30,6 +30,7 @@ Not released yet
 * Text for flat games: pixel fonts from a grid of letters, fonts from BMFont, or any font the page has, kept sharp at any size. It can wrap, line up and appear a letter at a time, and everything in one font is one draw.
 * Rows of tiles go in front of people and behind them by height, so somebody can walk behind a tree made of tiles.
 * A map can take its tiles from several sheets, and readTiled opens maps with several tilesets, tilesets in files of their own and tiles taller than their square.
+* Light on sprites and maps that ask for it: lamps and torches with a reach and a cone, a dark level, shadows from solid tiles and marked walls, normal maps, and the lights of the solid scene. What does not ask is drawn as before.
 * pickAll2d finds everything under a point, and pickBox2d the sprites in a box you drag.
 * pick2d finds the sprite or tile under a point. addNode can make a node that is a sprite.
 * The ground grid has no end. It used to fade away as you moved back from the model; now smaller lines hand over to larger ones and there is always a grid. grid can be an object that sets its cell, heavier lines, size, colours and the lines through the middle, and it is drawn in the live Rendered style too.

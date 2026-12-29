@@ -10,7 +10,7 @@ Object.assign(Engine.prototype, {
       G.key = key; g.flat(G.f, vw, vh); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const q = g.use('geo');
       g.set(q, { uVP: M.mul(cam.P(), cam.V), uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: this.floorAt(o), uCentre: b.centre, uSeed: 0 }); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, flat.idx.length, gl.UNSIGNED_INT, 0);
     }
-    const q = g.use('ground'), draw = (pass, a, z) => { g.flat(T.out, vw, vh); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(a, z); g.set(q, { uG: G ? G.t : null, uGrid: gridNumbers(o, this.floorAt(o)[0], b.radius), uDrop: drop, uRes: [vw, vh], uLens: [cam.hw, cam.hh, cam.ox, cam.oy], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uPass: pass }); g.tri(); gl.disable(gl.BLEND); };
+    const q = g.use('ground'), draw = (pass, a, z) => { g.flat(T.out, vw, vh); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(a, z); g.set(q, { uG: G ? G.t : null, uGrid: gridNumbers(o, this.floorAt(o)[0], b.radius, true), uDrop: drop, uRes: [vw, vh], uLens: [cam.hw, cam.hh, cam.ox, cam.oy], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uPass: pass }); g.tri(); gl.disable(gl.BLEND); };
     if (drop[3]) draw(0, gl.ONE_MINUS_DST_ALPHA, gl.ONE); if (o.grid) draw(1, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 });

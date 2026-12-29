@@ -137,7 +137,7 @@ void main(){
  if(uFx.z>0.&&g.w>0.&&!base){ vec4 l=texture(uG,vUv-vec2(e.x,0)),r=texture(uG,vUv+vec2(e.x,0)),d=texture(uG,vUv-vec2(0,e.y)),u=texture(uG,vUv+vec2(0,e.y)); float k=(r.x-l.x)+(u.y-d.y),far=max(max(abs(l.w-g.w),abs(r.w-g.w)),max(abs(d.w-g.w),abs(u.w-g.w))); if(far<uRad*.02)c.rgb*=1.+clamp(k,-.5,.5)*uFx.z*(k<0.?.9:.5); }
  float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012)ed=1.; else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
  float had=c.a; vec4 bg=vec4(0.); if(uDrop[0].w>0.); else if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
- c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; }
+ c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; } else if(uGrid[7].z>0.&&had<1.)r+=grain(gl_FragCoord.xy)/255.*(1.-had);
  if(uGrid[0].w>0.){ float z; vec4 l=gridAt(vUv,uLens,uRes,uFlat,uCam,z); if(uView==4)l.rgb=pow(l.rgb,vec3(2.2)); if(!(g.w>0.&&z>0.&&z<=g.w*(base?1.02:1.)))l.a*=1.-had; float k=l.a+c.a*(1.-l.a); r=mix(r*c.a,l.rgb,l.a)/max(k,1e-5); c.a=k; }
  r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }

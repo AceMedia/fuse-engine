@@ -774,7 +774,7 @@ function treeFor(flat) { // in a worker where the page allows it, otherwise here
 // from its neighbours, so nothing breaks up at the horizon), and from that which lines are far enough apart to draw. Lines that come too close
 // together fade out as the next size up takes over, so there is always something there however far away the camera is.
 const GRID = `
-uniform vec4 uGrid[8]; // 0: height, cell, cells to a bigger one, how strong; 1: half size (0: no end), the least gap in dots, strength from below, smallest level; 2, 3: thin and bigger lines; 4, 5, 6: the x, y and z lines; 7: width in dots, where the horizon fades, spare, shadow floor
+uniform vec4 uGrid[8]; // 0: height, cell, cells to a bigger one, how strong; 1: half size (0: no end), the least gap in dots, strength from below, smallest level; 2, 3: thin and bigger lines; 4, 5, 6: the x, y and z lines; 7: width in dots, where the horizon fades, dither, shadow floor
 uniform vec4 uDrop[4]; // 0: top, kind (1 up the screen, 2 a sky); 1: bottom or ground; 2: horizon; 3: horizon below
 vec4 over(vec4 a,vec4 b){ float k=a.a+b.a*(1.-a.a); return vec4((a.rgb*a.a+b.rgb*b.a*(1.-a.a))/max(k,1e-5),k); }
 float rule(vec2 s,vec2 w,float c){ vec2 d=abs(fract(s/c-.5)-.5)*c/w,q=clamp(uGrid[7].x*.5+.5-d,0.,1.); return max(q.x,q.y); }
@@ -795,10 +795,10 @@ vec3 dropAt(vec2 uv,vec3 rd,vec2 px){ vec3 c; if(uDrop[0].w<1.5)c=mix(uDrop[1].r
 `;
 const GRID_OF = { height: null, step: null, big: 10, strength: 1, size: 0, gap: 5, below: .5, finer: true, colour: [.33, .33, .33, .5], bigColour: [.40, .40, .40, .6], x: [.75, .16, .18, .9], y: [.3, .6, .1, .9], z: [.15, .32, .75, .9], width: 1, horizon: .05 };
 const ink4 = (c, d) => c === false ? [0, 0, 0, 0] : Array.isArray(c) ? [c[0], c[1], c[2], c[3] ?? d[3]] : d;
-// options.grid as the shader takes it. floor: the height of the floor, r: the size of the model
-function gridNumbers(o, floor, r) {
+// options.grid as the shader takes it. floor: the height of the floor, r: the size of the model, soft: this is the live view
+function gridNumbers(o, floor, r, soft) {
   const off = !o.grid, q = { ...GRID_OF, ...(o.grid && typeof o.grid === 'object' ? o.grid : {}) }, d = GRID_OF, step = q.step > 0 ? q.step : Math.pow(10, Math.round(Math.log10(r * .35))), big = Math.max(2, Math.round(q.big || 10));
-  return [q.height ?? (o.floor ? floor + r * .001 : 0), step, big, off ? 0 : q.strength, q.size || 0, Math.max(2, q.gap), q.below, q.size > 0 || !q.finer ? 0 : -4, ...ink4(q.colour, d.colour), ...ink4(q.bigColour, d.bigColour), ...ink4(q.x, d.x), ...ink4(q.y, d.y), ...ink4(q.z, d.z), Math.max(1, q.width), Math.max(1e-4, q.horizon), 0, o.floor && o.floor.shadow ? 1 : 0];
+  return [q.height ?? (o.floor ? floor + r * .001 : 0), step, big, off ? 0 : q.strength, q.size || 0, Math.max(2, q.gap), q.below, q.size > 0 || !q.finer ? 0 : -4, ...ink4(q.colour, d.colour), ...ink4(q.bigColour, d.bigColour), ...ink4(q.x, d.x), ...ink4(q.y, d.y), ...ink4(q.z, d.z), Math.max(1, q.width), Math.max(1e-4, q.horizon), soft ? 1 : 0, o.floor && o.floor.shadow ? 1 : 0];
 }
 // options.backdrop: { top, bottom } up the screen, or with horizon (and horizonLow) a plain sky that turns with the camera. Screen colours, 0 to 1.
 // It is only for the live view. In Wireframe and Solid it takes the place of the world; in the others a world that can be seen comes first.
@@ -946,7 +946,7 @@ void main(){
  if(uFx.z>0.&&g.w>0.&&!base){ vec4 l=texture(uG,vUv-vec2(e.x,0)),r=texture(uG,vUv+vec2(e.x,0)),d=texture(uG,vUv-vec2(0,e.y)),u=texture(uG,vUv+vec2(0,e.y)); float k=(r.x-l.x)+(u.y-d.y),far=max(max(abs(l.w-g.w),abs(r.w-g.w)),max(abs(d.w-g.w),abs(u.w-g.w))); if(far<uRad*.02)c.rgb*=1.+clamp(k,-.5,.5)*uFx.z*(k<0.?.9:.5); }
  float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012)ed=1.; else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
  float had=c.a; vec4 bg=vec4(0.); if(uDrop[0].w>0.); else if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
- c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; }
+ c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; } else if(uGrid[7].z>0.&&had<1.)r+=grain(gl_FragCoord.xy)/255.*(1.-had);
  if(uGrid[0].w>0.){ float z; vec4 l=gridAt(vUv,uLens,uRes,uFlat,uCam,z); if(uView==4)l.rgb=pow(l.rgb,vec3(2.2)); if(!(g.w>0.&&z>0.&&z<=g.w*(base?1.02:1.)))l.a*=1.-had; float k=l.a+c.a*(1.-l.a); r=mix(r*c.a,l.rgb,l.a)/max(k,1e-5); c.a=k; }
  r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
@@ -1540,7 +1540,7 @@ class Engine {
       if (clear < N) { const list = flat.items.filter(t => t.clear).map(t => ({ t, d: V.dot(V.sub(V.mul(V.add(t.lo, t.hi), .5), cam.eye), cam.fwd) })).sort((a, b) => b.d - a.d); if (list.some(x => flat.materials[x.t.material].transmission > 0)) { const lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (!F.behind) F.behind = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR, lv); this.resolve(F); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.res); gl.bindTexture(gl.TEXTURE_2D, F.behind); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, F.draw); g.set(q, { uBehind: F.behind }); } blend(); gl.enable(gl.CULL_FACE); for (const { t } of list) { if (flat.materials[t.material].alphaMode === 'BLEND') { gl.depthMask(false); gl.cullFace(gl.FRONT); all(t.i, t.count); } else gl.depthMask(true); gl.cullFace(gl.BACK); all(t.i, t.count); } gl.disable(gl.CULL_FACE); gl.depthMask(true); }
     }
     this.drawn = tally; this.resolve(F); const motes = this.motesFor(s), dots = motes.length ? this.drawMotes(F, s, cam, VP, motes, !wire || o.grid) : null, grade = this.lookFor(s), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
-    const end = { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius), uDrop: dropNumbers(s), uFx: fx, uCrush: styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view) }; let glow = null;
+    const end = { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view) }; let glow = null;
     if (grade && grade.bloom > 0) { const G = F.glow = this.glowSet(w, h, F.glow), q = g.use('join2'); g.flat(G.from.f, G.from.w, G.from.h); g.set(q, { ...end, uP: dots, uFx: [0, 0, 0, 0], uCrush: [0, 0, 0, 0], uGrid: new Array(32).fill(0), uDrop: new Array(16).fill(0), uView: 4, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); glow = this.spread(G, G.from.t, [1, 1], grade, end.uExp); }
     const j = g.use(grade || dots ? 'join2' : 'join'); g.flat(styl || !i ? F.acc : F.one, w, h); g.set(j, end); if (grade || dots) g.set(j, { uP: dots, ...(grade ? this.gradeOf(grade, glow) : { uGrade: false, uGlowK: 0, uGlow: null }) }); g.tri();
     if (i && !styl) { g.flat(F.acc, w, h); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendColor(0, 0, 0, 1 / (i + 1)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); const c = g.use('copy'); g.set(c, { uC: F.oneT, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); }
@@ -1707,7 +1707,7 @@ Object.assign(Engine.prototype, {
       G.key = key; g.flat(G.f, vw, vh); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const q = g.use('geo');
       g.set(q, { uVP: M.mul(cam.P(), cam.V), uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: this.floorAt(o), uCentre: b.centre, uSeed: 0 }); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, flat.idx.length, gl.UNSIGNED_INT, 0);
     }
-    const q = g.use('ground'), draw = (pass, a, z) => { g.flat(T.out, vw, vh); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(a, z); g.set(q, { uG: G ? G.t : null, uGrid: gridNumbers(o, this.floorAt(o)[0], b.radius), uDrop: drop, uRes: [vw, vh], uLens: [cam.hw, cam.hh, cam.ox, cam.oy], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uPass: pass }); g.tri(); gl.disable(gl.BLEND); };
+    const q = g.use('ground'), draw = (pass, a, z) => { g.flat(T.out, vw, vh); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(a, z); g.set(q, { uG: G ? G.t : null, uGrid: gridNumbers(o, this.floorAt(o)[0], b.radius, true), uDrop: drop, uRes: [vw, vh], uLens: [cam.hw, cam.hh, cam.ox, cam.oy], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uPass: pass }); g.tri(); gl.disable(gl.BLEND); };
     if (drop[3]) draw(0, gl.ONE_MINUS_DST_ALPHA, gl.ONE); if (o.grid) draw(1, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 });

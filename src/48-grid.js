@@ -3,7 +3,7 @@
 // from its neighbours, so nothing breaks up at the horizon), and from that which lines are far enough apart to draw. Lines that come too close
 // together fade out as the next size up takes over, so there is always something there however far away the camera is.
 const GRID = `
-uniform vec4 uGrid[8]; // 0: height, cell, cells to a bigger one, how strong; 1: half size (0: no end), the least gap in dots, strength from below, smallest level; 2, 3: thin and bigger lines; 4, 5, 6: the x, y and z lines; 7: width in dots, where the horizon fades, spare, shadow floor
+uniform vec4 uGrid[8]; // 0: height, cell, cells to a bigger one, how strong; 1: half size (0: no end), the least gap in dots, strength from below, smallest level; 2, 3: thin and bigger lines; 4, 5, 6: the x, y and z lines; 7: width in dots, where the horizon fades, dither, shadow floor
 uniform vec4 uDrop[4]; // 0: top, kind (1 up the screen, 2 a sky); 1: bottom or ground; 2: horizon; 3: horizon below
 vec4 over(vec4 a,vec4 b){ float k=a.a+b.a*(1.-a.a); return vec4((a.rgb*a.a+b.rgb*b.a*(1.-a.a))/max(k,1e-5),k); }
 float rule(vec2 s,vec2 w,float c){ vec2 d=abs(fract(s/c-.5)-.5)*c/w,q=clamp(uGrid[7].x*.5+.5-d,0.,1.); return max(q.x,q.y); }
@@ -24,10 +24,10 @@ vec3 dropAt(vec2 uv,vec3 rd,vec2 px){ vec3 c; if(uDrop[0].w<1.5)c=mix(uDrop[1].r
 `;
 const GRID_OF = { height: null, step: null, big: 10, strength: 1, size: 0, gap: 5, below: .5, finer: true, colour: [.33, .33, .33, .5], bigColour: [.40, .40, .40, .6], x: [.75, .16, .18, .9], y: [.3, .6, .1, .9], z: [.15, .32, .75, .9], width: 1, horizon: .05 };
 const ink4 = (c, d) => c === false ? [0, 0, 0, 0] : Array.isArray(c) ? [c[0], c[1], c[2], c[3] ?? d[3]] : d;
-// options.grid as the shader takes it. floor: the height of the floor, r: the size of the model
-function gridNumbers(o, floor, r) {
+// options.grid as the shader takes it. floor: the height of the floor, r: the size of the model, soft: this is the live view
+function gridNumbers(o, floor, r, soft) {
   const off = !o.grid, q = { ...GRID_OF, ...(o.grid && typeof o.grid === 'object' ? o.grid : {}) }, d = GRID_OF, step = q.step > 0 ? q.step : Math.pow(10, Math.round(Math.log10(r * .35))), big = Math.max(2, Math.round(q.big || 10));
-  return [q.height ?? (o.floor ? floor + r * .001 : 0), step, big, off ? 0 : q.strength, q.size || 0, Math.max(2, q.gap), q.below, q.size > 0 || !q.finer ? 0 : -4, ...ink4(q.colour, d.colour), ...ink4(q.bigColour, d.bigColour), ...ink4(q.x, d.x), ...ink4(q.y, d.y), ...ink4(q.z, d.z), Math.max(1, q.width), Math.max(1e-4, q.horizon), 0, o.floor && o.floor.shadow ? 1 : 0];
+  return [q.height ?? (o.floor ? floor + r * .001 : 0), step, big, off ? 0 : q.strength, q.size || 0, Math.max(2, q.gap), q.below, q.size > 0 || !q.finer ? 0 : -4, ...ink4(q.colour, d.colour), ...ink4(q.bigColour, d.bigColour), ...ink4(q.x, d.x), ...ink4(q.y, d.y), ...ink4(q.z, d.z), Math.max(1, q.width), Math.max(1e-4, q.horizon), soft ? 1 : 0, o.floor && o.floor.shadow ? 1 : 0];
 }
 // options.backdrop: { top, bottom } up the screen, or with horizon (and horizonLow) a plain sky that turns with the camera. Screen colours, 0 to 1.
 // It is only for the live view. In Wireframe and Solid it takes the place of the world; in the others a world that can be seen comes first.

@@ -7,6 +7,7 @@ Not released yet
 * The live view can be drawn at another size with the renderScale option, and Fuse Upscale, a file of its own, makes a smaller one crisp. The view is whole again as soon as it stops moving.
 * One world through several displays, with engine.setDisplays. A layout says how big each display is, where it stands and how it is turned, and each becomes a window into the world in true perspective from where you sit. They can share a canvas, have a window each, and come and go while the world carries on.
 * A game can say what each display is for: a window into the world, or a dashboard, map or mirror of its own. The player chooses which display plays which, and what has no display is drawn another way.
+* A graphics card that goes away in the middle of a picture is no longer reported as a picture that is too big. The view waits for the card and carries on.
 * Many copies of a mesh in one draw. engine.setCopies gives a node a list of places and colours, updateCopies moves a few of them, and engine.setBatching(true) finds nodes that show the same mesh and draws them together. Picking says which copy was hit.
 * Simpler shapes for copies that are far away. engine.setFarShapes(true) makes one or two simpler versions of each copied mesh in the background and gives every copy the one that looks the same from where you are. setMeshFar sets the distances for one mesh, takes simpler meshes of your own, or leaves it alone.
 * append opens another file inside the scene you have, and batch makes many changes as one.

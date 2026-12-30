@@ -226,7 +226,7 @@ function create(physics, world, id, how = 'parkour') {
     // water
     const wet = set.swim.on ? waterAt(physics, world, b, foot, set.water) : null, depth = wet ? wet.surface - wet.floor : 0;
     s.water = wet ? smooth(clamp((depth - set.swim.deep) / Math.max(set.swim.blend, 1e-6), 0, 1)) : 0;
-    const float = s.water > .001 ? wet.floor + (wet.surface - set.swim.deep - wet.floor) * s.water : null, swimming = float !== null && b.v[1] <= 1e-6 && foot[1] <= float + .02;
+    const float = s.water > .001 ? wet.floor + (wet.surface - set.swim.deep - wet.floor) * s.water : null, swimming = float !== null && (b.v[1] <= 1e-6 || s.move === 'swim') && foot[1] <= float + .02;
     const planted = grounded || swimming;
 
     if (planted) { s.last = null; if (s.landed !== null) s.landed += dt; }

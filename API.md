@@ -67,7 +67,7 @@ A browser keeps only so many WebGL contexts alive on a page, and Chrome drops th
 pictures, an .obj with its .mtl), or a scene description. `options`: `format` (`'glb' | 'gltf' | 'obj' | 'stl' | 'rbxl'`, otherwise worked out),
 `name`, `files` (`{ 'name.bin': ArrayBuffer }`), `images` (`{ 0: { width, height, data } }`: 8-bit RGBA dots, top row first, used in place of that glTF image, which then needs no file), `frame` (true: aim the camera at it), `empty` (true: open a file even if it has no surfaces, such as one with only lamps; new in 0.10.0), `onProgress(text)`.
 The old model is freed first. Lights and cameras inside a glTF are returned in the facts and used unless you set your own.
-Facts: `{ name, format, triangles, vertices, meshes, nodes, materials, textures, animations: [{name, seconds}], lights, cameras, bounds: {min, max, centre, radius}, warnings: [] }`.
+Facts: `{ name, format, triangles, vertices, copies, batches, meshes, nodes, materials, textures, animations: [{name, seconds}], lights, cameras, bounds: {min, max, centre, radius}, warnings: [] }`.
 
 Roblox places and models (`.rbxl`, `.rbxlx`, `.rbxm`, `.rbxmx`) open the same way. Only shapes, places, colours and materials are read; scripts are
 stepped over and never run, and nothing is fetched from Roblox. Facts then carry `roblox: { shown, blocks, balls, cylinders, wedges, outlines, meshBoxes, hidden, scripts, pictures, terrain }`
@@ -291,7 +291,7 @@ Each `add` call gives back a number, which works wherever a number or a name doe
 - **`addTexture(image, { name }?)`** takes an image, a canvas, an ImageBitmap or `{ width, height, data }`. It is then the engine's own copy; paint on it with `updateTexture`.
 - **`addMesh({ name, positions, indices?, normals?, uvs?, colours?, joints?, weights?, material })`** adds a shape, which is not seen until a node shows it. `parts: [{ positions, ..., material }]` gives it several materials. To change its shape, use `updateMesh`.
 - **`useMaterial(mesh, material, part?)`** puts another material on a mesh. `null` is plain grey.
-- **`addNode({ name, parent, mesh, skin, translation, rotation, scale, matrix, visible, light, camera, index, holdout, shadowCatcher })`** puts something in the scene. All of it may be left out. Many nodes can show one mesh. `light` and `camera` are as in a glTF: `{ type: 'point' | 'spot' | 'directional', color, intensity, spot }`.
+- **`addNode({ name, parent, mesh, skin, translation, rotation, scale, matrix, visible, light, camera, index, holdout, shadowCatcher, copies })`** puts something in the scene. All of it may be left out. Many nodes can show one mesh. `light` and `camera` are as in a glTF: `{ type: 'point' | 'spot' | 'directional', color, intensity, spot }`.
 - **`setNode(target, changes)`** takes the same settings and changes only those given. `mesh: null`, `light: null` or `camera: null` takes one off.
 - **`setParent(target, parent, { keepPlace: true })`** hangs a node from another, or from nothing with `null`. It stays where it is in the world unless `keepPlace` is false.
 - **`removeNode(target)`** takes out a node and everything under it, with the labels that follow them. **`removeMesh(target)`** also takes the mesh off its nodes. **`removeMaterial(target)`** refuses while a mesh wears it.
@@ -300,6 +300,21 @@ Each `add` call gives back a number, which works wherever a number or a name doe
 - **`batch(() => { ... })`** makes many changes as one. Adding or removing something that is drawn lays out the whole scene's corners again, which takes about a millisecond for 40,000 corners on a Raspberry Pi 5, and then sends them. Inside a batch that is done once, at the end.
 
 For things that come and go all the time in a game, keep some nodes and use `setVisible` and `setTransform`, which send much less. `facts()` stays up to date, in the same object. A volume cannot be turned into an ordinary material, and morph targets can only come in with `load` or `append`.
+
+### Many copies in one draw: `setCopies` and `setBatching`
+New in 0.10.0. Trees, rocks, fence posts and crates. The mesh is on the card once, with a short list of places beside it, so thousands cost one draw, take little memory and are quick to move.
+
+    const tree = engine.addNode({ mesh: treeMesh });
+    engine.setCopies(tree, { matrices, tints });               // Float32Arrays: 16 numbers for each place, 3 or 4 for each colour
+    engine.updateCopies(tree, 40, { matrices: oneMatrix });    // move the one numbered 40, and leave the rest
+    engine.setBatching(true);                                  // and find copies among ordinary nodes by itself
+
+- **`setCopies(node, { matrices, tints? })`** draws the mesh of a node at every place in the list, in place of once. Places are as seen from the node, so all of them go where it goes, hide when it hides and are taken out with it. `matrices` is 16 numbers for each, or a list of matrices or of `{ translation, rotation, scale }`. `tints` are colours from 0 to 1 that the material's colour is multiplied by, 3 or 4 numbers for each. `null` in place of the list puts the node back. `addNode({ mesh, copies })`, `setNode(node, { copies })` and the `nodes` of a scene description take the same list.
+- **`updateCopies(node, first, { matrices?, tints? })`** changes some of them, from the one numbered `first` on. Only those near them in the list are sent, so a few can move every frame. To have more or fewer, give a new list with `setCopies`.
+- **`setBatching(true)`** draws separate nodes that show the same mesh, and so the same material, together. Nothing else changes: they are moved, hidden, picked and outlined as before. It is off until asked for, and stays as set when another model is opened. The engine leaves alone what would gain nothing (a few copies of a small shape) and takes the best 200 meshes.
+- **`pick()` and `ray()`** also say which copy was hit, as `copy`, for a node that has copies. `facts()` counts every copy in `triangles` and `vertices`, and has `copies` and `batches`. `engine.drawn` has `copies` and `draws`: how many copies the last picture drew, and in how many draws.
+
+Every mode, shadows, outlines and things behind the model work with copies. Copies out of view are left out, 64 at a time, and each patch of 64 lies close together. See-through copies (`BLEND` and glass) are drawn one at a time from the back, as their order shows, so they gain memory but not speed, and `setBatching` leaves them alone. **Rendered** lays every copy out as triangles before it traces them, so there it costs what separate meshes would, and stops at ten million triangles. Things that bend (skins and morphs) cannot be copied this way, fog and smoke are drawn once only, and a normal picture in object space is turned with the node and not with each copy.
 
 ### Materials that move: `moveTexture` and frames
 New in 0.10.0. Flowing water, belts, flickering signs. Each change is a few numbers for the graphics card, sent once a frame however many there were, and no picture is packed again.

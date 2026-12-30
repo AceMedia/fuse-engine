@@ -21,8 +21,8 @@ function tangentsFor(p) {
 
 const clearOf = q => q.alphaMode === 'BLEND' || q.transmission > 0;
 class Flat {
-  constructor(model) {
-    this.model = model; this.materials = model.materials.slice(); this.plain = -1; this.items = this.gather(); this.number(); if (!this.triangles && !model.empty) throw bad('There are no surfaces in this file to show.'); this.room();
+  constructor(model, together = false) {
+    this.model = model; this.together = together; this.materials = model.materials.slice(); this.plain = -1; this.items = this.gather(); this.number(); if (!this.triangles && !this.batches.length && !model.empty) throw bad('There are no surfaces in this file to show.'); this.room();
     for (const it of this.items) { this.join(it); this.dress(it); }
     this.know(); this.pose(null); this.pictures = model.pictures; model.materials = this.materials.slice();
   }
@@ -36,7 +36,7 @@ class Flat {
     model.nodes.forEach(n => n.seen = false); model.roots.forEach(visit); this.volumes = []; for (const q of mats) if (q.slot) q.slot = 0; for (const it of items) { const q = mats[it.material]; if (!q.volume) continue; if (!it.prim.faced) { it.prim.faced = true; outward(it.prim); } let k = this.volumes.findIndex(v => v.of === q); if (k < 0 && this.volumes.length < 31) k = this.volumes.push({ of: q, volume: q.volume, grid: q.grid, node: it.node }) - 1; q.slot = k + 1; } if (items.some(it => mats[it.material].volume && !mats[it.material].slot)) model.warnings.push('Only the first 31 volumes are drawn'); return items.sort((a, b) => a.clear - b.clear);
   }
   // where each object's corners and triangles go in the lists
-  number() { let nv = 0, ni = 0; for (const it of this.items) { it.v = nv; it.i = ni; nv += it.n = it.prim.pos.length / 3; ni += it.count = it.prim.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = this.items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0); this.vertices = nv; this.triangles = ni / 3; }
+  number() { this.group(); let nv = 0, ni = 0; for (const it of this.items) { it.v = nv; it.i = ni; nv += it.n = it.batch ? 0 : it.prim.pos.length / 3; ni += it.count = it.batch ? 0 : it.prim.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'This model is too big to open here: the limit is ten million triangles.'); this.solidCount = this.items.filter(i => !i.clear).reduce((s, i) => s + i.count, 0); this.vertices = nv; this.triangles = ni / 3; }
   room() { this.buf = new ArrayBuffer(this.vertices * STRIDE * 4); this.f = new Float32Array(this.buf); this.u = new Uint32Array(this.buf); this.idx = new Uint32Array(this.triangles * 3); }
   // which objects are cut-outs or shadow catchers, and which ones the animations can move
   know() {
@@ -45,9 +45,10 @@ class Flat {
     for (const it of items) { const s = model.nodes[it.node].skin; it.moves = moves(it.node) || s >= 0 && model.skins[s] && model.skins[s].joints.some(moves); }
   }
   // the corner numbers of one object; a hidden one keeps its room in the list, with every triangle shrunk to nothing, so no mode has to know about it
-  join(it) { const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
+  join(it) { if (it.batch) { this.layCopies(it); return; } const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
   // everything about an object's corners that does not move; only: a list of them, or all
   dress(it, only) {
+    if (it.batch) return; // its shape and its list of places have all that (75)
     const p = it.prim, { f, u } = this, n = only ? only.length : p.pos.length / 3; for (let q = 0; q < n; q++) { const k = only ? only[q] : q, o = (it.v + k) * STRIDE; if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; } if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; } let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; } u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object; }
   }
   // put every node where it belongs at one moment. Returns each node's own settings.
@@ -57,13 +58,14 @@ class Flat {
   }
   // then work out world places. Returns what changed, in corners. only: a set of objects, or whatever the animations can move
   pose(anim, time = 0, only) {
-    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { if (!all && it.byCard && this.canFold(it)) { this.fold(it); continue; } this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
+    const L = this.stand(anim, time), W = this.world, all = !this.posed; let from = Infinity, to = 0; for (const it of this.items) if (only ? only.has(it) : all || it.moves) { if (it.batch) { this.layCopies(it); continue; } if (!all && it.byCard && this.canFold(it)) { this.fold(it); continue; } this.place(it, W, L[it.node].w); from = Math.min(from, it.v); to = Math.max(to, it.v + it.prim.pos.length / 3); } this.posed = true; this.measure(); return { from, to };
   }
   measure() {
     if (!this.items.length) { this.bounds = { min: [-1, -1, -1], max: [1, 1, 1], centre: [0, 0, 0], radius: Math.sqrt(3) }; return; } // an empty scene still needs a size, for the lamps and the camera
-    const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
+    const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) if (!it.batch) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } for (const b of this.batches) b.reach(lo, hi); if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
   }
   place(it, W, weights, only) {
+    if (it.batch) return this.layCopies(it);
     const p = it.prim, n = p.pos.length / 3, { f, u } = this, sk = this.model.nodes[it.node].skin >= 0 && p.joints && p.weights ? this.model.skins[this.model.nodes[it.node].skin] : null, mw = p.targets.length ? weights || this.model.meshes[this.model.nodes[it.node].mesh].weights || [] : [], lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; let m = W[it.node], J = null;
     const own = sk && this.byNode(this.model.nodes[it.node]) ? m : null, flip = (!sk || !!own) && M.det3(m) < 0; it.skin = this.model.nodes[it.node].skin; if (!only) it.late = false; if (sk) { J = this.jointsOf(it); m = new Array(16).fill(0); } this.turnOver(it, flip);
     // normals go by the cofactors, so uneven scaling stays right

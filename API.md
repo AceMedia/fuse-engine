@@ -301,6 +301,19 @@ Each `add` call gives back a number, which works wherever a number or a name doe
 
 For things that come and go all the time in a game, keep some nodes and use `setVisible` and `setTransform`, which send much less. `facts()` stays up to date, in the same object. A volume cannot be turned into an ordinary material, and morph targets can only come in with `load` or `append`.
 
+### Drawing at another size: `renderScale` and Fuse Upscale
+New in 0.10.0. The live view can draw fewer dots than the canvas has, for a card that is slow, or more, for smoother edges. Only the 3D picture changes: marks, gizmos and outlines (`overlay`) are drawn over it at full size, and so is everything of the page's own.
+
+    engine.setOptions({ renderScale: 0.75 });                  // about half the dots while it moves, all of them when it stops
+    import FuseUpscale from 'fuse-engine/upscale';             // a file of its own, 2 KB compressed: only pages that want it load it
+    engine.setUpscaler(FuseUpscale.create({ sharpness: 0.5 }));
+
+- **`renderScale`** is 1 unless you change it, and then every picture is what it always was. From 0.25 to 1 it is the share of the width and of the height that is drawn, and from 1 to 2 the picture is drawn larger and made smaller. It works in Wireframe, Solid, Preview and Rendered. Stylised keeps its own rows, and so does a view with pixel art. `render()` and films have a size of their own and are not changed.
+- **`sharpStill`** (`true`): under 1, the size comes down only while the camera or the model keeps moving, and the view is whole again about a fifth of a second after it stops. A path traced picture is always whole unless an animation plays. `false` keeps the smaller size all the time, and then Rendered uses it too.
+- **`setUpscaler(u)`** says how a smaller picture is put on the canvas: with an upscaler it is enlarged along its edges and then made crisp, and with `null` it is stretched smoothly. It also takes over for `resolution` and `steady`, so `steady: true` with an upscaler goes smaller only when frames run long. An upscaler is `{ grow, crisp, sharpness }`, two pieces of GLSL and a number, if you want to write one.
+
+The upscaler is a filter of the one picture. It makes edges clean, but it cannot bring back what is thinner than a dot of the smaller picture, so thin wires and leaves far off can still shimmer as they move. It was written for this engine from published methods, under the same MIT licence.
+
 ### Many copies in one draw: `setCopies` and `setBatching`
 New in 0.10.0. Trees, rocks, fence posts and crates. The mesh is on the card once, with a short list of places beside it, so thousands cost one draw, take little memory and are quick to move.
 

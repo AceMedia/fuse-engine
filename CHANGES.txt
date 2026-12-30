@@ -4,6 +4,7 @@
 Not released yet
 
 * A scene can start empty and be built while it is open. engine.clear opens one with nothing in it. addNode, addMesh, addMaterial and addTexture put things in, setNode, setMaterial, useMaterial and setParent change them, and removeNode takes them out, all without loading a model again.
+* The live view can be drawn at another size with the renderScale option, and Fuse Upscale, a file of its own, makes a smaller one crisp. The view is whole again as soon as it stops moving.
 * Many copies of a mesh in one draw. engine.setCopies gives a node a list of places and colours, updateCopies moves a few of them, and engine.setBatching(true) finds nodes that show the same mesh and draws them together. Picking says which copy was hit.
 * append opens another file inside the scene you have, and batch makes many changes as one.
 * load can open a file with no surfaces, such as one with only lamps, if you ask with empty: true.

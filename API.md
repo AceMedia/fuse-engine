@@ -314,6 +314,53 @@ New in 0.10.0. The live view can draw fewer dots than the canvas has, for a card
 
 The upscaler is a filter of the one picture. It makes edges clean, but it cannot bring back what is thinner than a dot of the smaller picture, so thin wires and leaves far off can still shimmer as they move. It was written for this engine from published methods, under the same MIT licence.
 
+### Several displays: `FuseEngine.displays` and `engine.setDisplays`
+New in 0.10.0. One world seen through several displays of any size, wherever they stand on the desk. Each is a window into the world in true perspective from where the person sits, so a road that leaves one carries on in the next. `examples/displays.html` shows it in one window.
+
+    const layout = FuseEngine.displays.use({ eye: [0, 0, 0.62], displays: [
+      { id: 'main', role: 'windscreen', width: 0.598, height: 0.336, pixels: [2560, 1440], refresh: 144 },
+      { id: 'left', role: 'side window', centre: [-0.47, 0.05, 0.2], yaw: 52, width: 0.509, height: 0.286 } ] });
+    engine.setDisplays({ layout });                 // all of them in this canvas, side by side at one scale
+    engine.setDisplays({ layout, show: 'left' });   // or this canvas is the left display
+    engine.setCamera({ position, target });         // the camera is the eye. The displays set the angle of view, so fovY is not used
+
+**The room.** Metres: x to the right, y up, z towards the person. `eye` is where they look from (`[0, 0, 0.6]`). A display has an `id`, the `centre` of what lights up, its real `width` and `height` in metres (0.05 to 20), and three angles in degrees: `yaw` (turned to the right), `pitch` (leant back) and `roll` (clockwise as looked at), done in the order roll, pitch, yaw. `name`, `role`, `pixels: [across, down]`, `refresh` (hertz) and `measured` (true once somebody has checked its size) may be left out. `role` is a word of your own. `main` is the id of the main display, the first unless you say. Frames round the glass need nothing: leave the gap that is really there, and the world is hidden behind it as it is behind a window frame.
+
+| `FuseEngine.displays` | |
+| --- | --- |
+| `read(layout or JSON text)` | checks a layout, fills in what was left out and gives a plain object to save (`format: 'fuse-displays'`, `version: 1`). Throws in words when something is wrong. At most 16 displays |
+| `use(layout)` | a layout in use, below |
+| `size(inches, across?, down?)` | `[width, height]` in metres of a display that size from corner to corner. 16 by 9 unless you give its dots |
+| `camera(display, { eye, seat, camera, scale, part, near, far })` | the camera that sees through it, for `setCamera()` or `render()`, or `null` when the eye is not in front of it |
+| `where(display, eye, point)` | where a point of the room shows on it, `[across, down]` from 0 to 1, or `null` |
+| `pane(display)` | its `right`, `up` and `normal`, and `corners` from the top left, clockwise |
+| `arrange(layout, { width, height, gap })` | `[x, y, width, height]` for each id, from 0 to 1: all side by side at one scale |
+| `link(options)` | keeps windows to the same moment, below |
+
+**A layout in use** has `all`, `here`, `main`, `eye`, `get(id)`, `set(id, change)`, `setEye(point)`, `setMain(id)`, `add(display)`, `remove(id)` and `toJSON()`. When a display is unplugged call `away(id)`, and `back(id)` when it returns, or `present(ids)` with all that are there now, which gives back the ids it does not know. A display that has gone keeps its place and is still saved. The world goes on in those that are left, and the next one is `main` while the main one is away. `on(f)` and `engine.on('displays', f)` tell you `{ why, ids, here, main }`, where `why` is `away`, `back`, `moved`, `eye`, `main`, `added` or `removed`.
+
+**`engine.setDisplays({ layout, views, show, scale, steady })`**, or `null` for one plain view again. It gives back the layout in use.
+- `views` says where each display goes: `{ id: [x, y, width, height] }` as parts of the canvas from its top left. A view can also be `{ box, part, to, scale, rate }`. `part` is the piece of the display that is shown, for a window that does not fill it. `to` is another canvas to draw into, which can be in another window of the same page: one engine and one world, with nothing to keep in step. It is drawn on the way through the engine's own canvas, so it can have no more dots than that has. `scale` is a share of the dots, `rate` the most pictures a second.
+- `show: id` gives the whole canvas to one display.
+- `scale` is how many units of your world are a metre of the room, 1 unless you say. It counts only when the eye moves: with a still eye the picture is the same at any scale.
+- `engine.setEye(point)` moves the eye for head tracking and leaves the displays where they are in the world. `null` puts it back.
+- `engine.displayCamera(id)` is the camera of one display, ready for `render()`. `engine.displayAt(x, y)` says which display is under a point of the canvas and where on it. `pick`, `project`, `unproject` and `inView` work through the displays, though not in canvases given with `to`.
+- `progress` has `displays: [{ id, samples, size, seen }]`. `seen` is false for a display the eye is behind, which is left empty.
+
+**Different speeds.** All the displays of one canvas are put up in the same frame. A display whose `refresh` is lower than the main one's is drawn no more often than that. With `steady` (on unless you say `false`) the displays other than the main one drop to three quarters and then half of their dots when frames run long, and at last are drawn every other frame. That last step is the only one that can be seen at a join: something quick is a frame behind there. It does not step back by itself; call `setDisplays` again. The live view draws Rendered as Preview here, and `render()` with `displayCamera()` gives finished pictures in every mode. Bloom and vignette are worked out for each display by itself.
+
+**A window for each display.** When each window has its own engine, one window leads and sends its state:
+
+    const link = FuseEngine.displays.link({ channel: 'my-game', lead: true });   // lead: false in the other windows
+    link.send({ camera: { position, target }, car: { x, z } });                  // the leader, every frame
+    const now = link.read(); if (now) draw(now.state);                           // every window, the leader too
+
+- `read()` gives the state for one moment, `delay` milliseconds ago (40), as `{ state, at, behind }`. Numbers between two states are worked out, in lists and objects too; give `mix(a, b, f)` for your own way, for turns above all. When nothing newer has come the last state is held, and `behind` says how old it is.
+- The clocks of the windows are compared by asking the leader the time. `clockError` is the most they can be out by, half of the quickest round trip, in milliseconds.
+- **How far apart they can be.** The states are for the same moment to within `clockError`. Browsers cannot make monitors light up together, so a picture can also be up to one frame of each display older than its neighbour's: about 17 ms at 60 hertz and 7 ms at 144. A window that is late with its own drawing adds that.
+- `on('lost')` comes when the leader closes or is not heard for `lostAfter` (1000), and `on('found')` when it is back. `say(data)` sends a word to the leader, such as a key pressed in another window, which hears it with `on('message')`. `time()` is the leader's clock. `close()` ends it.
+- `channel` is a name, for windows of one browser and one site, or anything with `postMessage` and `message` events.
+
 ### Many copies in one draw: `setCopies` and `setBatching`
 New in 0.10.0. Trees, rocks, fence posts and crates. The mesh is on the card once, with a short list of places beside it, so thousands cost one draw, take little memory and are quick to move.
 

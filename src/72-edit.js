@@ -138,13 +138,22 @@ const EDIT = {
     const c = this.canvas, W = c.width || 1, H = c.height || 1, cell = this.cellNow(), w = Math.ceil(W / cell), h = Math.ceil(H / cell), o = this.options; return { cam: this.view(this.camera, w, h, this.flat && o.floor && this.mode !== 'wireframe' ? this.floorAt(o)[0] : null), kx: W / cell / w, ky: H / cell / h, w: c.clientWidth || W, h: c.clientHeight || H };
   },
   unproject(x, y) {
+    if (this.panels) { const u = this.panelUnder(x, y); return u && this.asPanel(u.p, () => this.unprojectIn(u.x, u.y)); } return this.unprojectIn(x, y);
+  },
+  unprojectIn(x, y) {
     const { cam, kx, ky, w, h } = this.sight(), a = 2 * x / w * kx - 1, b = 2 * (1 - y / h) * ky - 1, m = cam.m, X = cam.ox + a * cam.hw, Y = cam.oy + b * cam.hh, off = k => m[k] * X + m[4 + k] * Y; if (cam.flat) { const n = cam.near; return { origin: [0, 1, 2].map(k => cam.eye[k] + off(k) + cam.fwd[k] * n), direction: V.norm(cam.fwd) }; } return { origin: [...cam.eye], direction: V.norm([0, 1, 2].map(k => off(k) + cam.fwd[k])) };
   },
   project(point) {
+    if (this.panels) { let far = null; for (const p of this.readyPanels()) { if (!p.see || p.view.to) continue; const q = this.asPanel(p, () => this.projectIn(point)), b = p.view.box, c = this.canvas, r = { ...q, x: q.x + b[0] * (c.clientWidth || c.width), y: q.y + b[1] * (c.clientHeight || c.height), display: p.id }; if (q.seen) return r; far ||= r; } return far; } return this.projectIn(point);
+  },
+  projectIn(point) {
     const { cam, kx, ky, w, h } = this.sight(), v = M.point(cam.V, numbers(point, 'point', 3, 1)), z = -v[2], s = cam.flat ? 1 : z || 1e-12, a = (v[0] / s - cam.ox) / cam.hw, b = (v[1] / s - cam.oy) / cam.hh, x = (a + 1) / 2 / kx * w, y = (1 - (b + 1) / 2 / ky) * h; return { x, y, distance: z, seen: (cam.flat || z > 0) && x >= 0 && y >= 0 && x <= w && y <= h };
   },
   pick(x, y) {
-    if (this.dead || !this.flat) return null; if (!this.busy) this.arrange(); const { cam } = this.sight(), { origin: O, direction: D } = this.unproject(x, y), k = V.dot(D, cam.fwd); return this.ray(O, D, { near: cam.flat ? 0 : cam.near / k, far: this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30 });
+    if (this.dead || !this.flat) return null; if (!this.busy) this.arrange(); if (this.panels) { const u = this.panelUnder(x, y); return u && this.asPanel(u.p, () => this.pickAt(u.x, u.y)); } return this.pickAt(x, y);
+  },
+  pickAt(x, y) {
+    const { cam } = this.sight(), { origin: O, direction: D } = this.unprojectIn(x, y), k = V.dot(D, cam.fwd); return this.ray(O, D, { near: cam.flat ? 0 : cam.near / k, far: this.camera.far ? (this.camera.far - (cam.flat ? cam.near : 0)) / k : 1e30 });
   },
   // The first thing on a line from a point, as pick() gives it. direction need not be of length 1: distances are in lengths of it. skip(node): what it goes through
   ray(O, D, { near: t0 = 0, far: inf = 1e30, skip } = {}) {

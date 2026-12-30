@@ -379,6 +379,25 @@ New in 0.10.0. One world seen through several displays of any size, wherever the
 - `on('lost')` comes when the leader closes or is not heard for `lostAfter` (1000), and `on('found')` when it is back. `say(data)` sends a word to the leader, such as a key pressed in another window, which hears it with `on('message')`. `time()` is the leader's clock. `close()` ends it.
 - `channel` is a name, for windows of one browser and one site, or anything with `postMessage` and `message` events.
 
+### Fuse Kit: setting displays up
+`dist/fuse-kit.js` (`FuseKit`, or `fuse-engine/kit`) is a file of its own with parts of a page that games and tools share. `examples/roles.html` uses all of it.
+
+    const edit = FuseKit.editor({ host: element, roles, game: 'my-game', onChange: layout => {} });
+    const play = FuseKit.stage({ engine, layout, roles, game: 'my-game', paint: { dash(context, width, height) {} } });
+    button.onclick = () => play.start();            // from a press, or the browser opens nothing
+    engine.onTick = () => { play.frame(); };        // paints the surfaces the page draws
+
+| `FuseKit` | |
+| --- | --- |
+| `editor({ host, lib, layout, roles, game, keep, page, onChange })` | the screens in a room to look round, with handles to move, turn and resize them, snapping to edges, angles and the floor, number fields, the diagonal in inches, what each is for, undo, and the grid. `lib` is `FuseEngine` when it is not a global. It gives back `layout`, `chosen`, `mode`, `find()`, `check()`, `undo()` and `close()`. The page's `--fuse-accent`, `--fuse-on-accent`, `--fuse-surface`, `--fuse-raised`, `--fuse-text`, `--fuse-quiet`, `--fuse-line` and `--fuse-font` set its look |
+| `stage({ engine, layout, roles, cameras, game, paint, page, title, fill, onChange })` | a window for each display but the main one, all drawn by one engine. `start()` finds the monitors and opens what one press allows; `waiting` says how many are left, and `openNext()` or the button in each window opens the next. `onChange` hears `opened`, `closed` and `away`, with `mainGone` when it is time to pause. `pageOf(id)` is an element over the picture of a display, for a surface made of ordinary page parts. `page` is an empty page of your site, for sites whose rules do not allow a blank one. `close()` when done |
+| `monitors.find()` | the monitors, where the browser can list them (Chrome and Edge on a computer, after asking), or the one the page is on. `monitors.ask()` opens a small window to drag on to a monitor instead. `monitors.layout(list)` makes a first layout and `join(layout, list)` adds the new ones to one that was set |
+| `store.read()`, `store.save(layout)` | the layout on this device, under one key for every page of a site |
+| `grid.paint(context, display, layout, width, height)` | the grid cast from the eye on to one screen: 10 cm squares on the main one, lines that run straight on into the others, and a bank card at true size |
+| `gizmo` | the room and handles by themselves, for other things: `lens`, `orbit`, `pan`, `zoom`, `viewOf`, `see`, `handles`, `grab`, `take`, `pull`, `under`, `paint` |
+
+No browser says how big a monitor really is, so sizes start as guesses and `measured` is `false` until the person gives one.
+
 ### Many copies in one draw: `setCopies` and `setBatching`
 New in 0.10.0. Trees, rocks, fence posts and crates. The mesh is on the card once, with a short list of places beside it, so thousands cost one draw, take little memory and are quick to move.
 

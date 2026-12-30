@@ -80,6 +80,18 @@
    "sha256": "b1eea9048f4f18482a42bdfb5721cf3cafb69ddc7f0f6e6cca1cf2470d7225b4"
   },
   {
+   "name": "fuse-kit.js",
+   "bytes": 62892,
+   "integrity": "sha384-dkRGkehl/EtXhXOlNkRU1njw6lW3aIzFFjymTnnaBopVNjUpW3w01xDfopl0I+5E",
+   "sha256": "a97b14ad7ed30f650070c4c275dd31a830f4e3967714700af945c975357fa26f"
+  },
+  {
+   "name": "fuse-kit.mjs",
+   "bytes": 62747,
+   "integrity": "sha384-ivM5n1YEtrZ4n2+YUrgYprJykHlpM6fRo2JmHq8RnLgUCCAn0tEMw7pPTdChOTeI",
+   "sha256": "ef7f972d019f7e3d79a7ba0d1df766bd1c55ab2a8ef1110c36a961cc3468575f"
+  },
+  {
    "name": "embed.html",
    "bytes": 871782,
    "integrity": "sha384-9nYgKHQZ+/R38fExOcdMKICwi9CDU73dFcNfnyQFD75rhjfHrSo3r3JsTuQ1NX3H",

@@ -169,6 +169,8 @@ Long files are streamed, so a three minute song takes a few megabytes of memory 
 
 `dist/fuse-space.js` puts sound in a space: front and behind on headphones, walls that muffle, rooms that ring, and cars that drop in pitch as they go by. 7 KB compressed. See [API.md](API.md#sound-in-a-space-fusespace-in-distfuse-spacejs).
 
+**Fuse Kit.** `dist/fuse-kit.js` has parts of a page that games and tools share: an editor where people lay out their monitors in 3D, and a window for each of them while a game runs. See [API.md](API.md).
+
     const space = FuseSpace.create({ sound, engine }); space.zone('cave', { node: 'Cave', seconds: 3 });
 
 It pans from left to right. It does not tell in front from behind, or muffle a sound through a wall by itself.
@@ -224,7 +226,7 @@ No figures were taken on a phone.
 `node test/scene2d.mjs` checks sprites, layers, maps of tiles, the flat camera and flat physics without a browser. `platformer` plays a level and checks every dot of it, `mixed` puts sprites among models in every mode, `flatfx` checks flashes, dissolves, packed frames and particles between layers, `flattext` checks fonts, `flatrows` walks behind a tree from a Tiled map, `flatlight` checks lamps and shadows and prints what they cost, `lowres` checks that every dot stays square, `flatgames` plays the three examples below, and `manysprites` prints what up to 20,000 cost.
 
 Three small games show flat things at work: `examples/flat-platformer.html`, `examples/flat-rooms.html` (seen from above, with a dark cave) and `examples/flat-in-3d.html` (flat people in a solid street). Their pictures are painted in code, and the engine does all the drawing, moving and following.
-`node test/roles.mjs` checks what each display is for.
+`node test/roles.mjs` and `node test/kit.mjs` check what each display is for and the shared parts of a page; `kit` works them in a browser.
 
 `node test/displays.mjs` checks the view through each display, layouts, and windows kept to the same moment, without a browser. `displays` compares three displays with one wide picture and opens `examples/displays.html`, one road through three displays.
 `node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser. `node test/synth.mjs` checks the synth and opens thousands of damaged MIDI files. `node test/music.mjs` checks when each beat, change and layer of Fuse Music falls, and `node test/space.mjs` checks distance, walls, rooms and pitch in Fuse Space. `node test/sound-browser.mjs chromium firefox` measures real sound in real browsers: clicks, loops, levels, streaming and which kinds of file open. Add `memory=FILE` to see what a long file costs. It uses the browsers that are there and never fetches one.

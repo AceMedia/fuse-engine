@@ -56,7 +56,7 @@ async function loadGltf(data, opt) {
   });
   // meshes
   let skipped = 0;
-  out.meshes = G('meshes').map((m, i) => ({ name: m.name || `Mesh ${i + 1}`, weights: m.weights || null, prims: m.primitives.map(p => {
+  out.meshes = G('meshes').map((m, i) => ({ name: m.name || `Mesh ${i + 1}`, weights: m.weights || null, far: farRead(m.extras && m.extras.fuse), prims: m.primitives.map(p => {
     const mode = p.mode ?? 4, A = p.attributes, get = k => A[k] != null ? acc(A[k]) : null; if (mode < 4 || A.POSITION == null) { skipped++; return null; } if (p.extensions && p.extensions.KHR_draco_mesh_compression && G('accessors')[A.POSITION].bufferView == null) throw new FuseError('unsupported', DRACO);
     const pos = get('POSITION'), n = pos.length / 3; let idx = p.indices != null ? Uint32Array.from(acc(p.indices, false)) : Uint32Array.from({ length: n }, (_, k) => k);
     if (mode > 4) { const o = []; for (let k = 2; k < idx.length; k++) if (mode === 5) k & 1 ? o.push(idx[k - 1], idx[k - 2], idx[k]) : o.push(idx[k - 2], idx[k - 1], idx[k]); else o.push(idx[0], idx[k - 1], idx[k]); idx = Uint32Array.from(o); } else if (idx.length % 3) idx = idx.slice(0, idx.length - idx.length % 3);
@@ -169,12 +169,13 @@ function weld(P, idx) {
   const pos = new Float32Array(first.length * 3); first.forEach((v, i) => { pos[i * 3] = P[v]; pos[i * 3 + 1] = P[v + 1]; pos[i * 3 + 2] = P[v + 2]; }); return { pos, idx: out };
 }
 // one material, and the corners of one mesh, as a scene description gives them
+const farRead = q => { try { return q && 'far' in q ? farFrom(q.far) : null; } catch { return null; } }; // from a file, where a mistake is no reason not to open it
 const materialFrom = (m, name) => { const o = { ...MATERIAL(), name, ...m, tex: m.tex || {} }; o.colour = [...o.colour]; if (o.colour.length < 4) o.colour.push(1); const v = volumeOf(m.volume); return v ? { ...volumeMaterial(v, o.name), index: o.index } : o; };
 function cornersFrom(m) { const n = m.positions.length / 3, c = m.colours; let col = null; if (c) { const w = c.length / n; col = new Float32Array(n * 4).fill(1); for (let i = 0; i < n; i++) for (let j = 0; j < w; j++) col[i * 4 + j] = c[i * w + j]; } return { pos: Float32Array.from(m.positions), nrm: m.normals && Float32Array.from(m.normals), uv: m.uvs && Float32Array.from(m.uvs), col, idx: m.indices ? Uint32Array.from(m.indices) : Uint32Array.from({ length: n }, (_, k) => k) }; }
 function loadScene(s, opt) {
   s = { ...s, meshes: s.meshes || [] };
   const mats = (s.materials || []).map((m, i) => materialFrom(m, `Material ${i + 1}`));
-  const o = simple(opt.name || s.name || 'scene', 'scene', s.meshes.map(m => ({ name: m.name, ...cornersFrom(m), material: m.material ?? 0, matrix: m.matrix, holdout: m.holdout, shadowCatcher: m.shadowCatcher })), mats); o.empty = !s.meshes.length && !(s.volumes && s.volumes.length);
+  const o = simple(opt.name || s.name || 'scene', 'scene', s.meshes.map(m => ({ name: m.name, ...cornersFrom(m), material: m.material ?? 0, matrix: m.matrix, holdout: m.holdout, shadowCatcher: m.shadowCatcher })), mats); s.meshes.forEach((m, i) => { if ('far' in m) o.meshes[i].far = farFrom(m.far); }); o.empty = !s.meshes.length && !(s.volumes && s.volumes.length);
   for (const q of s.volumes || []) { const i = o.nodes.push({ name: q.name || 'Smoke', children: [], parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], m: null, mesh: -1, skin: -1, w: null, light: null, camera: null }) - 1; o.roots.push(i); addGrid(o, i, q, q.data, q.emissionData); }
   o.view = s.view || null; o.detail = s.detail || 0; o.pictures = s.pictures || []; o.animations = s.animations || []; if (s.nodes) { o.nodes = s.nodes.map((n, i) => ({ name: `Node ${i + 1}`, children: [], parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], m: null, mesh: -1, skin: -1, w: null, light: null, camera: null, ...n })); for (const n of o.nodes) if (n.copies) n.copies = copiesFrom(n.copies); o.nodes.forEach((n, i) => n.children.forEach(c => o.nodes[c].parent = i)); o.roots = o.nodes.map((n, i) => i).filter(i => o.nodes[i].parent < 0); } return o;
 }

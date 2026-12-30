@@ -376,6 +376,23 @@ New in 0.10.0. Trees, rocks, fence posts and crates. The mesh is on the card onc
 
 Every mode, shadows, outlines and things behind the model work with copies. Copies out of view are left out, 64 at a time, and each patch of 64 lies close together. See-through copies (`BLEND` and glass) are drawn one at a time from the back, as their order shows, so they gain memory but not speed, and `setBatching` leaves them alone. **Rendered** lays every copy out as triangles before it traces them, so there it costs what separate meshes would, and stops at ten million triangles. Things that bend (skins and morphs) cannot be copied this way, fog and smoke are drawn once only, and a normal picture in object space is turned with the node and not with each copy.
 
+### Simpler shapes for far copies: `setFarShapes` and `setMeshFar`
+New in 0.10.0, and off until asked for. A tree that is forty dots high does not need six thousand triangles. With this on, the live view draws the copies that are far off with fewer.
+
+    engine.setBatching(true);
+    engine.setFarShapes(true);                                   // every copied mesh that is worth it, by itself
+    engine.setMeshFar('Oak', { distances: [40, 120] });          // or say where each version begins
+    engine.setMeshFar('Oak', { distances: [40], meshes: [low] }); // with a mesh of your own
+    engine.setMeshFar('Statue', false);                          // never for this one
+
+- **`setFarShapes(on)`** takes `true`, `false` for none at all, or `null`, as it is to begin with, for only the meshes that `setMeshFar` gave some. In place of `true` it takes `{ pixels, least, tint }`. `pixels` (1.5) is how many dots of the screen a simpler shape may be out by before it is used, so a zoom, a big screen and a big copy are all allowed for. `least` (200) is how many triangles a mesh must have. `tint: true` colours the copies by what they wear: as they are for the mesh itself, green for the simpler one and pink for the simplest. It stays as set when another model is opened.
+- **`setMeshFar(mesh, how)`** is for one mesh. `null` does as `setFarShapes` says, `false` is never, `{ distances }` is one or two distances in the units of the scene, and `{ distances, meshes }` also gives your own simpler meshes, the finer first, with the same number of parts. A mesh in `addMesh` or a scene description can say it as `far`, and one in a glTF as `extras.fuse.far`.
+- **`farShapes()`** says what there is: `{ on, waiting, ms, bytes, meshes: [{ name, copies, triangles, out }] }`. `out` is how far each version is from the mesh at its worst corner. `engine.drawn.far` is how many copies of the last picture wore each.
+
+The simpler meshes are made in a worker, one at a time, and until they are ready the mesh is drawn whole. They keep about 30% and 8% of the triangles. Corners stay where they were or go, so pictures, colours and materials stay as made. Edges of a sheet and seams in a picture are kept, and a crown of loose leaves is thinned while those that stay grow, so it covers as much. They are remembered by what is in the mesh, so opening the same scene again does not make them again. While a mesh is being shaped it is drawn whole.
+
+A copy goes a little past the line before it changes, both ways, so nothing flickers there. Copies are sorted within their patch of 64, which costs a fraction of a millisecond for thousands. Shadows use a simpler shape only where the shadow map could not show the difference. Finished pictures (`render`), Rendered, `pick`, `ray` and `facts` always go by the mesh itself, and copies of see-through materials, things that bend, and single nodes are always drawn whole. There is no flat picture of a mesh for the very far distance.
+
 ### Materials that move: `moveTexture` and frames
 New in 0.10.0. Flowing water, belts, flickering signs. Each change is a few numbers for the graphics card, sent once a frame however many there were, and no picture is packed again.
 

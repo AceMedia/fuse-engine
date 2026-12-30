@@ -109,7 +109,7 @@ Object.assign(Engine.prototype, {
   // One frame: every display that is due is drawn, and then all of them are put up together, so no display shows a newer world than another without being asked to
   async stepPanels(s, now) {
     const P = this.panels, { g } = this, a = this.anim, o = this.options; if (s.mode === 'rendered') s.mode = 'preview'; if (!g.all(this.drawsWith(s.mode, s)) || !g.mayDraw()) return true;
-    const list = this.readyPanels(), styl = ![null, 'cel'].includes(styleFor(s.mode, o)), most = styl ? 1 : 24, share = this.scaleNow(now, a.playing, false) * o.resolution, step = P.steady ? P.pace.step : 0, main = list.find(p => p.main), t0 = performance.now(), look = s.mode + JSON.stringify([styleFor(s.mode, o)]); if (P.look !== look) { P.look = look; this.n = 0; }
+    const list = this.readyPanels(); this.farPanels(list); const styl = ![null, 'cel'].includes(styleFor(s.mode, o)), most = styl ? 1 : 24, share = this.scaleNow(now, a.playing, false) * o.resolution, step = P.steady ? P.pace.step : 0, main = list.find(p => p.main), t0 = performance.now(), look = s.mode + JSON.stringify([styleFor(s.mode, o)]); if (P.look !== look) { P.look = look; this.n = 0; }
     if (this.n === 0) for (const p of list) p.n = 0; let drew = 0, waits = false, sum = null; P.frames++; const fresh = this.n === 0;
     list.forEach((p, i) => {
       if (!p.see || p.n >= most) return; const slow = p.view.rate || (!p.main && p.d.refresh && main && main.d.refresh > p.d.refresh ? p.d.refresh : 0), rest = p.drawn && p.n === 0 && (slow && now - p.last < 1000 / slow - 2 || !p.main && step === 3 && (P.frames + i) % 2 === 1); if (rest) { waits = true; return; }

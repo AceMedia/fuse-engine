@@ -347,6 +347,24 @@ New in 0.10.0. One world seen through several displays of any size, wherever the
 - `engine.displayCamera(id)` is the camera of one display, ready for `render()`. `engine.displayAt(x, y)` says which display is under a point of the canvas and where on it. `pick`, `project`, `unproject` and `inView` work through the displays, though not in canvases given with `to`.
 - `progress` has `displays: [{ id, samples, size, seen }]`. `seen` is false for a display the eye is behind, which is left empty.
 
+**What each display is for.** A game says what it can use, and the player says which display plays which. Without `roles` every display is a window into the world.
+
+    const roles = [
+      { id: 'windscreen', name: 'Windscreen', required: true },
+      { id: 'lower', name: 'Lower windscreen', side: 'below' },
+      { id: 'dash', name: 'Dashboard', kind: 'surface', surface: 'dashboard', side: 'below', without: 'world' },
+      { id: 'mirror', kind: 'surface', surface: 'mirror', side: 'above', look: { yaw: 180, fov: 30 }, without: 'inset' } ];
+    layout.choose('my-game', 'under', 'dash');      // the player's choice, saved with the layout
+    engine.setDisplays({ layout, roles, game: 'my-game' });
+
+- `kind` is `window`, the world in true perspective from the eye, or `surface`, something of its own. `surface` is `dashboard`, `map`, `hud`, `mirror` or `screen`; a mirror is turned over from left to right.
+- `look: { yaw, pitch, fov, offset }` gives a surface a camera, turned and set off from the game's own, in degrees and in units of your world. `setDisplays({ cameras: { mirror: camera } })` gives it one that stands in the world instead, or a function `(gameCamera) => camera`; call `engine.redraw()` when only that one has moved. A surface with neither is left empty for the page to draw: `engine.displayBox(role)` says where it is.
+- `side` (`left`, `right`, `above` or `below`) is where such a display would stand, and is how roles are given out before the player has chosen. `required` ones always have a display: the main one, if nothing else plays them.
+- `without` says what to do when no display plays it. `hide` drops it, `inset` draws it in a corner of the main picture (or in `box: [x, y, width, height]`, from 0 to 1), `over` tells you to lay it over the main picture and `world` that it is in the world itself, as with a dashboard that is modelled in the car.
+- `engine.displayCast()` gives `{ main, displays: { id: role }, roles: { id: { on, how } } }`. `FuseEngine.displays.cast(roles, layout, choice)` works it out without an engine, `roles(list)` checks a list and `look(camera, look)` gives the camera of a surface.
+- When only one display is a window, it keeps the camera you set, angle of view and all. `always: true` gives it true perspective too.
+- A layout in use has `choice(game)`, `choose(game, id, role)` (`''` for nothing, `null` to leave it to the game) and `replace(layout)`. The `away` event has `mainGone`, which is when to pause: another display is the main one from then on.
+
 **Different speeds.** All the displays of one canvas are put up in the same frame. A display whose `refresh` is lower than the main one's is drawn no more often than that. With `steady` (on unless you say `false`) the displays other than the main one drop to three quarters and then half of their dots when frames run long, and at last are drawn every other frame. That last step is the only one that can be seen at a join: something quick is a frame behind there. It does not step back by itself; call `setDisplays` again. The live view draws Rendered as Preview here, and `render()` with `displayCamera()` gives finished pictures in every mode. Bloom and vignette are worked out for each display by itself.
 
 **A window for each display.** When each window has its own engine, one window leads and sends its state:

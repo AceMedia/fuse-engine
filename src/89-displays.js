@@ -13,11 +13,13 @@ function readDisplay(d) {
   if (px && !(Array.isArray(px) && px.length === 2 && px.every(n => Number.isInteger(n) && n > 0 && n <= 65536))) throw unsure(at + 'pixels must be two whole numbers, across and down.');
   return { id: d.id, name: wordOr(d.name, at + 'name', d.id), role: wordOr(d.role, at + 'role', ''), centre: place3(d.centre, at + 'centre', [0, 0, 0]), yaw: inTurn(amount(d.yaw, at + 'yaw', -3600, 3600, 0)), pitch: inTurn(amount(d.pitch, at + 'pitch', -3600, 3600, 0)), roll: inTurn(amount(d.roll, at + 'roll', -3600, 3600, 0)), width: amount(d.width, at + 'width', ...PANE), height: amount(d.height, at + 'height', ...PANE), pixels: px && [...px], refresh: d.refresh == null ? null : amount(d.refresh, at + 'refresh', 1, 1000), measured: d.measured === true };
 }
+// { game: { display: role } }: what the player chose for each game. A display that is gone, or a role the game no longer has, does no harm
+function readChoices(g) { if (g == null) return {}; if (!plainObject(g) || Object.keys(g).length > 500) throw unsure('games must be a list of choices by game.'); const out = {}; for (const [k, c] of Object.entries(g)) { if (!plainObject(c) || k.length > 200 || k === '__proto__') throw unsure('games must be a list of choices by game.'); out[k] = {}; for (const [d, r] of Object.entries(c).slice(0, 64)) if (d.length <= 200 && d !== '__proto__' && typeof r === 'string' && r.length <= 60) out[k][d] = r; } return out; }
 function readLayout(source) {
   let l = source; if (typeof l === 'string') try { l = JSON.parse(l); } catch { throw unsure('That is not a display layout: it is not JSON.'); }
   if (!plainObject(l) || !Array.isArray(l.displays)) throw unsure('A display layout has a list called displays.'); if (l.format != null && l.format !== DISPLAYS) throw unsure('That is not a display layout.'); if (l.version != null && l.version !== 1) throw unsure('That display layout was saved by a newer version.');
   if (!l.displays.length || l.displays.length > MOST_DISPLAYS) throw unsure(`A layout has from 1 to ${MOST_DISPLAYS} displays.`); const displays = l.displays.map(readDisplay), ids = new Set(displays.map(d => d.id)); if (ids.size !== displays.length) throw unsure('Two displays have the same id.');
-  if (l.main != null && !ids.has(l.main)) throw unsure('main must be the id of one of the displays.'); return { format: DISPLAYS, version: 1, eye: place3(l.eye, 'eye', [0, 0, .6]), main: l.main ?? displays[0].id, displays };
+  if (l.main != null && !ids.has(l.main)) throw unsure('main must be the id of one of the displays.'); return { format: DISPLAYS, version: 1, eye: place3(l.eye, 'eye', [0, 0, .6]), main: l.main ?? displays[0].id, displays, games: readChoices(l.games) };
 }
 // Which way a display's picture runs, and which way it faces: rolled first, then leant back, then turned
 function paneOf(d) {
@@ -56,7 +58,7 @@ function arrangeFlat(layout, { width = 16, height = 9, gap = .012 } = {}) {
 // A display that has gone keeps its place for when it comes back, and is still in what is saved.
 function layoutInUse(source) {
   let layout = readLayout(source); const gone = new Set, ears = new Set, here = () => layout.displays.filter(d => !gone.has(d.id)), known = id => { const d = layout.displays.find(q => q.id === id); if (!d) throw unsure(`There is no display called ${id}.`); return d; };
-  const tell = (why, ids) => { const list = here(), e = { why, ids, here: list.map(d => d.id), main: L.main }; for (const f of [...ears]) try { f(e); } catch (x) { console.error(x); } };
+  let was = null; const tell = (why, ids) => { const list = here(), e = { why, ids, here: list.map(d => d.id), main: L.main, mainGone: why === 'away' && ids.includes(was) }; was = L.main; for (const f of [...ears]) try { f(e); } catch (x) { console.error(x); } };
   const L = {
     get all() { return layout.displays.map(d => ({ ...d, centre: [...d.centre], here: !gone.has(d.id) })); }, get here() { return here().map(d => ({ ...d, centre: [...d.centre] })); }, get eye() { return [...layout.eye]; },
     get main() { const list = here(); return list.some(d => d.id === layout.main) ? layout.main : list.length ? list[0].id : null; }, // the one that takes over when the main display has gone
@@ -65,10 +67,12 @@ function layoutInUse(source) {
     setEye(eye) { layout = { ...layout, eye: place3(eye, 'eye') }; tell('eye', []); }, setMain(id) { known(id); layout = { ...layout, main: id }; tell('main', [id]); },
     add(d) { layout = readLayout({ ...layout, displays: [...layout.displays, d] }); tell('added', [d.id]); }, remove(id) { known(id); const displays = layout.displays.filter(d => d.id !== id); layout = readLayout({ ...layout, displays, main: layout.main === id ? null : layout.main }); gone.delete(id); tell('removed', [id]); },
     away(id) { known(id); if (gone.has(id)) return; gone.add(id); tell('away', [id]); }, back(id) { known(id); if (gone.delete(id)) tell('back', [id]); },
+    choice: game => ({ ...(Object.hasOwn(layout.games, String(game)) ? layout.games[game] : {}) }), choose(game, id, role) { known(id); const was = L.choice(game); if (role == null) delete was[id]; else was[id] = String(role); layout = readLayout({ ...layout, games: { ...layout.games, [String(game)]: was } }); tell('role', [id]); }, // role: '' for nothing, null to leave it to the game
+    replace(next) { layout = readLayout(next); for (const id of [...gone]) if (!layout.displays.some(d => d.id === id)) gone.delete(id); tell('moved', layout.displays.map(d => d.id)); },
     // the ids that are plugged in now; ids that the layout does not know are given back, for the page to ask about
     present(ids) { const have = new Set(ids), out = [], back = []; for (const d of layout.displays) if (have.has(d.id)) { if (gone.delete(d.id)) back.push(d.id); have.delete(d.id); } else if (!gone.has(d.id)) { gone.add(d.id); out.push(d.id); } if (out.length) tell('away', out); if (back.length) tell('back', back); return [...have]; },
     on(f) { ears.add(f); return () => ears.delete(f); }, toJSON: () => readLayout(layout)
-  }; return L;
+  }; was = L.main; return L;
 }
 
 // ---- the live view through several displays
@@ -82,25 +86,25 @@ Object.assign(Engine.prototype, {
         if (!layout.get(id)) throw unsure(`There is no display called ${id}.`); const v = Array.isArray(v0) ? { box: v0 } : v0 || {}, four = (b, what) => { if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || !(b[2] > 0 && b[3] > 0)) throw unsure(`${what} must be [x, y, width, height].`); return [...b]; };
         if (v.to && !v.to.getContext) throw unsure('to must be a canvas.'); views[id] = { box: four(v.box || [0, 0, 1, 1], 'box'), part: v.part ? four(v.part, 'part') : null, to: v.to || null, scale: amount(v.scale, 'scale', .1, 2, 1), rate: v.rate == null ? null : amount(v.rate, 'rate', 1, 1000) };
       }
-      P = { layout, views: set.views || set.show ? views : null, scale, eye: null, list: new Map, frames: 0, steady: set.steady !== false, pace: ladder(), blind: [] }; P.off = layout.on(e => { this.touch(); this.emit('displays', e); });
+      P = { layout, views: set.views || set.show ? views : null, scale, eye: null, list: new Map, frames: 0, steady: set.steady !== false, pace: ladder(), blind: [], roles: set.roles ? readRoles(set.roles) : null, game: set.game ?? '', cameras: plainObject(set.cameras) ? set.cameras : {}, always: set.always === true, single: false, cast: null }; P.off = layout.on(e => { P.cast = null; this.touch(); this.emit('displays', e); });
     }
     if (old) { old.off(); for (const p of old.list.values()) this.dropPanel(p); } this.panels = P; this.shown = null; this.key = null; this.touch(); return P && P.layout;
   },
   // Where the eye is now, for head tracking: the displays stay where they are in the world and the view through them shifts. null puts it back to the layout's own.
   setEye(eye) { if (!this.panels) throw unsure('Call setDisplays() first.'); this.panels.eye = eye ? place3(eye, 'eye') : null; this.moved = performance.now(); this.touch(); },
   // the camera that sees through one display now, ready for render()
-  displayCamera(id) { const P = this.panels, d = P && P.layout.get(id); if (!d) throw unsure(`There is no display called ${id}.`); const v = P.views && P.views[id], seat = P.layout.eye; return throughPane(d, { eye: P.eye || seat, seat, camera: this.camera, scale: P.scale, part: v && v.part, near: this.camera.near, far: this.camera.far }); },
+  displayCamera(id) { const P = this.panels; if (P && P.roles) { const v = this.panelViews().find(q => q.id === id); if (v && v.eyes) return v.eyes(this.camera); if (v && P.single) return { ...this.camera }; } const d = P && P.layout.get(id); if (!d) throw unsure(`There is no display called ${id}.`); const v = P.views && P.views[id], seat = P.layout.eye; return throughPane(d, { eye: P.eye || seat, seat, camera: this.camera, scale: P.scale, part: v && v.part, near: this.camera.near, far: this.camera.far }); },
   // which display is under a point of the canvas (CSS pixels from its top left), and where on that display, from 0 to 1
-  displayAt(x, y) { const P = this.panels, c = this.canvas; if (!P) return null; const X = x / (c.clientWidth || c.width || 1), Y = y / (c.clientHeight || c.height || 1); for (const { id, view } of this.panelViews().reverse()) { const b = view.box; if (view.to || X < b[0] || Y < b[1] || X > b[0] + b[2] || Y > b[1] + b[3]) continue; const k = view.part || [0, 0, 1, 1]; return { id, x: k[0] + (X - b[0]) / b[2] * k[2], y: k[1] + (Y - b[1]) / b[3] * k[3] }; } return null; },
-  panelViews() { const P = this.panels, here = P.layout.here; const boxes = P.views ? null : arrangeFlat({ displays: P.layout.all, main: P.layout.toJSON().main }, { width: this.canvas.width || 1, height: this.canvas.height || 1 }); return here.filter(d => !P.views || P.views[d.id]).map(d => ({ id: d.id, d, view: P.views ? P.views[d.id] : { box: boxes[d.id], scale: 1 } })); },
+  displayAt(x, y) { const P = this.panels, c = this.canvas; if (!P) return null; const X = x / (c.clientWidth || c.width || 1), Y = y / (c.clientHeight || c.height || 1); for (const { id, view, flip } of this.panelViews().reverse()) { const b = view.box; if (view.to || flip || X < b[0] || Y < b[1] || X > b[0] + b[2] || Y > b[1] + b[3]) continue; const k = view.part || [0, 0, 1, 1]; return { id, x: k[0] + (X - b[0]) / b[2] * k[2], y: k[1] + (Y - b[1]) / b[3] * k[3] }; } return null; },
+  panelViews(all) { const P = this.panels, here = P.layout.here; const boxes = P.views ? null : arrangeFlat({ displays: P.layout.all, main: P.layout.toJSON().main }, { width: this.canvas.width || 1, height: this.canvas.height || 1 }); const list = here.filter(d => !P.views || P.views[d.id]).map(d => ({ id: d.id, d, view: P.views ? P.views[d.id] : { box: boxes[d.id], scale: 1 } })); return P.roles ? this.castViews(list, all) : list; },
   dropPanel(p) { if (p.g !== this.g) return; const o = p.own, L = o.live || {}; this.dropFrame(L.F); this.dropFrame(L.spare); this.dropLayer(o.layer); this.dropLayer(o.small); if (o.big && o.big.g === this.g) this.g.free(o.big.t, o.big.f); },
   // Do something as though this display were the whole canvas. Nothing in it may wait, as the page must never find the engine like this.
-  asPanel(p, fn) { const keep = {}, { g } = this; for (const k of PANEL_KEEPS) { keep[k] = this[k]; this[k] = p.own[k]; } g.at = p.at; try { return fn(); } finally { g.at = null; for (const k of PANEL_KEEPS) { p.own[k] = this[k]; this[k] = keep[k]; } } },
+  asPanel(p, fn) { const keep = {}, { g } = this; for (const k of PANEL_KEEPS) { keep[k] = this[k]; this[k] = p.own[k]; } g.at = p.at; g.flip = p.flip; try { return fn(); } finally { g.at = null; g.flip = false; for (const k of PANEL_KEEPS) { p.own[k] = this[k]; this[k] = keep[k]; } } },
   // The panels as they stand this frame: made, resized and given their cameras
   readyPanels() {
     const P = this.panels, { g, canvas: c } = this, W = c.width, H = c.height, dot = c.clientWidth ? W / c.clientWidth : 1, now = new Set, list = []; P.blind = [];
-    for (const { id, d, view } of this.panelViews()) {
-      now.add(id); const cam = this.displayCamera(id); let p = P.list.get(id); if (!p || p.g !== g) P.list.set(id, p = { id, g, n: 0, last: -1e9, drawn: false, own: {} }); p.d = d; p.view = view; p.main = id === P.layout.main; p.see = !!cam; if (!cam) { P.blind.push(id); p.n = 0; p.drawn = false; }
+    for (const { id, d, view, eyes, flip } of this.panelViews()) {
+      now.add(id); const cam = eyes ? eyes(this.camera) : this.panels.single ? { ...this.camera } : this.displayCamera(id); let p = P.list.get(id); if (!p || p.g !== g) P.list.set(id, p = { id, g, n: 0, last: -1e9, drawn: false, own: {} }); p.d = d; p.view = view; p.flip = !!flip; p.main = id === P.layout.main; p.see = !!cam; if (!cam) { P.blind.push(id); p.n = 0; p.drawn = false; }
       const b = view.box, to = view.to, x = to ? 0 : Math.round(b[0] * W), y = to ? 0 : Math.round(b[1] * H), w = Math.max(1, to ? Math.min(W, to.width) : Math.round((b[0] + b[2]) * W) - x), h = Math.max(1, to ? Math.min(H, to.height) : Math.round((b[1] + b[3]) * H) - y); p.at = [x, H - y - h, w, h]; const k = to && to.clientWidth ? w / to.clientWidth : dot;
       p.own.canvas = { width: w, height: h, clientWidth: w / k, clientHeight: h / k }; if (cam) p.own.camera = cam; list.push(p);
     }

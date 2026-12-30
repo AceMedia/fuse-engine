@@ -144,7 +144,7 @@ const EDIT = {
     const { cam, kx, ky, w, h } = this.sight(), a = 2 * x / w * kx - 1, b = 2 * (1 - y / h) * ky - 1, m = cam.m, X = cam.ox + a * cam.hw, Y = cam.oy + b * cam.hh, off = k => m[k] * X + m[4 + k] * Y; if (cam.flat) { const n = cam.near; return { origin: [0, 1, 2].map(k => cam.eye[k] + off(k) + cam.fwd[k] * n), direction: V.norm(cam.fwd) }; } return { origin: [...cam.eye], direction: V.norm([0, 1, 2].map(k => off(k) + cam.fwd[k])) };
   },
   project(point) {
-    if (this.panels) { let far = null; for (const p of this.readyPanels()) { if (!p.see || p.view.to) continue; const q = this.asPanel(p, () => this.projectIn(point)), b = p.view.box, c = this.canvas, r = { ...q, x: q.x + b[0] * (c.clientWidth || c.width), y: q.y + b[1] * (c.clientHeight || c.height), display: p.id }; if (q.seen) return r; far ||= r; } return far; } return this.projectIn(point);
+    if (this.panels) { let far = null; for (const p of this.readyPanels()) { if (!p.see || p.flip || p.view.to) continue; const q = this.asPanel(p, () => this.projectIn(point)), b = p.view.box, c = this.canvas, r = { ...q, x: q.x + b[0] * (c.clientWidth || c.width), y: q.y + b[1] * (c.clientHeight || c.height), display: p.id }; if (q.seen) return r; far ||= r; } return far; } return this.projectIn(point);
   },
   projectIn(point) {
     const { cam, kx, ky, w, h } = this.sight(), v = M.point(cam.V, numbers(point, 'point', 3, 1)), z = -v[2], s = cam.flat ? 1 : z || 1e-12, a = (v[0] / s - cam.ox) / cam.hw, b = (v[1] / s - cam.oy) / cam.hh, x = (a + 1) / 2 / kx * w, y = (1 - (b + 1) / 2 / ky) * h; return { x, y, distance: z, seen: (cam.flat || z > 0) && x >= 0 && y >= 0 && x <= w && y <= h };

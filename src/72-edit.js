@@ -133,7 +133,7 @@ const EDIT = {
 
   // ---- between the page and the scene. x and y are CSS pixels from the canvas's top left corner.
   // screen dots to each dot of the picture: more than one in Stylised, and where a flat camera draws at the art's own size
-  cellNow(mode = this.mode) { const c = this.scene2d ? this.scene2d.cell : 1; return c > 1 ? c : mode === 'stylised' ? Math.max(1, Math.round((this.canvas.height || 1) / this.options.stylised.rows)) : 1; },
+  cellNow(mode = this.mode) { const c = this.scene2d ? this.scene2d.cell : 1; return c > 1 ? c : cellOf(styleFor(mode, this.options), this.options, this.canvas.width || 1, this.canvas.height || 1); },
   sight() { // the camera as the live view last had it, and how much of its picture the canvas shows: Stylised is drawn in big dots, and the last row may be cut
     const c = this.canvas, W = c.width || 1, H = c.height || 1, cell = this.cellNow(), w = Math.ceil(W / cell), h = Math.ceil(H / cell), o = this.options; return { cam: this.view(this.camera, w, h, this.flat && o.floor && this.mode !== 'wireframe' ? this.floorAt(o)[0] : null), kx: W / cell / w, ky: H / cell / h, w: c.clientWidth || W, h: c.clientHeight || H };
   },

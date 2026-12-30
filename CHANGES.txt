@@ -27,6 +27,7 @@ Not released yet
 * Sound now stops while the page is hidden. background: true keeps it going.
 * Particles, with engine.particles: fire, smoke, sparks, dust, rain and snow, or your own. They come from a place or follow a node, fade where they meet the model, and are in finished pictures. The same seed and time always give the same picture.
 * Bloom and colour, with engine.setLook: bloom, contrast, saturation, warmth, tint and dark corners, beside the exposure and tone curve there were. It works in all five styles. It is all off until you ask, and then pictures are exactly as they were.
+* Three more ways to draw Stylised: cel shaded, with bands of light and ink of an even width, a four-shade handheld, and an early 3D console with wobbling corners and bent pictures. Each has its own settings, and the look there was is exactly as it was.
 * setPose moves every bone of a character in one call, and the graphics card does the bending. addSkin, and joints and weights in addMesh, give bones to meshes you make yourself.
 * setTransforms places many nodes as one change. For 500 boxes it took 2 ms, where setTransform for each took 50 ms.
 * Flat games. engine.scene2d shows sprites cut from sheets, with moving pictures, flips, tints, turning points and panels that stretch without spoiling their corners. They share the world with models, so flat and solid mix as you like: strictly by layer and order, or hidden by what is in front.

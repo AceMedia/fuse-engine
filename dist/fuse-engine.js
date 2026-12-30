@@ -3751,7 +3751,7 @@ Object.assign(Engine.prototype, {
 // Each copy wears the simplest one that is less than a dot and a half from the truth, or the one its distance asks for. The list of places stays as it is: inside each cell of 64 the near ones are put first,
 // then the next, so a level is a run of the list. A cell that lies wholly in one level costs one comparison, and only cells whose order changes are sent to the card again.
 // Only the live view does this. Finished pictures, Rendered, picking and everything measured go by the mesh itself.
-const FAR = { pixels: 1.5, least: 200, tint: false }, FAR_WORTH = 20000, FAR_GOALS = [.3, .08], SLACK = .08; // triangles a batch must have to be worth it, how much of a mesh each version keeps, and how far past the line a copy goes before it changes
+const FAR = { pixels: 1.5, least: 200, total: 0, tint: false }, FAR_WORTH = 20000, FAR_GOALS = [.3, .08], SLACK = .08; // triangles a batch must have to be worth it, how much of a mesh each version keeps, and how far past the line a copy goes before it changes
 const FAR_TINTS = [[1.6, 4, .3], [4.5, .5, 4]];
 const farSeen = new Map; let farHeld = 0; // simpler meshes by what they were made from, as a scene that is opened again has the same ones
 function farKey(p) { let h = p.idx.length; for (const a of [p.pos, p.nrm, p.uv, p.uv1, p.col, p.idx]) { if (!a) { h = Math.imul(h ^ 7, 0x5bd1e995); continue; } const w = new Uint32Array(a.buffer, a.byteOffset, a.length); for (let i = 0; i < w.length; i++) { h = Math.imul(h ^ w[i], 0x01000193); h ^= h >>> 15; } } return `${h >>> 0} ${p.pos.length} ${p.idx.length} ${boxOf(p).lo.concat(boxOf(p).hi)}`; }
@@ -3797,16 +3797,18 @@ Object.assign(Batch.prototype, {
 const addRun = (r, at, n) => { const e = r.length; if (e && r[e - 2] + r[e - 1] === at) r[e - 1] += n; else r.push(at, n); };
 
 Object.assign(Engine.prototype, {
-  // true: simpler shapes for far copies of every mesh that is worth it. false: for none. null, as it is to begin with: only for meshes that were given some. { pixels, least, tint }: true, and how
+  // true: simpler shapes for far copies of every mesh that is worth it. false: for none. null, as it is to begin with: only for meshes that were given some. { pixels, least, total, tint }: true, and how
   setFarShapes(on) {
-    let o = on == null ? null : !!on; if (on && typeof on === 'object') { o = { ...FAR, ...on }; if (!(o.pixels > 0 && isFinite(o.pixels))) throw unsure('pixels is how many dots of the screen a far shape may be out by, above 0.'); if (!(o.least >= 0)) throw unsure('least is a number of triangles.'); } else if (o) o = { ...FAR }; this.farSet = o; this.shadowKey = null; if (this.flat) for (const b of this.flat.batches) b.sorted = ''; this.touch();
+    let o = on == null ? null : !!on; if (on && typeof on === 'object') { o = { ...FAR, ...on }; if (!(o.pixels > 0 && isFinite(o.pixels))) throw unsure('pixels is how many dots of the screen a far shape may be out by, above 0.'); if (!(o.least >= 0)) throw unsure('least is a number of triangles.'); if (!(o.total >= 0)) throw unsure('total is a number of triangles, over all the copies.'); } else if (o) o = { ...FAR }; this.farSet = o; this.shadowKey = null; if (this.flat) for (const b of this.flat.batches) b.sorted = ''; this.touch();
   },
   // the same for one mesh. null: as setFarShapes() says, false: never, { distances }: how far off, in the units of the scene, each simpler version begins, { distances, meshes }: with meshes of your own
   setMeshFar(target, how) { const flat = this.opened(), i = findIn(flat.model.meshes, target, 'mesh'), o = farFrom(how, flat); this.edit(() => { flat.model.meshes[i].far = o; this.shadowKey = null; this.touch(); }); },
   // what there is just now: { on, meshes: [{ name, triangles: [as made, simpler, simplest], out: how far each is from the mesh }], waiting, ms: the time it took, bytes }
   farShapes() { const out = { on: !!this.farSet, meshes: [], waiting: (this.farLine || []).length + (this.farBusy ? 1 : 0), ms: this.farMs || 0, bytes: 0 }; if (this.flat) for (const b of this.flat.batches) { const F = b.far; if (!F) continue; out.meshes.push({ name: this.flat.model.meshes[this.flat.model.nodes[b.items[0].node].mesh].name, copies: b.n, triangles: [b.prim, ...F.prims].map(p => p.idx.length / 3), out: F.errors.slice() }); for (const p of F.prims) out.bytes += p.pos.length / 3 * STRIDE * 4 + p.idx.byteLength; } return out; },
+  // the triangles in all the copies of the meshes that have enough of them
+  farHeavy() { let n = 0; for (const b of this.flat.batches) { const T = b.prim.idx.length / 3; if (!b.clear && T >= this.farSet.least) n += T * b.n; } return n; },
   // what this batch asks for, or null
-  farWanted(b) { const set = this.farSet, m = this.flat.model.meshes[this.flat.model.nodes[b.items[0].node].mesh], how = m && m.far; if (set === false || how === false || !how && !set || b.clear) return null; const T = b.prim.idx.length / 3; return how || (T >= set.least && T * b.n >= FAR_WORTH ? 'auto' : null); },
+  farWanted(b) { const set = this.farSet, m = this.flat.model.meshes[this.flat.model.nodes[b.items[0].node].mesh], how = m && m.far; if (set === false || how === false || !how && !set || b.clear) return null; const T = b.prim.idx.length / 3; return how || (T >= set.least && T * b.n >= FAR_WORTH && (!set.total || this.farHeavy() >= set.total) ? 'auto' : null); },
   // give every batch the simpler shapes that are ready, and begin on those that are not
   farReady() {
     const { flat } = this, meshes = flat.model.meshes; for (const b of flat.batches) {

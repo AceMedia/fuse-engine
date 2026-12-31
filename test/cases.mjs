@@ -976,3 +976,65 @@ export async function terrainPatches({ page, ok }) {
   ok('the second terrain patch changed the picture', result.changed > 100, result);
   ok('the edited surface matches a fresh one', !result.different && !result.errors.length && !result.gl.some(Boolean), result);
 }
+
+export async function atmosphere({ page, ok, save }) {
+  const r = await page.evaluate(async () => {
+    const { create } = await import('/dist/fuse-terrain.mjs');
+    const e = await FuseEngine.create({ warm: false });
+    const errors = [];
+    e.on('error', x => errors.push(String(x)));
+    const camera = { position: [0, 50, 295], target: [0, 0, 0], fovY: .88 };
+    const draw = () => e.render({ width: 640, height: 420, camera, mode: 'preview', samples: 1, floor: false });
+    const diff = (a, b) => a.data.filter((v, i) => v !== b.data[i]).length;
+    try {
+      const shape = { round: true, radius: 100 };
+      const world = create({ seed: 4, sea: .5, relief: .08 }, shape);
+      const meshes = [world.build({ detail: 64 }), world.water({ detail: 64 })].filter(Boolean)
+        .map(({ positions, normals, colours, indices }) => ({ positions, normals, colours, indices, material: 0 }));
+      await e.load({ materials: [{ colour: [1, 1, 1, 1], metallic: 0, roughness: .9 }], meshes }, { frame: false });
+      const base = await draw(), layer = { ...shape, node: 0, seed: 4 };
+      e.setAtmospheres([layer]);
+      const haze = await draw();
+      e.setAtmospheres([{ ...layer, clouds: .52 }]);
+      const clouds = await draw(), picture = await url(e, clouds);
+      e.setAtmosphereTime(5);
+      const moved = await draw();
+      e.setAtmospheres([]);
+      const restored = diff(base, await draw());
+      e.setVisible(0, false);
+      const hidden = await draw();
+      e.setAtmospheres([layer]);
+      const hiddenDiff = diff(hidden, await draw());
+      e.setVisible(0, true);
+      camera.position = [0, 107, 0]; camera.target = [0, 115, 60];
+      const inside = await draw();
+      e.setAtmospheres([]);
+      const insideDiff = diff(inside, await draw());
+      camera.position = [0, 50, 295]; camera.target = [0, 0, 0];
+      const panel = { positions: new Float32Array([-22,-22,160, 22,-22,160, 22,52,160, -22,52,160]),
+        indices: new Uint32Array([0,1,2,0,2,3]), material: 0 };
+      await e.load({ materials: [{ colour: [1, 0, 0, 1] }], meshes: [...meshes, panel] }, { frame: false });
+      const dry = await draw();
+      e.setAtmospheres([{ ...layer, clouds: 1 }]);
+      const wet = await draw();
+      const front = a => a.data.filter((_, i) => Math.abs((i >> 2) % 640 - 320) < 30 && Math.abs(Math.floor(i / 2560) - 210) < 30);
+      const foreground = front(dry), other = front(wet);
+      const covered = foreground.every((v, i) => v === other[i]) && diff(dry, wet) > 1000;
+      const planes = [];
+      for (const sign of [1, -1]) {
+        camera.position = [0, sign * 180, 120];
+        e.setAtmospheres([]);
+        const clear = await draw();
+        e.setAtmospheres([{ node: 0, round: false, half: [150, 150], up: [1, sign], clouds: .8 }]);
+        planes.push(diff(clear, await draw()));
+      }
+      return { hiddenDiff, insideDiff, covered, planes, haze: diff(base, haze), cloud: diff(haze, clouds), drift: diff(clouds, moved),
+        restored, picture, errors, gl: e.gl.getError(), card: e.g.card };
+    } finally { e.dispose(); }
+  });
+  save('air.png', r.picture); delete r.picture;
+  ok('haze and moving clouds change the picture', Math.min(r.haze, r.cloud, r.drift) > 1000, r);
+  ok('hidden worlds leave no haze and the sky shows from within', !r.hiddenDiff && r.insideDiff > 1000);
+  ok('foreground stays clear and both plane directions draw', r.covered && Math.min(...r.planes) > 1000);
+  ok('turning both off restores every byte', !r.restored && !r.errors.length && !r.gl);
+}

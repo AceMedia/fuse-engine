@@ -399,6 +399,14 @@ New in 0.10.0. One world seen through several displays of any size, wherever the
 
 No browser says how big a monitor really is, so sizes start as guesses and `measured` is `false` until the person gives one.
 
+### Haze and moving clouds
+
+After loading a scene, call `engine.setAtmospheres([{ node: 0, radius: 100, haze: .7, clouds: .5, seed: 4 }])` to surround a round world. The list replaces all previous layers. Pass an empty list to clear it. Each layer follows its node and shares its visibility. Use local coordinates for the centre (default origin) and radius. For a plane use `round: false, half: [100, 80], up: [1, 1]` instead of a radius. The half lengths follow the two axes after the up axis in cyclic order. The second number in up is the sign.
+
+Haze defaults to 1 and cloud cover to 0. Both run from 0 to 1. The optional top is the thickness as a fraction of the radius or longer half length, greater than zero and at most 1 (default .16). A seed repeats the cloud pattern. Set the clock with `engine.setAtmosphereTime(seconds)` before drawing a frame. Replacing the layers resets it to zero.
+
+The effect uses surface depth in raster views except Wireframe. It is absent from path tracing, picking and mesh exports. Each layer adds a screen pass. The first active sun sets the light direction, with a daylight direction when there is none. Clouds cast no shadows.
+
 ### Many copies in one draw: `setCopies` and `setBatching`
 New in 0.10.0. Trees, rocks, fence posts and crates. The mesh is on the card once, with a short list of places beside it, so thousands cost one draw, take little memory and are quick to move.
 

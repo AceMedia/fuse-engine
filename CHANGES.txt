@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I added optional haze and moving clouds to round and flat worlds.
+
 * I fixed selection and wireframe drawing for copies with one simpler shape at a distance.
 
 * I added seeded positions for trees, grass and rocks. A separate worker can prepare the copies while the camera moves.

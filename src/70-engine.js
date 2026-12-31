@@ -41,7 +41,7 @@ class Engine {
   drawsWith(mode, s) {
     const o = s.options, k = this.lookFor(s), st = STYLES[styleFor(mode, o)] || STYLES.pixel, glow = k && k.bloom > 0 && 'glow', dots = this.motesFor(s).length > 0, many = !!this.flat && this.flat.batches.length > 0, bend = this.flat && this.flat.waiting && this.flat.waiting.size && 'bend';
     if (mode === 'rendered') return ['spec', 'show', ...(s.live ? o.grid || dropNumbers(s)[3] ? ['geo', many && 'geoI', 'ground'] : [] : [o.denoise && 'clean0', o.denoise && 'clean', dots && 'mote', dots && 'shadow']), k && 'grade', glow, bend].filter(Boolean);
-    return [st.shade, st.join, 'copy', st.geo, 'shadow', 'spec', mode === 'wireframe' && 'line', ...(many ? [st.shade + 'I', st.geo + 'I', 'shadowI', mode === 'wireframe' && 'lineI'] : []), dots && 'mote', (glow || st.join === 'join' && (k || dots)) && 'join2', glow, bend].filter(Boolean);
+    return [mode !== 'wireframe' && this.flat?.air?.length && 'atmosphere', st.shade, st.join, 'copy', st.geo, 'shadow', 'spec', mode === 'wireframe' && 'line', ...(many ? [st.shade + 'I', st.geo + 'I', 'shadowI', mode === 'wireframe' && 'lineI'] : []), dots && 'mote', (glow || st.join === 'join' && (k || dots)) && 'join2', glow, bend].filter(Boolean);
   }
   // which parts of the path tracer a picture calls for
   needs(s) {
@@ -197,6 +197,7 @@ class Engine {
     }
     this.drawn = tally; this.resolve(F); const motes = this.motesFor(s), dots = motes.length ? this.drawMotes(F, s, cam, VP, motes, !wire || o.grid) : null, grade = this.lookFor(s), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : own ? own.fx : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
     const end = { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null;
+    if (!wire && flat.air?.length) this.drawAtmospheres(F, end, cam);
     if (grade && grade.bloom > 0) { const G = F.glow = this.glowSet(w, h, F.glow), q = g.use('join2'); g.flat(G.from.f, G.from.w, G.from.h); g.set(q, { ...end, uP: dots, uFx: [0, 0, 0, 0], uCrush: [0, 0, 0, 0], uGrid: new Array(32).fill(0), uDrop: new Array(16).fill(0), uView: 4, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); glow = this.spread(G, G.from.t, [1, 1], grade, end.uExp); }
     const j = g.use(own ? st.join : grade || dots ? 'join2' : 'join'); g.flat(styl || !i ? F.acc : F.one, w, h); g.set(j, end); if (own || grade || dots) g.set(j, { uP: dots, ...(grade ? this.gradeOf(grade, glow) : { uGrade: false, uGlowK: 0, uGlow: null }) }); g.tri();
     if (i && !styl) { g.flat(F.acc, w, h); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendColor(0, 0, 0, 1 / (i + 1)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); const c = g.use('copy'); g.set(c, { uC: F.oneT, uBox: [0, 0, 1, 1] }); g.tri(); gl.disable(gl.BLEND); }

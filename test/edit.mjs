@@ -55,6 +55,16 @@ const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.leng
 { // ---- while a finished picture is being drawn
   const e = await open({ meshes: [cube()] }), P = cube().positions.map(v => v * 3); e.busy = true; e.updateMesh(0, { positions: P }); P.fill(0); e.setVisible(0, false); ok('edits wait', e.geometry === 1 && !e.flat.items[0].hidden); e.busy = false; e.catchUp(); ok('and are taken in order, as they were given', e.flat.f[0] === -3 && e.flat.items[0].hidden && !e.later.length);
 }
+{ // A range can be valid when queued and outside the mesh by the time it runs.
+  const e = await open({ meshes: [cube()] }), errors = [];
+  e.emit = (event, error) => { if (event === 'error') errors.push(error.message); };
+  e.busy = true;
+  e.updateMesh(0, { positions: [0,0,0, 1,0,0, 0,1,0], normals: [0,0,1, 0,0,1, 0,0,1], indices: [0,1,2] });
+  e.updateMesh(0, { range: { start: 4, count: 1 }, positions: [3,4,5] });
+  e.busy = false; e.catchUp();
+  ok('queued ranges are checked again on the resized mesh', errors.length === 1 && /outside the mesh/.test(errors[0]) && e.flat.idx.length === 3, errors);
+  ok('non-finite whole positions are still refused', says(() => e.updateMesh(0, { positions: [0,0,0, 1,0,0, 0,1,NaN] })));
+}
 { // ---- places taken apart
   let worst = 0; for (let i = 0; i < 200; i++) { const q = V.norm([R() - .5, R() - .5, R() - .5]).map(v => v * Math.sin(i)).concat(Math.cos(i)), m = M.trs([R(), R(), R()], q, [R() + .1, R() + .1, (R() + .1) * (i % 2 ? 1 : -1)]), k = untrs(m), b = M.trs(k.t, k.r, k.s); worst = Math.max(worst, ...m.map((v, j) => Math.abs(v - b[j]))); } ok('a matrix comes apart into move, turn and size', worst < 1e-9, worst);
 }

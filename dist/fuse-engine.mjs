@@ -2015,7 +2015,7 @@ function checkMesh(p, d) {
   if (!d || typeof d !== 'object') throw unsure('Say what to change: positions, normals, colours, uvs or indices.'); const now = p.from ? p.given : p.pos.length / 3, r = d.range; let start = 0, count, n = now;
   if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices) throw unsure('A range is for corners only: send indices without one.'); }
   else { if (d.positions) n = numbers(d.positions, 'positions', 3).length / 3; count = n; }
-  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count);
+  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (r && d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count);
   if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.colours && !d.indices && !d.joints && !d.weights) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
   let idx = d.indices || null; if (idx) { if (!idx.length || idx.length % 3) throw unsure('indices must hold three numbers for each triangle.'); for (let i = 0; i < idx.length; i++) if (!(idx[i] >= 0 && idx[i] < n) || idx[i] % 1) throw unsure(`indices points at a corner that is not there, at ${i}.`); const was = p.from || p.idx; if (n === now && idx.length === was.length) { let i = 0; while (i < idx.length && idx[i] === was[i]) i++; if (i === idx.length) idx = null; } }
   else if (n !== now) { if (n % 3) throw unsure('Send indices when the number of corners changes.'); idx = Uint32Array.from({ length: n }, (_, i) => i); }
@@ -2093,7 +2093,10 @@ const EDIT = {
 
   updateMesh(target, data) {
     let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); return checkMesh(p, data); };
-    if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange(); find(); this.edit(() => this.reshape(p, data, find()), () => { data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
+    if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange();
+    // An immediate edit can use the first check. Earlier queued edits may have changed the mesh by the time this one runs.
+    let checked = find();
+    this.edit(() => { const shape = checked || find(); this.reshape(p, data, shape); }, () => { checked = null; data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
   },
   reshape(p, d, { start, count, n, idx, bones }) {
     p.rev = (p.rev || 0) + 1; if (bones) Object.assign(p, bones);

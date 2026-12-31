@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I stopped checking the same mesh twice during an immediate edit. Queued edits are checked again when they run.
+
 * I fixed paint repeating across a textured surface when the colour uses a second set of texture coordinates.
 
 * I added gravity on round worlds. A character can walk underneath a planet and jump to another one, with the camera turning to follow.

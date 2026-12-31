@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I added optional controls for two to four players. The host assigns each character, drops stale input and accepts one action per turn in a board game.
+
 * I added an optional brush module for sculpting and painting worlds. The workers use the edited land for patches and scenery.
 
 * I added optional haze and moving clouds to round and flat worlds.

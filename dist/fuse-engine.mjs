@@ -5818,6 +5818,82 @@ FuseEngine.controls = (engine, el = engine.canvas, opt = {}) => {
   return { get turntable() { return spinRate; }, set turntable(v) { spinRate = v; used = 0; engine.redraw(); }, view(name) { const v = { front: [0, 0], back: [Math.PI, 0], left: [-Math.PI / 2, 0], right: [Math.PI / 2, 0], top: [0, 1.553], bottom: [0, -1.553] }[name]; if (v) { [st.yaw, st.pitch] = v; write(); } }, state: st, dispose() { off.forEach(f => f()); } };
 };
 
+// Host-side controls for a small game. Each packet replaces the entire previous input.
+// The room supplies the peer ID. The host supplies the object, clock and game rules.
+FuseEngine.playerInputs = ({ room, seats, now = () => performance.now() }) => {
+  const name = s => typeof s === 'string' && s.length > 0 && s.length <= 128;
+  if (!name(room) || !Array.isArray(seats) || seats.length < 2 || seats.length > 4) throw Error('Choose two to four players');
+  const peers = new Map(), objects = new Map(), buttons = ['jump', 'sprint', 'roll', 'climb'];
+  for (const { peer, object } of seats) {
+    if (!name(peer) || !name(object) || peers.has(peer) || objects.has(object)) throw Error('Each player needs a different character');
+    const state = { n: 0, x: 0, y: 0, bits: 0, until: 0, taps: 0 };
+    peers.set(peer, state);
+    const bit = id => buttons.includes(id) ? 1 << buttons.indexOf(id) : 0;
+    objects.set(object, {
+      axis: id => id === 'horizontal' ? state.x : id === 'vertical' ? state.y : 0,
+      action: id => ({ down: !!(state.bits & bit(id)) }),
+      tapped: id => !!(state.taps & bit(id))
+    });
+  }
+  function neutral(s) { s.x = s.y = s.bits = s.taps = s.until = 0; }
+  return {
+    take(peer, m) {
+      const s = peers.get(peer);
+      if (!s || !m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 5 ||
+          m.room !== room || !Number.isSafeInteger(m.n) || m.n <= s.n ||
+          !Number.isFinite(m.x) || Math.abs(m.x) > 1 || !Number.isFinite(m.y) || Math.abs(m.y) > 1 ||
+          !Number.isInteger(m.bits) || m.bits < 0 || m.bits > 15) return false;
+      const t = now(), scale = Math.max(1, Math.hypot(m.x, m.y));
+      if (t >= s.until) neutral(s);
+      s.n = m.n; s.x = m.x / scale; s.y = m.y / scale;
+      s.taps |= m.bits & ~s.bits; s.bits = m.bits; s.until = t + 350;
+      return true;
+    },
+    leave(peer) {
+      const s = peers.get(peer);
+      if (s) { neutral(s); peers.delete(peer); }
+    },
+    forObject(id) { return objects.get(id); },
+    beginStep() { const t = now(); for (const s of peers.values()) if (t >= s.until) neutral(s); },
+    endStep() { for (const s of peers.values()) s.taps = 0; }
+  };
+};
+
+// One host runs the rules. The transport supplies the peer identity and a fresh room ID for each game.
+// A guest can ask for a named action once per invitation. Never accept a player number from the wire.
+FuseEngine.playerTurns = ({ room, players, actions }) => {
+  const name = x => typeof x === 'string' && x.length > 0 && x.length <= 128;
+  if (!name(room) || !Number.isInteger(players) || players < 2 || players > 4 ||
+      !Array.isArray(actions) || !actions.length || actions.length > 40 || !actions.every(name)) throw Error('Invalid game or controls');
+  const allowed = new Set(actions), seats = Array(players).fill(null);
+  let revision = 0, turn = null, open = false;
+  function show() { return { room, revision, turn, open: open && seats[turn] !== null, present: seats.map(peer => peer !== null) }; }
+  return {
+    show,
+    join(peer, seat) {
+      if (!name(peer) || seats.includes(peer) || !Number.isInteger(seat) || seats[seat] !== null) return false;
+      seats[seat] = peer; revision++; return true;
+    },
+    leave(peer) {
+      const seat = seats.indexOf(peer);
+      if (!name(peer) || seat < 0) return false;
+      seats[seat] = null; revision++; return true;
+    },
+    // Only the host may invite the next player, including another go for the same player.
+    invite(seat) {
+      if (!Number.isInteger(seat) || seat < 0 || seat >= players) throw Error('Unknown player');
+      turn = seat; open = true; revision++; return show();
+    },
+    take(peer, packet) {
+      if (!open || !name(peer) || seats[turn] !== peer || !packet || typeof packet !== 'object' ||
+          Array.isArray(packet) || Object.keys(packet).length !== 3 || packet.room !== room ||
+          packet.revision !== revision || !allowed.has(packet.action)) return null;
+      open = false; revision++;
+      return { player: turn, action: packet.action };
+    }
+  };
+};
+
 // ---- flying the camera through a scene, by keys, mouse or gamepad
 const wrapTurn = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)), easeBy = (rate, dt) => 1 - Math.exp(-rate * dt);
 const softStick = v => { const a = Math.min(1, Math.abs(v)); return a < .07 ? 0 : Math.sign(v) * Math.pow((a - .07) / .93, 1.35); }; // gentle near the middle

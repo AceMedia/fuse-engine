@@ -60,6 +60,7 @@ function setsOf(it, key) {
   return out;
 }
 
+const onlyOutlines = marks => marks.every(it => it.outline && !it.lines && !it.triangles && !it.points && !it.paths && !it.rings && !it.discs);
 Object.assign(Engine.prototype, {
   // a camera and a picture's size, as the layer needs them. dot: dots in one CSS pixel, kx and ky: how much of the camera's picture shows
   eyeFor(cam, w, h, dot, kx = 1, ky = 1, own = this.camera) {
@@ -83,9 +84,9 @@ Object.assign(Engine.prototype, {
     const { g, gl, m, canvas: c, overlay, sprites } = this, W = c.width, H = c.height; for (const s of [overlay, sprites, this.particles, this.scene2d]) for (const k of s.old.splice(0)) if (k.g === g) g.free(...k.held);
     const marks = [...overlay.items.values()].filter(i => i.visible), tags = this.sprites.items.size ? [...sprites.items.values()].filter(i => i.visible) : [], motes = this.traced && this.particles.items.size ? this.particles.shown() : [], laid = this.particles.shown(true), two = this.scene2d.any || laid.length > 0; if (!marks.length && !tags.length && !motes.length && !two || !m) { this.overDirty = false; return; }
     if (!g.all(this.inkFor())) { this.overDirty = true; return; }
-    const { cam, kx, ky, w } = this.sight(), cell = this.scene2d.cell, small = cell > 1 && (two || motes.length > 0), all = !small || marks.length || tags.length, lay = (L, E, shape, tags, marks, motes, two) => { const key = shape + ' ' + (this.stirred || 0) + ' ' + overlay.version + ' ' + sprites.version + ' ' + this.scene2d.version + ' ' + (motes.length || laid.length ? this.particles.version : '') + (this.scene2d.wantsLight && this.scene2d.lighting.scene ? [this.lightKey, this.world.rotation, this.options.exposure].join() : ''); if (key !== L.key) { this.fillLayer(L, E, tags, marks, shape, motes, this, two); L.key = key; } }, put = (L, box) => { g.flat(null, W, H); this.over(); g.set(g.use('copy'), { uC: L.t, uBox: [0, 0, ...box] }); g.tri(); gl.disable(gl.BLEND); };
+    const { cam, kx, ky, w } = this.sight(), cell = this.scene2d.cell, small = cell > 1 && (two || motes.length > 0), all = !small || marks.length || tags.length, lay = (L, E, shape, tags, marks, motes, two) => { const key = shape + ' ' + (this.stirred || 0) + ' ' + overlay.version + ' ' + sprites.version + ' ' + this.scene2d.version + ' ' + (motes.length || laid.length ? this.particles.version : '') + (this.scene2d.wantsLight && this.scene2d.lighting.scene ? [this.lightKey, this.world.rotation, this.options.exposure].join() : ''); if (key !== L.key) { this.fillLayer(L, E, tags, marks, shape, motes, this, two); L.key = key; } }, put = (L, box, crop) => { g.flat(null, W, H); if (crop) gl.viewport(...crop); this.over(); g.set(g.use('copy'), { uC: L.direct || L.t, uBox: [0, 0, ...box] }); g.tri(); if (crop) gl.viewport(0,0,W,H); gl.disable(gl.BLEND); };
     if (small) { const sw = Math.ceil(W / cell), sh = Math.ceil(H / cell), L = this.small = this.layerFor(sw, sh, this.small, true), E = this.eyeFor(cam, sw, sh, sw / w); lay(L, E, this.geometry + ' ' + E.VP.join(), [], [], motes, two); put(L, [kx, ky]); } else if (this.small) { this.dropLayer(this.small); this.small = null; } // the art's own size, and then each dot of it is a square
-    if (all) { const L = this.layer = this.layerFor(W, H, this.layer), E = this.eyeFor(cam, W, H, W / w, kx, ky); lay(L, E, this.geometry + ' ' + E.VP.join(), tags, marks, small ? [] : motes, two && !small); put(L, [1, 1]); }
+    if (all) { const E = this.eyeFor(cam, W, H, W / w, kx, ky), crop = !tags.length && !two && !motes.length && marks.length && onlyOutlines(marks) && this.cropOutlines(E, marks), L = this.layer = this.layerFor(E.w, E.h, this.layer); lay(L, E, this.geometry + ' ' + E.VP.join(), tags, marks, small ? [] : motes, two && !small); put(L, [1, 1], crop); }
     this.overDirty = false;
   },
   over() { const { gl } = this; gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); },
@@ -94,6 +95,10 @@ Object.assign(Engine.prototype, {
     this.bend(); const { g, gl, m, flat } = this, { w, h, VP } = E; gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0);
     if (L.shape !== shape && (motes.length || two && (this.scene2d.tests || this.particles.shown(true).length) || [...tags, ...marks].some(i => i.depth !== 'always'))) { L.shape = shape; gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1); const seen = { uVP: VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }; g.set(g.use('shadow'), seen); gl.bindVertexArray(m.vao); if (flat.solidCount) gl.drawElements(gl.TRIANGLES, flat.solidCount, gl.UNSIGNED_INT, 0); const many = this.readyCopies(); if (many.length) { g.set(g.use('shadowI'), seen); this.drawCopies(many, edgesOf(VP), null, b => !b.clear); } gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); } // glass hides nothing
     gl.depthMask(false); const round = marks.filter(i => i.outline), lined = round.length && this.outlines(L, E, round);
+    L.direct = null;
+    if (lined && !tags.length && !two && !motes.length && onlyOutlines(marks)) {
+      L.direct = L.edges.t[2]; gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); return;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.clear(gl.COLOR_BUFFER_BIT); this.over(); if (lined) { gl.disable(gl.DEPTH_TEST); g.set(g.use('copy'), { uC: L.edges.t[2], uBox: [0, 0, 1, 1] }); g.tri(); }
     if (two) this.draw2d(E, from); if (motes.length) this.layMotes(E, motes, from); if (tags.length) this.drawSprites(E, tags); for (const it of marks) this.drawMark(E, it); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); this.settleLayer(L, L.out);
   },
@@ -119,13 +124,31 @@ Object.assign(Engine.prototype, {
     for (const [k, s] of card.sets) if (!next.has(k) || next.get(k).vao !== s.vao) g.free(s.vao, s.buffer); card.sets = next; card.held = [...next.values()].flatMap(s => [s.vao, s.buffer]); it.fresh = new Set; return card;
   },
   // Outlines round nodes. Each asks for the shape of its nodes, then how far every dot near it is from that shape.
-  outlines(L, E, list) {
-    const { g, gl, m, flat } = this, { w, h, dot } = E, N = flat.model.nodes; let any = false; if (!L.edges) { const t = [0, 1, 2].map(() => g.tex2(w, h, gl.RGBA8, 0, 0, null, gl.LINEAR)), fb = t.map(x => g.fbo([x])); L.edges = { t, fb }; L.held.push(...t, ...fb); }
-    const [shapeT, rowT] = L.edges.t, [shapeF, rowF, outF] = L.edges.fb; gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, outF); gl.clear(gl.COLOR_BUFFER_BIT);
+  outlineArea(E, list) {
+    const { flat } = this, { w, h, dot } = E, N = flat.model.nodes, result = [];
     for (const it of list) {
       const under = new Set; for (const t of it.outline) { const i = typeof t === 'number' ? t : N.findIndex(n => n.name === t); if (N[i] && !N[i].gone) for (const k of flat.under(i)) under.add(k); } const mine = flat.items.filter(o => !o.hidden && under.has(o.node)); if (!mine.length) continue;
       const wide = Math.min(it.width * dot, 24), pad = Math.ceil(wide) + 2, box = [w, h, 0, 0]; let whole = false; for (const o of mine) for (let i = 0; i < 8; i++) { const [x, y, z] = [i & 1 ? o.hi[0] : o.lo[0], i & 2 ? o.hi[1] : o.lo[1], i & 4 ? o.hi[2] : o.lo[2]], P = E.VP, W = P[3] * x + P[7] * y + P[11] * z + P[15]; if (W <= 1e-6) { whole = true; break; } const X = ((P[0] * x + P[4] * y + P[8] * z + P[12]) / W + 1) / 2 * w, Y = ((P[1] * x + P[5] * y + P[9] * z + P[13]) / W + 1) / 2 * h; box[0] = Math.min(box[0], X); box[1] = Math.min(box[1], Y); box[2] = Math.max(box[2], X); box[3] = Math.max(box[3], Y); }
-      const x0 = whole ? 0 : clamp(Math.floor(box[0]) - pad, 0, w), y0 = whole ? 0 : clamp(Math.floor(box[1]) - pad, 0, h), x1 = whole ? w : clamp(Math.ceil(box[2]) + pad, 0, w), y1 = whole ? h : clamp(Math.ceil(box[3]) + pad, 0, h); if (x1 <= x0 || y1 <= y0) continue; any = true;
+      const x0 = whole ? 0 : clamp(Math.floor(box[0]) - pad, 0, w), y0 = whole ? 0 : clamp(Math.floor(box[1]) - pad, 0, h), x1 = whole ? w : clamp(Math.ceil(box[2]) + pad, 0, w), y1 = whole ? h : clamp(Math.ceil(box[3]) + pad, 0, h); if (x1 <= x0 || y1 <= y0) continue; result.push({ it, mine, wide, pad, x0, y0, x1, y1 });
+    } return result;
+  },
+  // A small selection needs only a small layer. Keep one texel per screen pixel and room for both passes at the edges.
+  // The fixed size lets the layer follow a turning view without reallocating it at every frame.
+  cropOutlines(E, marks) {
+    const boxes = this.outlineArea(E, marks); if (!boxes.length) return;
+    const W = E.w, H = E.h, w = Math.ceil(W / 3), h = Math.ceil(H / 2);
+    let l = W, b = H, r = 0, t = 0;
+    for (const a of boxes) { l = Math.min(l, a.x0 - a.pad); b = Math.min(b, a.y0 - a.pad); r = Math.max(r, a.x1 + a.pad); t = Math.max(t, a.y1 + a.pad); }
+    if (r - l > w || t - b > h) return;
+    const x = clamp(Math.floor((l + r - w) / 2), 0, W - w), y = clamp(Math.floor((b + t - h) / 2), 0, H - h), P = E.VP.slice();
+    for (let i = 0; i < 16; i += 4) { P[i] = (P[i] * W + (W - 2 * x - w) * P[i + 3]) / w; P[i + 1] = (P[i + 1] * H + (H - 2 * y - h) * P[i + 3]) / h; }
+    E.VP = P; E.w = w; E.h = h; return [x, y, w, h];
+  },
+  outlines(L, E, list) {
+    const { g, gl, m } = this, { w, h } = E; let any = false; if (!L.edges) { const t = [0, 1, 2].map(() => g.tex2(w, h, gl.RGBA8, 0, 0, null, gl.LINEAR)), fb = t.map(x => g.fbo([x])); L.edges = { t, fb }; L.held.push(...t, ...fb); }
+    const [shapeT, rowT] = L.edges.t, [shapeF, rowF, outF] = L.edges.fb; gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, outF); gl.clear(gl.COLOR_BUFFER_BIT);
+    for (const { it, mine, wide, pad, x0, y0, x1, y1 } of this.outlineArea(E, list)) {
+      any = true;
       gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, L.draw); gl.clear(gl.COLOR_BUFFER_BIT); const wear = { uVP: E.VP, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes }, plain = mine.filter(o => !o.batch), cards = mine.length > plain.length ? this.readyCopies() : [], shapes = () => { if (plain.length) { g.set(g.use('mask'), wear); gl.bindVertexArray(m.vao); for (const o of plain) gl.drawElements(gl.TRIANGLES, o.count, gl.UNSIGNED_INT, o.i * 4); } if (cards.length) { g.set(g.use('maskI'), wear); for (const o of mine) if (o.batch) this.drawOwn(cards.find(x => x.b === o.batch), o); } };
       gl.colorMask(true, false, false, false); this.compare(0); shapes(); if (it.depth !== 'always') { gl.colorMask(false, true, false, false); this.compare(gl.LEQUAL); shapes(); } gl.colorMask(true, true, true, true); gl.disable(gl.DEPTH_TEST); this.settleLayer(L, shapeF);
       const q = g.use('around'); g.set(q, { uWide: wide, uDim: it.depth === 'always' ? 1 : it.depth === 'dim' ? it.dim : 0, uCol: it.colour }); gl.enable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, rowF); g.set(q, { uC: shapeT, uDown: false }); gl.scissor(x0, Math.max(0, y0 - pad), x1 - x0, Math.min(h, y1 + pad) - Math.max(0, y0 - pad)); g.tri(); gl.bindFramebuffer(gl.FRAMEBUFFER, outF); gl.scissor(x0, y0, x1 - x0, y1 - y0); this.over(); g.set(q, { uC: rowT, uDown: true }); g.tri(); gl.disable(gl.SCISSOR_TEST);

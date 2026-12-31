@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I made small selection outlines cheaper to draw by keeping their layer close to the selected objects, at the same pixel size.
+
 * A scene can start empty and be built while it is open. engine.clear opens one with nothing in it. addNode, addMesh, addMaterial and addTexture put things in, setNode, setMaterial, useMaterial and setParent change them, and removeNode takes them out, all without loading a model again.
 * The live view can be drawn at another size with the renderScale option, and Fuse Upscale, a file of its own, makes a smaller one crisp. The view is whole again as soon as it stops moving.
 * One world through several displays, with engine.setDisplays. A layout says how big each display is, where it stands and how it is turned, and each becomes a window into the world in true perspective from where you sit. They can share a canvas, have a window each, and come and go while the world carries on.

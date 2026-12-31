@@ -54,4 +54,13 @@ const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.leng
   let told = 0; const o = new Overlay(() => told++); o.set('edge', { lines: [0, 0, 0, 1, 1, 1], colour: [1, .5, 0, 1] }).set('dots', { points: new Float32Array(9), depth: 'always', size: 8 }); ok('things are kept under their names, in order', o.ids.join() === 'edge,dots' && told === 2 && o.version === 2); const mine = new Float32Array(6); o.set('edge', { lines: mine }); mine[0] = 9; const it = o.items.get('edge'); ok('setting again replaces it where it stood, with a copy', o.ids.join() === 'edge,dots' && it.lines[0] === 0 && String(it.colour) === '1,1,1,1' && it.depth === 'test'); const card = it.card = { g: 1, held: [] }; o.set('edge', { triangles: new Float32Array(9) }); ok('what the card held is used again', o.items.get('edge').card === card && !o.old.length); ok('remove says if there was anything', o.remove('edge') && !o.remove('edge') && o.ids.join() === 'dots' && o.old[0] === card); told = 0; o.clear(); o.clear(); ok('clear, once', !o.ids.length && told === 1);
   for (const [k, d] of Object.entries({ 'half a line': { lines: [0, 0, 0] }, 'a bad depth': { points: [0, 0, 0], depth: 'front' }, 'no width': { lines: new Float32Array(6), width: 0 }, 'a short matrix': { points: [0, 0, 0], matrix: [1] }, 'not a number': { points: [0, NaN, 0] }, 'a short colour': { points: [0, 0, 0], colour: [1] }, 'nothing': null })) ok(`refused: ${k}`, says(() => o.set('x', d)) && !o.ids.length);
 }
+{
+  const crop = Engine.prototype.cropOutlines, eye = () => ({ w: 1200, h: 600, VP: M.id() }), e = eye();
+  const box = { x0: 680, x1: 780, y0: 220, y1: 300, pad: 6 }, view = { outlineArea: () => [box] };
+  const [x, y, w, h] = crop.call(view, e, []);
+  ok('a small outline keeps the same pixel positions', w === 400 && h === 300 && Math.abs(x + (1 + e.VP[12]) * w / 2 - 600) < .001 && Math.abs(y + (1 + e.VP[13]) * h / 2 - 300) < .001 && e.VP[0] === 3 && e.VP[5] === 2);
+  box.x0 = 0; box.x1 = 100; ok('at the screen edge', crop.call(view, eye(), [])[0] === 0);
+  box.x1 = 395; const full = eye(); ok('both passes must fit or the whole layer stays', !crop.call(view, full, []) && full.w === 1200 && full.h === 600);
+  ok('no visible nodes', !crop.call({ outlineArea: () => [] }, eye(), []));
+}
 process.exit(bad ? 1 : 0);

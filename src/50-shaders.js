@@ -58,6 +58,11 @@ Mat getMat(int id,vec2 uv0,vec2 uv1,vec4 col,vec3 N,vec3 T,float ts,int ob){
 #ifdef GRADS
  if(t4.x>=0.){ gx=t4.z>.5?hx:gx; gy=t4.z>.5?hy:gy; m.occ=mix(1.,TEX(uTexD,t4,(t4.z>.5?uv1:uv),uTexN.y).r,c.z); }
 #endif
+ if(PICS&&m.unlit){ vec4 l=mt(id,15); if(l.x>.5){ // light that was worked out beforehand, on the second layout
+#ifdef GRADS
+ gx=hx; gy=hy;
+#endif
+ m.base.rgb*=TEX(uTexC,vec4(l.x-1.,l.z,0.,0.),uv1,uTexN.x).rgb*l.y; } }
  m.rough=clamp(m.rough,.03,1.); m.metal=clamp(m.metal,0.,1.); if(m.mode==0)m.base.a=1.; return m; }
 float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;

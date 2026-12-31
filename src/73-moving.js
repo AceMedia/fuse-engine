@@ -1,5 +1,5 @@
 // ---- materials that move: where a picture lies, its frames, glow and the rest cost a few numbers each frame, and no picture is packed again
-const QUICK = new Set(['colour', 'metallic', 'roughness', 'normalScale', 'occlusion', 'alphaCutoff', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'specular', 'subsurface', 'sheenRoughness', 'attenuationDistance', 'emission', 'sheen', 'specularColour', 'attenuation', 'unlit', 'thin', 'tex', 'frames']);
+const QUICK = new Set(['colour', 'metallic', 'roughness', 'normalScale', 'occlusion', 'alphaCutoff', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'specular', 'subsurface', 'sheenRoughness', 'attenuationDistance', 'emission', 'sheen', 'specularColour', 'attenuation', 'unlit', 'lightStrength', 'thin', 'tex', 'frames']);
 // The same pictures as before, perhaps lying differently? Then the stacks on the card still do.
 const sameTex = (a, b) => SLOTS.every(k => !a[k] === !b[k] && (!a[k] || a[k].picture === b[k].picture && !a[k].nearest === !b[k].nearest));
 const STILL = { offset: [0, 0], scale: [1, 1], rotation: 0 };

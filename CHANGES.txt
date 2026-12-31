@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I added gravity on round worlds. A character can walk underneath a planet and jump to another one, with the camera turning to follow.
+
 * I made small selection outlines cheaper to draw by keeping their layer close to the selected objects, at the same pixel size.
 
 * A scene can start empty and be built while it is open. engine.clear opens one with nothing in it. addNode, addMesh, addMaterial and addTexture put things in, setNode, setMaterial, useMaterial and setParent change them, and removeNode takes them out, all without loading a model again.

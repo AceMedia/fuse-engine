@@ -534,6 +534,7 @@ function lookup(world) {
   let c = caches.get(world);
   if (!c || c.version !== world.version || c.bodies !== world.bodies) {
     c = { version: world.version, bodies: world.bodies, byId: new Map(world.bodies.map((b) => [b.id, b])) };
+    c.sources = world.bodies.filter(b => b.pull);
     c.fixed = world.bodies.filter((b) => b.kind === 'static').map((b) => ({ b, box: boundsOfBody(b) })).sort((x, y) => x.box[0] - y.box[0]);
     caches.set(world, c);
   }
@@ -580,7 +581,7 @@ function massOf(shape, mass) {
  * Adds a body and returns it. kind: static | dynamic | kinematic | character. `offset` is from the thing's own middle to
  * the shape's, before turning. `hold` is the turn a character is drawn with, as its capsule always stands up straight.
  */
-function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null }) {
+function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null }) {
   if (bodyOf(world, id)) throw unsure(`There is already a body for ${id}`);
   if (!KINDS.includes(kind)) throw unsure(`A body is ${KINDS.join(', ')}, not ${kind}.`);
   if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule or mesh.');
@@ -589,20 +590,28 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
   if (oneWay && shape.type === 'mesh') throw unsure('A one-way platform cannot be a mesh. Use a box, sphere or capsule.');
   if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
   if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
+  if (pull) {
+    const { r, g = 1, reach = r, c = [0, 0, 0] } = pull;
+    if (kind !== 'static' || trigger || ![r, g, reach].every(Number.isFinite) || r <= 0 || g < 0 || reach < 0 || !Array.isArray(c) || c.length !== 3 || !c.every(Number.isFinite)) throw unsure('Gravity needs a solid static body, a positive radius, non-negative strength and reach and a centre of three numbers.');
+    pull = g ? { r, g, reach, c: [...c] } : null;
+  }
   const R = matrixOf(q), o = turn(R, offset);
   const body = {
-    id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
+    ...(pull && { pull }), id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
     v: [0, 0, 0], w: [0, 0, 0], force: [0, 0, 0], ...(kind === 'dynamic' ? massOf(shape, mass) : { invMass: 0, invInertia: [0, 0, 0] }), mass,
     friction, bounce, gravityScale, lockMove: [...lockMove], lockTurn: [...lockTurn], trigger, layer, asleep: false, still: 0, target: null, driven: false,
     character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0
   };
   if (shape.type === 'mesh') world.meshes[id] = shape.data;
   world.bodies.push(body); world.version++;
+  if (pull) wakeAround(world, body);
+  if (body.kind === 'character') alignCharacter(world, body);
   return body;
 }
 
 function wake(body) { if (body) { body.asleep = false; body.still = 0; } }
 function wakeAround(world, body) {
+  if (body.pull) { for (const o of world.bodies) if (o.invMass) wake(o); return; }
   for (const c of world.contacts) { if (c.a === body.n || c.b === body.n) for (const o of world.bodies) if (o.n === c.a || o.n === c.b) wake(o); }
   const x = boundsOfBody(body, 0.05);
   for (const o of world.bodies) if (o.asleep) { const y = boundsOfBody(o); if (x[0] <= y[3] && x[3] >= y[0] && x[1] <= y[4] && x[4] >= y[1] && x[2] <= y[5] && x[5] >= y[2]) wake(o); }
@@ -621,7 +630,7 @@ function removeBody(world, id) {
 }
 
 function poseFrom(body, at) {
-  const node = byNode(at), t = node ? at.t || placeOfBody(body).t : [at.px || 0, at.py || 0, at.pz || 0], turned = node ? (at.r ? quatNorm(at.r) : turnOf(body)) : quatOf(at);
+  const node = byNode(at), t = node ? at.t || placeOfBody(body).t : [at.px || 0, at.py || 0, at.pz || 0], turned = node ? (at.r ? quatNorm(at.r) : localTurn(body)) : quatOf(at);
   const q = body.kind === 'character' ? [0, 0, 0, 1] : turned, R = matrixOf(q), o = turn(R, body.offset);
   return { p: [t[0] + o[0], t[1] + o[1], t[2] + o[2]], q, R, ...(body.hold ? { hold: node ? { q: turned } : { rx: at.rx || 0, ry: at.ry || 0, rz: at.rz || 0 } } : {}) };
 }
@@ -631,6 +640,7 @@ function setTransform(world, id, t) {
   if (!body) return false;
   wakeAround(world, body);
   Object.assign(body, poseFrom(body, t)); body.target = null;
+  if (body.kind === 'character') { delete body.horizon; alignCharacter(world, body); }
   wake(body); wakeAround(world, body); if (body.kind === 'static') world.version++;
   return true;
 }
@@ -644,7 +654,8 @@ function moveTo(world, id, t) {
   return true;
 }
 
-const turnOf = (b) => (b.hold ? b.hold.q || quatOf(b.hold) : b.q);
+const localTurn = b => b.hold ? b.hold.q || quatOf(b.hold) : b.q;
+const turnOf = b => b.radial ? quatMul(b.horizon || b.q, localTurn(b)) : localTurn(b);
 const placeOfBody = (b) => { const o = turn(b.R, b.offset); return { t: [b.p[0] - o[0], b.p[1] - o[1], b.p[2] - o[2]], r: [...turnOf(b)], s: [...b.scale] }; };
 /** Where the thing now is, as a node has it: { t, r, s }. */
 const placeOf = (world, id) => { const b = bodyOf(world, id); return b && placeOfBody(b); };
@@ -652,20 +663,20 @@ const placeOf = (world, id) => { const b = bodyOf(world, id); return b && placeO
 function transformOf(world, id) {
   const b = bodyOf(world, id);
   if (!b) return null;
-  const { t, s } = placeOfBody(b), { rx, ry, rz } = b.hold && !b.hold.q ? b.hold : eulerOf(matrixOf(turnOf(b)));
+  const { t, s } = placeOfBody(b), { rx, ry, rz } = b.hold && !b.hold.q && !b.radial ? b.hold : eulerOf(matrixOf(turnOf(b)));
   return { px: t[0], py: t[1], pz: t[2], rx, ry, rz, sx: s[0], sy: s[1], sz: s[2] };
 }
 /** Turns a character to face a way, in radians about Y, where 0 is +Z. It disturbs nothing, so it can be done every step. */
 function face(world, id, angle) { const b = bodyOf(world, id); if (!b?.hold) return false; b.hold = { q: [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)] }; return true; }
 
-function setVelocity(world, id, v, w) { const b = bodyOf(world, id); if (!b || b.kind === 'static') return false; b.v = [...v]; if (w) b.w = [...w]; b.driven = false; if (b.character && v[1] > 0) b.character.grounded = false; wake(b); return true; }
+function setVelocity(world, id, v, w) { const b = bodyOf(world, id); if (!b || b.kind === 'static') return false; b.v = [...v]; if (w) b.w = [...w]; b.driven = false; if (b.character && dot(axis(b.R, 1), v) > 0) b.character.grounded = false; wake(b); return true; }
 /** A push for the whole of the next step, in newtons. */
 function applyForce(world, id, f) { const b = bodyOf(world, id); if (!b?.invMass) return false; for (let k = 0; k < 3; k++) b.force[k] += f[k]; wake(b); return true; }
 /** A sudden knock, in newton seconds, through the middle or at a world point. */
 function applyImpulse(world, id, j, at = null) {
   const b = bodyOf(world, id);
   if (!b) return false;
-  if (b.character) { for (let k = 0; k < 3; k++) b.v[k] += j[k] / b.mass; if (j[1] > 0) b.character.grounded = false; return true; }
+  if (b.character) { for (let k = 0; k < 3; k++) b.v[k] += j[k] / b.mass; if (dot(axis(b.R, 1), j) > 0) b.character.grounded = false; return true; }
   if (!b.invMass) return false;
   for (let k = 0; k < 3; k++) if (!b.lockMove[k]) b.v[k] += j[k] * b.invMass;
   if (at) {
@@ -743,10 +754,61 @@ function restore(world, snap) {
 
 // ---- characters: a capsule that is slid along what it meets, in moves too short to pass through anything
 
+// Of the worlds in range, the nearest surface wins. The centre is measured in the source body's own axes.
+function fieldAt(world, p) {
+  let best = Infinity, found = null;
+  for (const body of lookup(world).sources) {
+    const { r, g, reach, c } = body.pull, delta = sub(sub(p, body.p), turn(body.R, c)), d = hypot(...delta);
+    const gap = Math.abs(d - r);
+    if (d < EPS || d > r + reach || gap >= best) continue;
+    best = gap; found = { up: delta.map(x => x / d), g: g * (hypot(...world.gravity) || 9.81), id: body.id };
+  }
+  return found;
+}
+function gravityAt(world, p) {
+  const f = fieldAt(world, p);
+  return f ? f.up.map(x => -x * f.g) : [...world.gravity];
+}
+// Transport the previous heading by the shortest turn. At the antipode use the character's right axis.
+function alignCharacter(world, b) {
+  const f = fieldAt(world, b.p);
+  if (!f) {
+    if (b.radial) { delete b.radial; delete b.horizon; b.q = [0, 0, 0, 1]; b.R = matrixOf(b.q); }
+    return null;
+  }
+  const before = axis(b.R, 1), k = 1 + dot(before, f.up);
+  const arc = k < EPS ? [...axis(b.R, 0), 0] : quatNorm([...cross(before, f.up), k]);
+  b.q = quatNorm(quatMul(arc, b.q)); b.R = matrixOf(b.q); b.radial = true;
+  return f;
+}
+// The collision capsule follows gravity at once. The visible character and camera turn together on a transfer.
+function horizon(b, dt) {
+  if (!b.radial) return;
+  const from = b.horizon || b.q, d = from.reduce((sum, x, i) => sum + x * b.q[i], 0);
+  const angle = Math.acos(Math.min(1, Math.abs(d))), step = 2.4 * dt;
+  if (angle <= step) { b.horizon = [...b.q]; return; }
+  const a = Math.sin(angle - step), z = Math.sin(step) * (d < 0 ? -1 : 1);
+  b.horizon = quatNorm(from.map((x, i) => x * a + b.q[i] * z));
+}
 function moveCharacter(world, b, dt) {
-  const c = b.character, { r, h } = b.shape, steep = Math.cos(c.maxSlope / DEG), g = world.gravity[1] * b.gravityScale, begin = [...b.p];
-  const hoped = hypot(b.v[0], b.v[1], b.v[2]) + hypot(...c.move) + 20, area = boundsOfBody(b, hoped * dt + c.stepHeight + 0.1);
+  const field = alignCharacter(world, b);
+  const hoped = hypot(b.v[0], b.v[1], b.v[2]) + hypot(...b.character.move) + 20, area = boundsOfBody(b, hoped * dt + b.character.stepHeight + 0.1);
   const others = world.bodies.filter((o) => { if (o === b || o.trigger || !meets(world, o, b) || passes(world, o, b)) return false; const x = boundsOfBody(o); return x[0] <= area[3] && x[3] >= area[0] && x[1] <= area[4] && x[4] >= area[1] && x[2] <= area[5] && x[5] >= area[2]; });
+  if (!field) return walkCapsule(world, b, dt, others, world.gravity[1]);
+  // Work in metres relative to the capsule. Mesh triangles stay in their own space, even on very large planets.
+  const R = b.R, origin = b.p, local = o => {
+    const rows = [0, 1, 2].flatMap(i => unturn(o.R, axis(R, i)));
+    return { ...o, R: rows, p: unturn(R, sub(o.p, origin)), v: unturn(R, o.v), w: unturn(R, o.w), source: o };
+  };
+  const walker = local(b), nearby = others.map(local);
+  const touched = walkCapsule(world, walker, dt, nearby, -field.g, R);
+  b.p = along(origin, turn(R, walker.p), 1); b.v = turn(R, walker.v);
+  b.character.normal = turn(R, b.character.normal);
+  alignCharacter(world, b); horizon(b, dt);
+  return touched;
+}
+function walkCapsule(world, b, dt, others, gravity, frame = null) {
+  const c = b.character, { r, h } = b.shape, steep = Math.cos(c.maxSlope / DEG), g = gravity * b.gravityScale, begin = [...b.p];
   const touches = (margin) => others.flatMap((o) => collide(b, o, margin).map((k) => ({ o, p: k.p, n: [-k.n[0], -k.n[1], -k.n[2]], s: k.s })));
   const foot = () => b.p[1] - h - r, met = new Set();
   /** The top of whatever is just beyond a contact, if it is low enough to step on and flat enough to stand on. */
@@ -758,7 +820,7 @@ function moveCharacter(world, b, dt) {
   };
   const standable = (k) => k.n[1] >= steep || (k.n[1] > 0.05 && topOf(k) !== null);
 
-  const under = c.ground !== null ? lookup(world).byId.get(c.ground) : null, carry = [0, 0, 0];
+  const under = c.ground === null ? null : frame ? others.find(o => o.id === c.ground) : lookup(world).byId.get(c.ground), carry = [0, 0, 0];
   if (c.grounded && under?.kind === 'kinematic') {
     const e = [b.p[0] - under.p[0], b.p[1] - under.p[1], b.p[2] - under.p[2]], w = under.w;
     carry[0] = under.v[0] + w[1] * e[2] - w[2] * e[1]; carry[1] = under.v[1]; carry[2] = under.v[2] + w[0] * e[1] - w[1] * e[0];
@@ -768,7 +830,7 @@ function moveCharacter(world, b, dt) {
   const jumping = c.wantsJump && was && g < 0;
   c.wantsJump = false;
   let walking = was && !jumping, rise = 0;
-  if (jumping) b.v[1] = Math.sqrt(-2 * g * c.jump) + Math.max(0, carry[1]);
+  if (jumping) b.v[1] = Math.sqrt(2 * (frame ? (hypot(...world.gravity) || 9.81) * b.gravityScale : -g) * c.jump) + Math.max(0, carry[1]);
   else if (walking) b.v[1] = 0;
   if (!walking) { rise = b.v[1] * dt + g * dt * dt / 2; b.v[1] += g * dt; }
   const go = [(b.v[0] + carry[0]) * dt, walking ? carry[1] * dt : rise, (b.v[2] + carry[2]) * dt];
@@ -800,7 +862,11 @@ function moveCharacter(world, b, dt) {
       if (into < 0) {
         if (k.o.invMass) { // lean on it: heavy things move slowly
           const share = Math.min(1, b.mass / (b.mass + 1 / k.o.invMass)), have = -(k.o.v[0] * n[0] + k.o.v[2] * n[2]), more = -into * share - have;
-          if (more > 0) { for (const a of [0, 2]) if (!k.o.lockMove[a]) k.o.v[a] -= n[a] * more; wake(k.o); }
+          if (more > 0 && frame) {
+            const real = k.o.source, shove = turn(frame, [n[0], 0, n[2]]);
+            for (let a = 0; a < 3; a++) if (!real.lockMove[a]) real.v[a] -= shove[a] * more;
+            k.o.v = unturn(frame, real.v); wake(real);
+          } else if (more > 0) { for (const a of [0, 2]) if (!k.o.lockMove[a]) k.o.v[a] -= n[a] * more; wake(k.o); }
         }
         for (let a = 0; a < 3; a++) b.v[a] -= n[a] * into;
       }
@@ -887,7 +953,7 @@ function solveContacts(count, h, firm, soft, fixed) {
 }
 
 function tick(world, dt) {
-  const events = [], { fixed } = lookup(world), g = world.gravity;
+  const events = [], { fixed, sources } = lookup(world), g = world.gravity;
   // Kinematic bodies: the speed that brings them to where they were asked to be.
   for (const b of world.bodies) if (b.kind === 'kinematic') {
     if (b.target) {
@@ -910,7 +976,7 @@ function tick(world, dt) {
     if (b.kind === 'static') continue;
     const s = b.shape, size = s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
     const speed = hypot(b.v[0], b.v[1], b.v[2]), spin = hypot(b.w[0], b.w[1], b.w[2]);
-    const reach = b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? hypot(...g) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt;
+    const reach = b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? (sources.length ? hypot(...gravityAt(world, b.p)) : hypot(...g)) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt;
     movers.push({ b, reach, box: boundsOfBody(b, reach), active: b.kind === 'dynamic' ? !b.asleep : speed + spin > 1e-9 });
   }
   movers.sort((x, y) => x.box[0] - y.box[0] || x.b.n - y.b.n);
@@ -1002,8 +1068,9 @@ function tick(world, dt) {
     for (let n = 0; n < awake.length; n++) {
       const b = awake[n], o = SLOTS * (n + 1);
       if (!b.invMass) continue;
+      const gravity = sources.length ? gravityAt(world, b.p) : g;
       const slow = 1 / (1 + 0.01 * h), slower = 1 / (1 + 0.3 * h);
-      for (let k = 0; k < 3; k++) { if (!b.lockMove[k]) v[o + k] = (v[o + k] + (g[k] * b.gravityScale + b.force[k] * b.invMass) * h) * slow; else v[o + k] = 0; v[o + 3 + k] *= b.lockTurn[k] ? 0 : slower; }
+      for (let k = 0; k < 3; k++) { if (!b.lockMove[k]) v[o + k] = (v[o + k] + (gravity[k] * b.gravityScale + b.force[k] * b.invMass) * h) * slow; else v[o + k] = 0; v[o + 3 + k] *= b.lockTurn[k] ? 0 : slower; }
     }
     for (let n = 0; n < count; n++) { const o = n * P, a = ends[n * 2], b = ends[n * 2 + 1]; push(p, v, o, a, b, p[o + 49]); push(p, v, o + 16, a, b, p[o + 50]); push(p, v, o + 32, a, b, p[o + 51]); }
     solveContacts(count, h, true, soft, hard);
@@ -1210,7 +1277,8 @@ const VIEWS = { third: { pitch: 0.35, distance: 6 }, first: { pitch: 0, distance
 function controller(world, id, { view = 'third', yaw, pitch, distance, speed, sprintSpeed = 8, turnToFace = true, turnSpeed, aim = 0.7, eyes = 0.9, nearest = 1.5, furthest } = {}) {
   if (!VIEWS[view]) throw unsure(`There is no view called ${view}. Use third, first or top.`);
   const first = bodyOf(world, id); if (!first?.character) throw unsure(`There is no character called ${id}.`);
-  const f = turn(matrixOf(turnOf(first)), [0, 0, 1]);
+  alignCharacter(world, first);
+  const f = turn(matrixOf(localTurn(first)), [0, 0, 1]);
   const me = {
     id, view: null, yaw: 0, pitch: 0, distance: 0, facing: Math.atan2(f[0], f[2]),
     setView(name, how = {}) {
@@ -1228,12 +1296,13 @@ function controller(world, id, { view = 'third', yaw, pitch, distance, speed, sp
     /** { position, target } for engine.setCamera(), or null when the character has gone. */
     camera(seconds = 0) {
       const b = bodyOf(world, id); if (!b) return null;
-      const { r, h } = b.shape, up = (k) => [b.p[0], b.p[1] + (h + r) * (2 * k - 1), b.p[2]], c = Math.cos(me.pitch), back = [c * Math.sin(me.yaw), Math.sin(me.pitch), c * Math.cos(me.yaw)];
-      if (me.view === 'first') { const eye = up(eyes); return { position: eye, target: sub(eye, back) }; }
+      const basis = b.horizon ? matrixOf(b.horizon) : b.R, vertical = axis(basis, 1), { r, h } = b.shape, up = k => along(b.p, vertical, (h + r) * (2 * k - 1)), c = Math.cos(me.pitch);
+      const back = turn(basis, [c * Math.sin(me.yaw), Math.sin(me.pitch), c * Math.cos(me.yaw)]), roll = b.radial ? { up: vertical } : {};
+      if (me.view === 'first') { const eye = up(eyes); return { position: eye, target: sub(eye, back), ...roll }; }
       const to = up(aim), k = seconds ? 1 - Math.exp(-seconds / 0.08) : 1; at = at ? at.map((x, i) => x + (to[i] - x) * k) : to;
       // In at once, so nothing is ever seen from inside a wall, and out again gently.
       const free = me.view === 'top' ? me.distance : roomBehind(world, id, at, back, me.distance); room = room === null || free <= room || me.view === 'top' ? free : room + (free - room) * (1 - Math.exp(-seconds / 0.25));
-      return { position: along(at, back, room), target: [...at] };
+      return { position: along(at, back, room), target: [...at], ...roll };
     }
   };
   let at = null, room = null;
@@ -1241,5 +1310,5 @@ function controller(world, id, { view = 'third', yaw, pitch, distance, speed, sp
   return me;
 }
 
-return { STEP, createWorld, addBody, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
+return { STEP, createWorld, gravityAt, addBody, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
 })();

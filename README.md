@@ -92,6 +92,8 @@ The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&t
 
 **Worlds.** `createWorld({ gravity: [0, -9.81, 0], apart, stay })`. `apart` is pairs of layers that pass through each other, as `{ 'ghost|wall': true }` with the two names in alphabetical order. `stay: true` also tells, every step, of whatever is still touching.
 
+**Planets.** Add `pull: { r: 25, g: 1 }` to a static body to walk all the way round it. See [gravity on round worlds](API.md#gravity-on-round-worlds) for the controller, reach and jumps between worlds.
+
 **Bodies.** `addBody(world, { id, kind, shape, p, q, ... })` adds one and returns it.
 
 - `kind`: `static` never moves, `dynamic` falls and is pushed, `kinematic` goes where you send it and carries what stands on it, `character` walks.

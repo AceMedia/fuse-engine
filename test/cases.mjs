@@ -894,3 +894,29 @@ export async function kit({ page, ok, base, here }) {
     if (await page.evaluate(() => demo.playing.waiting)) await pop.click('button'); await until(page, () => demo.playing.open.length === 2); ok('a window that fills its screen has no button once none waits', await pop.evaluate(() => document.querySelector('button').style.display === 'none' || innerWidth < screen.width)); const two = await named('Below'); await page.waitForTimeout(300); ok('the next press opens the dashboard', await two.evaluate(() => { const c = document.querySelectorAll('canvas')[1], d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 160) n++; return n > 20; })); await pop.close(); await until(page, () => demo.playing.open.length === 1); const a = await page.evaluate(async () => { const n = demo.engine.n; await new Promise(k => setTimeout(k, 400)); return [demo.engine.displayCast().displays, demo.speed > 5]; }); ok('a window that is shut leaves the game going', !a[0].left && a[1], a); await page.evaluate(() => demo.playing.close()); }
   ok('no faults on the example page', !faults.length, faults);
 }
+
+// Keep a walker upright on screen all the way round, including both poles.
+export async function planet({ page, ok }) {
+  const r = await page.evaluate(async () => {
+    const P = FuseEngine.physics, scene = P.createWorld(), canvas = document.createElement('canvas');
+    canvas.width = 800; canvas.height = 450; document.body.append(canvas);
+    const engine = await FuseEngine.create(canvas);
+    try {
+      await engine.clear();
+      P.addBody(scene, { id: 'planet', shape: P.shapes.sphere(10), pull: { r: 10 } });
+      const b = P.addBody(scene, { id: 'me', kind: 'character', shape: P.shapes.capsule(.3, 1.8), p: [0, 10.9, 0] });
+      const view = P.controller(scene, 'me', { yaw: 0 });
+      let low = Infinity, min = Infinity, max = 0, count = 0;
+      for (let i = 0; i < 900; i++) {
+        view.step({ y: 1 }); P.step(scene);
+        if (i % 5) continue;
+        const camera = view.camera(); engine.setCamera({ ...camera, fovY: .9 });
+        const mid = engine.project(b.p), head = engine.project(b.p.map((x, k) => x + .8 * camera.up[k]));
+        if (!mid.seen || !head.seen) throw Error('Walker outside the camera at step ' + i);
+        low = Math.min(low, b.p[1]); min = Math.min(min, mid.y - head.y); max = Math.max(max, Math.abs(mid.x - head.x)); count++;
+      }
+      return { count, low, min, max, card: engine.g.card, ground: b.character.ground };
+    } finally { engine.dispose(); canvas.remove(); }
+  });
+  ok('round a planet, head above feet', r.count === 180 && r.low < -10.8 && r.min > 1 && r.max < .1 && r.ground === 'planet', r);
+}

@@ -878,6 +878,23 @@ A file of its own (`import FuseTerrain from 'fuse-engine/terrain'`), with no pag
 
 The same recipe is the same land in every browser and every version, so a game can keep the recipe and not the mesh. A ball of 24,578 points takes about 0.1 s on a Raspberry Pi 5.
 
+### Gravity on round worlds
+
+Give a solid static body a `pull` to draw loose objects and ordinary walking characters towards its centre. The shape still determines where they land. A sphere gives a smooth surface. Use `shapes.mesh(land.positions, land.indices)` from Fuse Terrain for hills and craters.
+
+    const P = FuseEngine.physics, scene = P.createWorld();
+    P.addBody(scene, { id: 'planet', shape: P.shapes.sphere(25), pull: { r: 25, g: 1 } });
+    P.addBody(scene, { id: 'walker', kind: 'character', shape: P.shapes.capsule(.3, 1.8), p: [0, 25.9, 0] });
+    const view = P.controller(scene, 'walker', { yaw: 0 });
+    P.advance(scene, seconds, { each: () => view.step({ y: 1 }) });
+    engine.setCamera(view.camera(seconds));
+
+- `r` is the radius in metres. `reach` is the distance above that radius where the pull ends. It defaults to one radius. `c` is an optional centre in metres along the body's own axes, relative to the collider centre.
+- `g` multiplies the strength of scene gravity. It defaults to 1. In a zero-gravity scene the reference is 9.81 m/s². Try 0.35 for a moon, where the same jump takes you higher. Zero switches the pull off.
+- `P.gravityAt(scene, [x, y, z])` returns an acceleration vector before the body's gravity scale. The closest surface in range wins, with the first added winning ties. Outside all fields the scene's gravity applies. At the exact centre the source has no direction and is ignored.
+- Movement and facing use the walker's local ground plane. Velocities, forces and impulses use scene axes. The controller returns an `up` vector on a planet. Keep it with the position and target so the view follows the walker at the poles and during a jump between worlds.
+- This applies to the built-in physics controller. The optional Fuse Character moves and water behaviour are separate.
+
 ### Moves for characters: `FuseCharacter`, in `dist/fuse-character.js`
 
 A file of its own (`import FuseCharacter from 'fuse-engine/character'`), so pages without it load nothing more. It gives a character in the game physics the moves of the player in Fuse Quest.

@@ -54,4 +54,64 @@ ok('mistakes are said plainly', says(() => P.addBody(P.createWorld(), { id: 1, k
 // ---- nodes of an open model
 { const cube = (name, s) => ({ name,  ...FuseEngine.shapes.cube(0, 0, 0, s, s, s) }), flat = new Flat(await readModel({ meshes: [cube('Ground', 1), cube('Crate', 1)], nodes: [{ name: 'Ground', mesh: 0, s: [20, 1, 20], t: [0, -.5, 0] }, { name: 'Cart', t: [3, 0, 0], r: [0, Math.SQRT1_2, 0, Math.SQRT1_2], children: [2] }, { name: 'Crate', mesh: 1, t: [0, 4, 0] }] }, {})), sent = [], engine = Object.create(Engine.prototype); Object.assign(engine, { flat, gl: { isContextLost: () => false }, ears: {}, later: [], info: {}, geometry: 1, setTransform(node, m) { sent.push([node, m]); Engine.prototype.setTransform.call(engine, node, m); } }); const w = P.createWorld();
   P.addNode(w, engine, 'Ground', { shape: 'mesh' }); const b = P.addNode(w, engine, 'Crate', { kind: 'dynamic', mass: 3 }); ok('a node gets a body that fits, where it stands in the world', b.id === 'Crate' && close(b.shape.h, [.5, .5, .5]) && close(b.p, [3, 4, 0]), JSON.stringify(b.p)); run(w, 3); ok('it lands on the other node, scaled as it is', near(at(w, 'Crate')[1], .5, .02)); const n = P.show(w, engine); ok('and the picture is told, in the node\'s own terms', n === 1 && sent[0][0] === b.node && close(flat.world[b.node].slice(12, 15), at(w, 'Crate'), 1e-5) && near(sent[0][1][12], 0, .05), sent[0]?.[1].slice(12, 15).map(v => v.toFixed(2)).join()); ok('once', P.show(w, engine) === 0); ok('lines round it can be drawn', P.outline(b).length === 72 && P.outline(P.bodyOf(w, 'Ground')).length % 6 === 0 && P.outline({ ...b, shape: shapes.capsule(.3, 2) }).every(Number.isFinite)); }
+// Local gravity and the frame a walker carries round a planet.
+const planet = (w, id = 'earth', p = [0, 0, 0], r = 10, g = 1) => P.addBody(w, { id, p, shape: shapes.sphere(r), pull: { r, g } });
+{
+  const w = P.createWorld(); planet(w);
+  ok('gravity points inwards at the equator', close(P.gravityAt(w, [11, 0, 0]), [-9.81, 0, 0]));
+  ok('the centre and distant space use scene gravity', close(P.gravityAt(w, [0, 0, 0]), w.gravity) && close(P.gravityAt(w, [21, 0, 0]), w.gravity));
+  planet(w, 'moon', [17, 0, 0], 3, 4);
+  ok('the nearer surface wins', close(P.gravityAt(w, [13, 0, 0]), [39.24, 0, 0]));
+  P.removeBody(w, 'moon'); ok('removing a world removes its gravity', close(P.gravityAt(w, [13, 0, 0]), [-9.81, 0, 0]));
+  const ball = P.addBody(w, { id: 'ball', kind: 'dynamic', p: [13, 0, 0], shape: shapes.sphere(.3) });
+  run(w, 2); ok('a falling ball rests on the equator', close(ball.p, [10.3, 0, 0], .03), ball.p);
+  for (const pull of [{r: 0}, {r: 1, reach: -1}, {r: 1, g: Infinity}, {r: 1, c: [1]}]) ok('invalid field refused', says(() => P.addBody(w, {id:'bad', shape: shapes.sphere(1), pull}), /Gravity/));
+}
+{
+  const w = P.createWorld(); planet(w); const b = walker(w, { p: [0, -10.9, 0] }), view = P.controller(w, 'me', { view: 'first' });
+  run(w, .3); ok('standing underneath', grounded(w) && close(b.character.normal, [0, -1, 0], .001));
+  ok('eyes below the feet at the south pole', view.camera().position[1] < -11 && close(view.camera().up, [0, -1, 0]));
+  view.step({jump:true}); run(w, .45); ok('jump away from the centre', b.p[1] < -12 && !grounded(w), b.p);
+  run(w, 1); ok('land again underneath', grounded(w) && near(b.p[1], -10.9, .005));
+  P.applyImpulse(w, 'me', [0, -100, 0]); ok('an outward impulse lifts the walker', !grounded(w));
+}
+{
+  const w = P.createWorld(); planet(w); const b = walker(w, { p: [0, 10.9, 0] }), view = P.controller(w, 'me', { yaw: 0 });
+  let low = 100, returned = false, error = 0;
+  run(w, 15, () => {
+    view.step({y:1}); low = Math.min(low, b.p[1]); if (low < -10.8 && b.p[1] > 10.8) returned = true;
+    error = Math.max(error, Math.abs(Math.hypot(...b.p) - 10.9));
+  });
+  ok('a full circuit without falling or reversing at the poles', returned && error < .01 && grounded(w), [low, error, ...b.p]);
+  const saved = P.snapshot(w); run(w, .5); const end = [...b.p]; P.restore(w, saved); run(w, .5);
+  ok('a snapshot repeats a curved walk', close(P.bodyOf(w, 'me').p, end, 1e-9));
+}
+{
+  const w = P.createWorld({ gravity: [0, 0, 0] }); planet(w, 'moon', [0, 0, 0], 10, .35);
+  const b = walker(w, { p: [10.9, 0, 0] }); run(w, .2); P.setCharacterInput(w, 'me', { jump: true });
+  run(w, 1.4); ok('the same push takes you higher on a moon, even in space', near(b.p[0], 10.9 + 1.2 / .35, .02), b.p);
+  run(w, 2); ok('come back to the moon', grounded(w));
+}
+{
+  const w = P.createWorld(); planet(w, 'one', [0, 0, 0], 25); planet(w, 'two', [0, 44, 0], 15);
+  const b = walker(w, { p: [0, 25.9, 0], character: {jump: 3} }), view = P.controller(w, 'me');
+  run(w, .25); view.step({jump:true}); let last = view.camera().up, most = 0;
+  run(w, 4, () => { const up = view.camera().up; most = Math.max(most, Math.hypot(...up.map((x,i) => x-last[i]))); last = up; });
+  ok('land on another planet without snapping the camera round', b.character.ground === 'two' && near(b.p[1], 28.1, .01) && last[1] < -.999 && most < .09, [b.p, most]);
+}
+{
+  const { default: terrain } = await import('../dist/fuse-terrain.mjs');
+  const land = terrain.create({ preset: 'moon', relief: 0, sea: 0 }, { round: true, radius: 15 }).build({ detail: 16 });
+  const w = P.createWorld(), offset = [5000, -3000, 2000];
+  P.addBody(w, { id: 'land', p: offset, shape: shapes.mesh(land.positions, land.indices), pull: { r: 15 } });
+  const b = walker(w, { p: [5016, -3000, 2000] }), view = P.controller(w, 'me', { yaw: 0 });
+  run(w, 6, () => view.step({ y: 1 }));
+  ok('walk round a generated mesh far from the origin', grounded(w) && b.p[0] < 5000 && near(Math.hypot(...b.p.map((x,i) => x-offset[i])), 15.9, .12), b.p);
+}
+{
+  const w = P.createWorld({gravity:[0,-20,0]});
+  P.addBody(w, {id:'offset', shape:shapes.sphere(1), q:turnZ(Math.PI/2), pull:{r:5,c:[5,0,0],g:.5,reach:2}});
+  ok('a rotated local centre and a custom reach', close(P.gravityAt(w,[6,5,0]),[-10,0,0]) && close(P.gravityAt(w,[8,5,0]),w.gravity));
+  P.setTransform(w,'offset',{t:[10,0,0]}); ok('moving the source updates its field', close(P.gravityAt(w,[16,5,0]),[-10,0,0]));
+}
 process.exit(bad ? 1 : 0);

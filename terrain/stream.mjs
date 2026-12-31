@@ -7,8 +7,13 @@ const axes = f => {
 
 /** The finest cell neighbourhood of each body. Fold edge neighbours onto the next face. */
 export function collisionTiles(world, points) {
-  const { round, reach, centre, half, up } = world;
+  const { round, reach } = world;
   const level = Math.max(0, Math.min(20, Math.ceil(Math.log2((round ? Math.PI / 2 : 2) * reach / 16))));
+  return nearby(world, points, level);
+}
+
+function nearby(world, points, level) {
+  const { round, centre, half, up } = world;
   const n = 2 ** level, found = new Map();
   const add = (face, x, y) => {
     const key = [face,level,x,y].join('/');
@@ -28,6 +33,7 @@ export function collisionTiles(world, points) {
     } else {
       const index = i => Math.floor(n * (.5 + .5 * p[(up[0]+1+i)%3] / half[i]));
       x = index(0); y = index(1);
+      if (x < -1 || x > n || y < -1 || y > n) continue;
     }
     for (let i = x-1; i <= x+1; i++) for (let j = y-1; j <= y+1; j++) {
       const outX = i < 0 || i >= n, outY = j < 0 || j >= n;
@@ -226,4 +232,93 @@ export function patchStream(world, changed, failed, pool = patchPool(), options)
     if (closed) throw new Error('Terrain stream is closed');
     return advance(previous,target,key=>cache.get(key),capacity,parents);
   }};
+}
+
+/** Local transforms for setCopies, grouped by the mesh to draw. */
+export function scatterCopies(places) {
+  const groups = { tree: [], grass: [], rock: [] };
+  const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  for (const { kind, p, up, size, angle } of places) {
+    const r = cross(up, Math.abs(up[1]) < .9 ? [0,1,0] : [1,0,0]), length = Math.hypot(...r);
+    const right = r.map(v => v/length), forward = cross(right,up);
+    const a = right.map((v,k) => v*Math.cos(angle) + forward[k]*Math.sin(angle));
+    groups[kind].push(...a.map(v=>v*size), 0, ...up.map(v=>v*size), 0, ...cross(a,up).map(v=>v*size), 0, ...p, 1);
+  }
+  return Object.fromEntries(Object.entries(groups).map(([k,v]) => [k, new Float32Array(v)]));
+}
+
+/** Per-world cache. A camera move inside the same neighbourhood makes no new buffers. */
+export function scatterStream(world, density = 1) {
+  let active = new Map(), last = '';
+  return points => {
+    const tiles = nearby(world, points, world.scatterLevel);
+    const key = tiles.map(t=>t.key).join(',');
+    if (key === last) return null;
+    const next = new Map();
+    for (const t of tiles) next.set(t.key, active.get(t.key) ?? world.scatter(t.face,t.x,t.y,density));
+    const copies = scatterCopies([...next.values()].flat());
+    active = next;
+    last = key;
+    return copies;
+  };
+}
+
+/** Share one worker. While it is busy keep only the latest camera request per world. */
+export function scatterPool(url = new URL('./scatter-worker.mjs',import.meta.url)) {
+  const worker = new Worker(url,{type:'module'}), clients = new Map();
+  let serial = 0, busy = false, stopped = false;
+  function pump() {
+    if (busy || stopped) return;
+    for (const [id,c] of clients) {
+      if (!c.next) continue;
+      clients.delete(id);clients.set(id,c);
+      busy = true;
+      worker.postMessage({id,...c.setup,points:c.next});
+      c.next = c.setup = null;
+      break;
+    }
+  }
+  function close() {
+    stopped = true;
+    worker.terminate();
+    clients.clear();
+  }
+  worker.onerror = e => {
+    const listeners = [...clients.values()];
+    close();
+    for (const c of listeners) c.fail(new Error(e.message || 'Scatter worker failed'));
+  };
+  worker.onmessage = ({data:{id,error,groups}}) => {
+    busy = false;
+    const c = clients.get(id);
+    try {
+      if (!c) return;
+      if (error) { c.close();c.fail(new Error(error)); }
+      else {
+        if (groups) c.latest = groups;
+        if (!c.next && c.latest) { const result = c.latest; c.latest = null; c.show(result); }
+      }
+    } finally { pump(); }
+  };
+  function register(world,density,show,fail) {
+    if (stopped) throw Error('Scatter worker stopped');
+    const id = ++serial, {round,radius,half,up,centre} = world;
+    const setup = {recipe:world.settings,shape:{round,radius,half,up,centre},density};
+    const c = {setup,show,fail,close:release};
+    clients.set(id,c);
+    function release() {
+      if (!clients.delete(id)) return;
+      if (!clients.size) close();
+      else if (!c.setup) worker.postMessage({id,remove:true});
+    }
+    let stamp = '';
+    return {close:release, view(points) {
+      if (!clients.has(id)) throw Error('Scatter stream closed');
+      const key = nearby(world,points,world.scatterLevel).map(t=>t.key).join(',');
+      if (key === stamp) return;
+      stamp = key;
+      c.next = points.map(p=>Array.from(p));pump();
+    }};
+  }
+  return {register,close};
 }

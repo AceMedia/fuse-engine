@@ -88,8 +88,10 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
     return rise(x / l, y / l, z / l, fine / reach);
   }
   function colour(x, y, z, h, level, out, at) {
-    const t = set.relief ? h / (set.relief * reach) : 0, n = noise(x * 5.3 + 2, y * 5.3, z * 5.3), damp = .5 + .9 * noise(x * 1.7 + 50, y * 1.7, z * 1.7) + .25 * n, lat = round ? Math.sqrt(y * y) : .35, heat = 1 - lat * lat - Math.max(0, t) * .55 + .12 * n, [shore, low, lush, dry, rock, top, bed] = colours;
+    const t = set.relief ? h / (set.relief * reach) : 0, n = noise(x * 5.3 + 2, y * 5.3, z * 5.3), damp = .5 + .9 * noise(x * 1.7 + 50, y * 1.7, z * 1.7) + .25 * n, lat = round ? Math.sqrt(y * y) : .35, heat = 1 - lat * lat - Math.max(0, t) * .55 + .12 * n;
     const wetness = ease(.3, .75, damp), arid = ease(.55, .8, heat) * (1 - ease(.25, .5, damp)), steep = ease(.93, .8, level + .04 * n), snow = look.cold ? ease(look.cold * .3 + .02, look.cold * .3 - .06, heat) : ease(.72, .95, t + .1 * n), beach = wet ? ease(.045, .02, t + .008 * n) : 0, deep = wet ? ease(0, -.12, t) : 0, shade = 1 + .1 * n + .08 * noise(x * 23, y * 23 + 7, z * 23);
+    if (!out) return { wetness, arid, steep, snow, beach };
+    const [shore, low, lush, dry, rock, top, bed] = colours;
     for (let k = 0; k < 3; k++) { let c = mixTo(low[k], lush[k], wetness); c = mixTo(c, dry[k], arid); c = mixTo(c, top[k], snow * (1 - steep * .7)); c = mixTo(c, rock[k], steep * (1 - snow * .4)); c = mixTo(c, shore[k], beach * (1 - snow) * (1 - steep)); out[at + k] = clampTo(mixTo(c, bed[k] * .6, deep) * shade, 0, 1); }
   }
   function quad(tri, a, b, c, d) {
@@ -249,7 +251,37 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
     edge.forEach((k, i) => { const j = (i + 1) % edge.length; quad(tri, edge[j], k, count + i, count + j); });
     return { ...info, ...mesh, indices: Uint32Array.from(tri) };
   }
-  return { heightBound: 32 * scale, patches, patch, settings: set, round, radius: round ? radius : null, reach, centre: [...centre], half: [...half], up: [axis, sign], relief: set.relief * reach, height, build, water };
+  const scatterLevel = Math.max(0, depth - 1);
+  function scatter(face, x, y, density = 1) {
+    tile(face, scatterLevel, x, y);
+    if (!Number.isFinite(density) || density < 0 || density > 1) throw RangeError('Invalid scatter density');
+    const cells = 8, n = cells * 2 ** scatterLevel, places = [];
+    const vertical = [0, 0, 0]; vertical[axis] = sign;
+    const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const area = round ? 1 : half[0] * half[1] / (reach * reach);
+    for (let i = x*cells; i < (x+1)*cells; i++) for (let j = y*cells; j < (y+1)*cells; j++) {
+      const draw = k => chance(i, j, face*16+k, set.seed);
+      if (draw(1) >= density * area * Math.min(1, (span/n/3)**2)) continue;
+      const q = sample(face, i+.12+.76*draw(2), j+.12+.76*draw(3), n);
+      const h = rise(...q, 0);
+      if (wet && h <= 0) continue;
+      const p = [], up = round ? q : vertical;
+      put(q, 0, h, p);
+      const r = cross(up, Math.abs(up[1]) < .9 ? [0,1,0] : [1,0,0]), length = Math.hypot(...r);
+      const right = r.map(v => v / length), forward = cross(right, up);
+      const slope = v => (height(...p.map((a,k) => a + .25*v[k])) - h) * 4;
+      const level = 1 / Math.hypot(1, slope(right), slope(forward));
+      if (level < .72) continue;
+      const { wetness, arid, steep, snow, beach } = colour(...q, h, level);
+      const growth = set.preset === 'earth' ? (1-arid)*(1-steep)*(1-snow)*(1-beach) : 0;
+      const roll = draw(4);
+      const kind = roll < .12 ? 'rock' : roll < .12+.22*growth*wetness ? 'tree' : roll < .12+.8*growth ? 'grass' : null;
+      if (!kind) continue;
+      places.push({ kind, p, up, size: .65 + draw(5)*.7, angle: draw(6)*Math.PI*2 });
+    }
+    return places;
+  }
+  return { scatterLevel, scatter, heightBound: 32 * scale, patches, patch, settings: set, round, radius: round ? radius : null, reach, centre: [...centre], half: [...half], up: [axis, sign], relief: set.relief * reach, height, build, water };
 }
 
 export { PRESETS, LIMITS, NAMES, settings, create };

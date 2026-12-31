@@ -3,6 +3,10 @@
 = 0.10.0 =
 Not released yet
 
+* I fixed selection and wireframe drawing for copies with one simpler shape at a distance.
+
+* I added seeded positions for trees, grass and rocks. A separate worker can prepare the copies while the camera moves.
+
 * I added terrain patches for large worlds. A patch can split into four as the camera approaches, with the parent covering the ground until all four pieces are ready.
 
 * I let editors update a run of triangle indices and a second set of texture coordinates without rebuilding a whole static mesh. I also added a camera setting to keep nearby objects in view in large scenes.

@@ -115,7 +115,8 @@ Object.assign(Engine.prototype, {
   copiesFrom(n) { const { gl } = this, S = EACH_COPY * 4, o = n * S; for (let k = 0; k < 3; k++) gl.vertexAttribPointer(8 + k, 4, gl.FLOAT, false, S, o + k * 16); gl.vertexAttribPointer(11, 4, gl.UNSIGNED_BYTE, true, S, o + 48); gl.vertexAttribIPointer(12, 1, gl.UNSIGNED_INT, S, o + 52); },
   // runs of copies: [from, count ...]. WebGL has no first copy in a draw, so where a run begins later the list is pointed at from there
   drawRuns(c, runs, lines) {
-    const { gl } = this, s = c.shape, n = lines ? s.lineN : s.count, at = lines ? 'lineFirst' : 'first'; if (!n || !runs.length) return; gl.bindVertexArray(lines ? c.lineVao : c.vao); for (let i = 0; i < runs.length; i += 2) { if (c[at] !== runs[i]) { gl.bindBuffer(gl.ARRAY_BUFFER, c.list); this.copiesFrom(c[at] = runs[i]); } gl.drawElementsInstanced(lines ? gl.LINES : gl.TRIANGLES, n, gl.UNSIGNED_INT, 0, runs[i + 1]); }
+    if (!runs.length) return; // A mesh with one simpler shape has no card for the empty third span.
+    const { gl } = this, s = c.shape, n = lines ? s.lineN : s.count, at = lines ? 'lineFirst' : 'first'; if (!n) return; gl.bindVertexArray(lines ? c.lineVao : c.vao); for (let i = 0; i < runs.length; i += 2) { if (c[at] !== runs[i]) { gl.bindBuffer(gl.ARRAY_BUFFER, c.list); this.copiesFrom(c[at] = runs[i]); } gl.drawElementsInstanced(lines ? gl.LINES : gl.TRIANGLES, n, gl.UNSIGNED_INT, 0, runs[i + 1]); }
   },
   // every batch, or those in sight. what: which of them; q: the program, where it looks at shadows
   drawCopies(cards, see, tally, what = () => true, q) {

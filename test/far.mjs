@@ -1,6 +1,17 @@
 // Checks, without a browser, for simpler shapes of far copies: how the meshes are made, and which copy wears which. The card is a stand-in.
 import fs from 'fs'; import path from 'path'; const src = path.join(path.dirname(new URL(import.meta.url).pathname), '../src'), X = {}; new Function('globalThis', fs.readdirSync(src).filter(f => /^\d.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(src, f), 'utf8')).join('\n') + ';globalThis.X={Engine,Flat,FuseEngine,readModel,mergeOptions,DEFAULTS,M,V,edgesOf,CELL,simplify,facet,farKey}')(X); const { Engine, Flat, FuseEngine, readModel, mergeOptions, DEFAULTS, M, V, edgesOf, CELL, simplify, facet } = X.X;
 let bad = 0; const ok = (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; }, says = f => { try { f(); return false; } catch (e) { return e.code === 'unsupported' && e.message; } };
+// The span lists always have three entries, even when there is only one simpler mesh.
+{
+  const e = Object.create(Engine.prototype), drawn = [];
+  e.simple = true;
+  e.gl = new Proxy({ drawElementsInstanced: (...args) => drawn.push(args[4]) }, { get: (t,k) => t[k] ?? (() => {}) });
+  const spans = () => [[0,2],[2,3],[]], shape = { count:3, lineN:6 };
+  const c = { shape, b:{ lv:true, spans, spansOf:spans }, far:[{shape}] };
+  e.drawOwn(c,{});
+  e.drawCopyLines(c);
+  ok('selection and wireframe skip the empty third span with one simpler mesh', drawn.join(',') === '2,3,2,3', drawn);
+}
 let seed = 5; const R = (n = 0) => { const v = (seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 1013904223 >>> 0) / 4294967296; return n ? Math.floor(v * n) : v; };
 const ball = (d = 30, r = 1) => { const b = FuseEngine.shapes.ball(r, d); return { pos: Float32Array.from(b.positions), nrm: Float32Array.from(b.normals), idx: Uint32Array.from(b.indices) }; }, tris = p => p.idx.length / 3;
 const away = (p, x) => { let best = Infinity; for (let t = 0; t < p.idx.length; t += 3) { const [a, b, c] = [0, 1, 2].map(k => Array.from(p.pos.subarray(p.idx[t + k] * 3, p.idx[t + k] * 3 + 3))), e = V.sub(b, a), f = V.sub(c, a), q = V.sub(x, a), ee = V.dot(e, e), ef = V.dot(e, f), ff = V.dot(f, f), qe = V.dot(q, e), qf = V.dot(q, f), D = ee * ff - ef * ef, u = (ff * qe - ef * qf) / D, v = (ee * qf - ef * qe) / D, one = z => Math.min(1, Math.max(0, z)), gap = (u, v) => V.len(V.sub(q, V.add(V.mul(e, u), V.mul(f, v)))); if (D > 0 && u >= 0 && v >= 0 && u + v <= 1) best = Math.min(best, gap(u, v)); else { const w = one((ee - ef + qf - qe) / (ee - 2 * ef + ff)); best = Math.min(best, gap(one(qe / ee), 0), gap(0, one(qf / ff)), gap(1 - w, w)); } } return best; };

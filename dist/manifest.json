@@ -3,21 +3,21 @@
  "files": [
   {
    "name": "fuse-viewer.js",
-   "bytes": 889101,
-   "integrity": "sha384-cA4VmWIda69+g4F8mY0fIkSaAjRIWF5NAEbDwWDsKW04JeJYKvIUmCH2jEccDTFp",
-   "sha256": "011fdbac96d6bd34dacef1ba80a50c80af802ac1100ede7429a8e126cb2bfc8d"
+   "bytes": 889186,
+   "integrity": "sha384-5o+q3iYQWY9gG1mE9AjAM6BYRXripGrZQ3JZY1XSAYHjTHyDS1AqSN8p0ZEGXNbL",
+   "sha256": "67cf3c327307b4488376af90e050569c3166233b0c8d7305da19a3bf4648e411"
   },
   {
    "name": "fuse-engine.js",
-   "bytes": 880706,
-   "integrity": "sha384-vgVySuuWJNJgLMQ9uucYKFbpF8hWxMzFUhtIfYNrb/0aNDA+PynqFn9GgOcQNQA9",
-   "sha256": "040a0254fef61f85432845551330f6c294337bdbddce0ec64ef42e95f399961d"
+   "bytes": 880791,
+   "integrity": "sha384-kff6GoXC3AM3il8yjO5P78nd5Y97gL+3tgfJvh/3HZheQruRM/xNpJXTt7SicFUR",
+   "sha256": "0ac50de2c6c8a2cd1fcea033614421dc7f4ab52254c5975edbf6a48cff0f350e"
   },
   {
    "name": "fuse-engine.mjs",
-   "bytes": 880547,
-   "integrity": "sha384-+rohwr6HVR9Qvi9qW5qafqTzpxkpKhiP4EIBYS4VAjAxANkBkAeZsCHynoDshZ7a",
-   "sha256": "3f2df341ac5a648b5a236a9c51cd58d067bbb170c58889461b794ab7ce6c5650"
+   "bytes": 880632,
+   "integrity": "sha384-1bgWQkVjfCdOOGGeRxn3LplaYbjvu6r9bRWkKNfEHoqEp7QGbsxWtw38AEEoFX5E",
+   "sha256": "dc255ca11105f7bb39d3e2fda40faeadfe15c75d0e104e828631866587d37420"
   },
   {
    "name": "fuse-synth.js",
@@ -69,15 +69,15 @@
   },
   {
    "name": "fuse-terrain.js",
-   "bytes": 20999,
-   "integrity": "sha384-M0ppt1+4cOJwgc1Vp19786HasWiRPrxSFJGIEmaE+aLelnxBoK3aT7LXp21dqE3x",
-   "sha256": "480b0aab83b6437c7978e3ffa9cde81482c82184f1d59d717c35b94b939ecd15"
+   "bytes": 22848,
+   "integrity": "sha384-hwHUHNmQMNiYouurkODzjszbF3psAj3E5WiXGtSSCzLoyeSACCaxmjCK0bBR+Wmx",
+   "sha256": "a0c0ca6b861b768e1c282f9e64e7dbdc6992a2e47c995d89d9e14b58c167582a"
   },
   {
    "name": "fuse-terrain.mjs",
-   "bytes": 20835,
-   "integrity": "sha384-YzNNXeztZ8dCuxyJZ3m28COW97Bw1b2lZFlSUYQ48CMvAhDLuWUIIavdgwE7PyPl",
-   "sha256": "7fb06fa8e3ba4c25a97d51207a9f678f2cdbe148aea6625cf37e20df218d45bb"
+   "bytes": 22684,
+   "integrity": "sha384-M3Wp5WRWGznVkFvAqY9cn4j59CWl5dPy+dqJobc6M/p8xHUZjnlpETH/7lmsr93O",
+   "sha256": "50d3ff5f72bfecd8f993a16b7d773e9ae043a0dad323aa378cc82673fafadc0a"
   },
   {
    "name": "fuse-upscale.js",
@@ -105,9 +105,9 @@
   },
   {
    "name": "embed.html",
-   "bytes": 884663,
-   "integrity": "sha384-mcAMHLzEPCgRTHGqvvfY9C8mXvZzViFY/yFYIfBUs+p1fL8ZxeWz6bRDvPLWpvsQ",
-   "sha256": "559381f9f7331b62945219ef35e470dfe6c8c7fcfac5f1308d0f62a3f6e3b52c"
+   "bytes": 884748,
+   "integrity": "sha384-ZlRIv18DccIWNyH1q9QIAMSuci0FcQ2noMV2incKNKdjnYwAMNp5HiEO+Eb/VrTY",
+   "sha256": "755cf7c80b120448c83f74e609ba7c07e46539726727d56583d50d52b95b4d42"
   }
  ]
 }

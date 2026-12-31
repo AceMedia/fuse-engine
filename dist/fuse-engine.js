@@ -1075,6 +1075,7 @@ vec3 toS(vec3 c){ c=clamp(c,0.,1.); return mix(12.92*c,1.055*pow(max(c,vec3(1e-6
 vec3 look(vec3 c){ if(uView==4)return c; c=max(c,vec3(0.))*uExp; if(uView==3)return clamp(c,0.,1.);
  if(uView==0){ float p=max(c.r,max(c.g,c.b)); if(p>.76){ float n=1.-.0576/(p-.52); c*=n/p; c=mix(c,vec3(n),1.-1./(.15*(p-n)+1.)); } } // bright colours keep their hue, after the Khronos PBR Neutral curve (Apache 2.0)
  if(uView==5){ c=mat3(.88,.055,.05, .085,.89,.10, .035,.055,.85)*max(c,1e-6); vec3 y=1./(1.+exp(-.7316*log2(c/.18)+.02)); y=mix(y,y*y*(3.-2.*y),.42); return clamp(mat3(1.13,-.055,-.05, -.095,1.115,-.10, -.035,-.06,1.15)*y,0.,1.); } // our own film curve, from the doughnut picture
+ if(uView==6){ c=mat3(.59719,.07600,.02840, .35458,.90834,.13383, .04823,.01566,.83777)*(c/.6); c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.4329510)+.238081); return toS(clamp(mat3(1.60475,-.10208,-.00327, -.53108,1.10813,-.07276, -.07367,-.00605,1.07602)*c,0.,1.)); } // Stephen Hill's fit of the ACES film curve
  if(uView==1){ c*=.72; c=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.); } // Narkowicz's public-domain filmic fit
  return toS(c); }
 `;
@@ -1333,7 +1334,7 @@ class GL {
   constructor(canvas, opt) {
     const got = askFor(canvas, opt.powerPreference), gl = this.gl = got.gl; if (gl.isContextLost()) throw refusal('lost', '', 'context-lost');
     if (!gl.getExtension('EXT_color_buffer_float')) throw refusal('missing-feature'); drew = true;
-    this.blend32 = !!gl.getExtension('EXT_float_blend'); this.par = gl.getExtension('KHR_parallel_shader_compile'); this.aniso = gl.getExtension('EXT_texture_filter_anisotropic'); this.max = gl.getParameter(gl.MAX_TEXTURE_SIZE); this.maxRb = Math.min(this.max, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)); this.held = new Map; this.bytes = 0; this.progs = {}; const ms = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES); this.ms = ms && ms.length ? Math.min(4, ms[0]) : 0; const m8 = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES); this.ms8 = m8 && m8.length ? Math.min(4, m8[0]) : 0; this.finest = this.aniso ? Math.min(8, gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1; // all asked now: in Firefox a question later on waits for whatever shader is being built
+    this.blend32 = !!gl.getExtension('EXT_float_blend'); this.par = gl.getExtension('KHR_parallel_shader_compile'); this.aniso = gl.getExtension('EXT_texture_filter_anisotropic'); this.max = gl.getParameter(gl.MAX_TEXTURE_SIZE); this.deep = Math.min(2048, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) || 256); this.maxRb = Math.min(this.max, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)); this.held = new Map; this.bytes = 0; this.progs = {}; const ms = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES); this.ms = ms && ms.length ? Math.min(4, ms[0]) : 0; const m8 = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES); this.ms8 = m8 && m8.length ? Math.min(4, m8[0]) : 0; this.finest = this.aniso ? Math.min(8, gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1; // all asked now: in Firefox a question later on waits for whatever shader is being built
     this.none = this.tex2(1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); this.noneA = this.arr(1, 1, 1, gl.RGBA8, 1, gl.LINEAR); this.noneU = this.tex2(1, 1, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array(4)); this.noneS = this.shadows(1, 1); this.none3 = this.block([1, 1, 1], new Uint8Array(2)); this.vao = this.hold('VertexArray', gl.createVertexArray(), 0);
     const x = gl.getExtension('WEBGL_debug_renderer_info'); this.card = x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); this.slow = SOFT.test(this.card) || (got.known && !opt.back ? got.slow : slowHere());
     if (!this.par) this.line = new Line(gl, q => this.launch(q), q => this.finish(q));
@@ -1565,7 +1566,7 @@ function packGrids(list, max) {
 function clothBack(nv, r) { const i = 1 / Math.max(1e-3, r * r), so = Math.sqrt(1 - nv * nv), N = 40; let s = 0; for (let a = 0; a < N; a++) { const e = (a + .5) / N, nl = e * e, sl = Math.sqrt(1 - nl * nl); for (let b = 0; b < N; b++) { const p = (b + .5) / N * Math.PI, x = so + sl * Math.cos(p), y = sl * Math.sin(p), z = nv + nl; s += (2 + i) * Math.pow(Math.max(0, 1 - z * z / (x * x + y * y + z * z)), i / 2) / (4 * (nl + nv - nl * nv)) * nl * 2 * e; } } return s / N / N; }
 
 // ---- the engine
-const MODES = ['wireframe', 'solid', 'preview', 'rendered', 'stylised'], VIEWS = ['natural', 'filmic', 'standard', 'raw', 'photo'], viewNo = v => v === 'photo' ? 5 : Math.max(0, VIEWS.indexOf(v));
+const MODES = ['wireframe', 'solid', 'preview', 'rendered', 'stylised'], VIEWS = ['natural', 'filmic', 'standard', 'raw', 'photo', 'aces'], viewNo = v => v === 'photo' ? 5 : v === 'aces' ? 6 : Math.max(0, VIEWS.indexOf(v));
 const PRESETS = { quick: { resolution: .5, samples: 16 }, normal: { resolution: 1, samples: 128 }, good: { resolution: 1, samples: 512 }, best: { resolution: 1, samples: 2000 } };
 const DEFAULTS = { resolution: 1, renderScale: 1, sharpStill: true, samples: 256, bounces: 6, volumeBounces: 64, clamp: 10, denoise: true, clearGlassShadows: true, exposure: 0, view: 'natural', look: { bloom: 0, threshold: 1, radius: .5, contrast: 1, saturation: 1, temperature: 0, tint: 0, vignette: 0 }, grid: false, backdrop: null, transparent: false, steady: false, cull: true, farShadows: 0, shadows: null, floor: false, wire: { colour: [.82, .85, .9], hidden: false, width: 1 }, solid: { colour: 'material', single: [.75, .75, .77], cavity: true, light: 'studio' }, stylised: { rows: 270, levels: 16, dither: 1, outline: 1, style: 'pixel', cel: { bands: 3, soft: 0, shadow: .55, line: 2, lineColour: [.05, .04, .08], creases: 1, rim: .25 }, handheld: { rows: 144, palette: 'green', dither: 1, contrast: 1.2, outline: 1 }, console: { rows: 240, snap: 1, affine: 1, texels: 256, levels: 32, dither: 1, outline: 0, fog: 0, fogColour: null } } };
 const mergeOptions = (a, b) => { const o = { ...a }; for (const k in b || {}) if (k in DEFAULTS && b[k] !== undefined) o[k] = a[k] && typeof a[k] === 'object' && !Array.isArray(a[k]) && b[k] && typeof b[k] === 'object' && k !== 'floor' && k !== 'backdrop' ? { ...a[k], ...b[k] } : b[k]; if (b && b.stylised && a.stylised) for (const k of ['cel', 'handheld', 'console']) o.stylised[k] = { ...a.stylised[k], ...b.stylised[k] }; return o; };
@@ -1607,7 +1608,7 @@ class Engine {
   drawsWith(mode, s) {
     const o = s.options, k = this.lookFor(s), st = STYLES[styleFor(mode, o)] || STYLES.pixel, glow = k && k.bloom > 0 && 'glow', dots = this.motesFor(s).length > 0, many = !!this.flat && this.flat.batches.length > 0, bend = this.flat && this.flat.waiting && this.flat.waiting.size && 'bend';
     if (mode === 'rendered') return ['spec', 'show', ...(s.live ? o.grid || dropNumbers(s)[3] ? ['geo', many && 'geoI', 'ground'] : [] : [o.denoise && 'clean0', o.denoise && 'clean', dots && 'mote', dots && 'shadow']), k && 'grade', glow, bend].filter(Boolean);
-    return [mode !== 'wireframe' && this.flat?.air?.length && 'atmosphere', st.shade, st.join, 'copy', st.geo, 'shadow', 'spec', mode === 'wireframe' && 'line', ...(many ? [st.shade + 'I', st.geo + 'I', 'shadowI', mode === 'wireframe' && 'lineI'] : []), dots && 'mote', (glow || st.join === 'join' && (k || dots)) && 'join2', glow, bend].filter(Boolean);
+    return [mode !== 'wireframe' && this.flat?.air?.length && 'atmosphere', st.shade, st.join, 'copy', st.geo, 'shadow', 'spec', mode === 'wireframe' && 'line', ...(many ? [st.shade + 'I', st.geo + 'I', 'shadowI', mode === 'wireframe' && 'lineI'] : []), dots && 'mote', this.stage?.lens && 'soft', (glow || st.join === 'join' && (k || dots)) && 'join2', glow, bend].filter(Boolean);
   }
   // which parts of the path tracer a picture calls for
   needs(s) {
@@ -1643,7 +1644,7 @@ class Engine {
   // all colour pictures go in one stack and all data pictures in another, so a whole model is one draw
   pictures() {
     const { g, gl, flat, m } = this, kinds = { colours: { ifmt: gl.SRGB8_ALPHA8, keys: ['colour', 'emission', 'light'], list: [] }, data: { ifmt: gl.RGBA8, keys: ['rough', 'normal', 'occlusion'], list: [] } }; this.layers = new WeakMap; this.dots = new Map; m.sizes = [1, 1]; m.places = [];
-    for (const k in kinds) { const q = kinds[k]; for (const mt of flat.materials) for (const s of q.keys) { const t = mt.tex[s]; if (!t || !flat.pictures[t.picture]) continue; const id = t.picture + (t.nearest ? 'n' : '') + (mt.atlas && s !== 'light' ? 'a' : ''); let i = q.list.findIndex(x => x.id === id); if (i < 0 && q.list.length < 256) i = q.list.push({ id, t, atlas: mt.atlas && s !== 'light' }) - 1; this.layers.set(t, i); } }
+    for (const k in kinds) { const q = kinds[k]; for (const mt of flat.materials) for (const s of q.keys) { const t = mt.tex[s]; if (!t || !flat.pictures[t.picture]) continue; const id = t.picture + (t.nearest ? 'n' : '') + (mt.atlas && s !== 'light' ? 'a' : ''); let i = q.list.findIndex(x => x.id === id); if (i < 0 && q.list.length < (g.deep || 256)) i = q.list.push({ id, t, atlas: mt.atlas && s !== 'light' }) - 1; this.layers.set(t, i); } }
     const total = kinds.colours.list.length + kinds.data.list.length; Object.keys(kinds).forEach((k, ki) => {
       const q = kinds[k]; if (!q.list.length) return; let big = 1; for (const x of q.list) { const b = flat.pictures[x.t.picture].bitmap; big = Math.max(big, b.width, b.height); } let size = Math.min(this.opt.maxTextureSize, g.max, 1 << Math.ceil(Math.log2(big))); while (size > 64 && size * size * 4 * 4 / 3 * total > this.opt.textureBudgetMB * 1048576) size /= 2; if (size < big) flat.model.warnings.push(`${ki ? 'Data' : 'Colour'} pictures were shrunk from ${big} to ${size} dots to fit the limits set`);
       const levels = Math.log2(size) + 1, arr = m[k] = g.arr(size, size, q.list.length, q.ifmt, levels, gl.LINEAR), fb = g.hold('Framebuffer', gl.createFramebuffer(), 0); m.sizes[ki] = size; if (g.aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, g.finest);
@@ -1742,7 +1743,7 @@ class Engine {
     const m = c.matrix ? [...c.matrix] : M.look(c.position || [0, 0, 5], c.target || [0, 0, 0], c.up), a = w / h; for (let k = 0; k < 3; k++) { const l = Math.hypot(m[k * 4], m[k * 4 + 1], m[k * 4 + 2]) || 1; for (let j = 0; j < 3; j++) m[k * 4 + j] /= l; m[k * 4 + 3] = 0; } m[15] = 1; let hw, hh, ox, oy, flat, near = c.near; const P = c.projectionMatrix, round = traced ? { equirect: 2, fisheye: 3 }[c.projection] || 0 : 0;
     if (P) { flat = Math.abs(P[11]) < 1e-9; hw = 1 / P[0]; hh = 1 / P[5]; ox = flat ? -P[12] / P[0] : P[8] / P[0]; oy = flat ? -P[13] / P[5] : P[9] / P[5]; if (near == null) near = flat ? (P[14] + 1) / P[10] : P[14] / (P[10] - 1); }
     else { flat = c.projection === 'orthographic'; if (round) { const f = c.fov || Math.PI, lo = c.longitude || [-Math.PI, Math.PI], la = c.latitude || [-Math.PI / 2, Math.PI / 2]; if (round === 2) { hw = (lo[1] - lo[0]) / 2; hh = (la[1] - la[0]) / 2; } else { hw = hh = f / 2; } } else if (flat) { hh = (c.orthoHeight || 2) / 2; hw = hh * a; } else if (c.lens) { const t = (c.sensor || 36) / 2 / c.lens, fit = c.sensorFit && c.sensorFit !== 'auto' ? c.sensorFit : a >= 1 ? 'horizontal' : 'vertical'; if (fit === 'horizontal') { hw = t; hh = t / a; } else { hh = t; hw = t * a; } } else { hh = Math.tan((c.fovY || .69) / 2); hw = hh * a; } const big = 2 * Math.max(hw, hh); ox = (c.shiftX || 0) * big; oy = (c.shiftY || 0) * big; if (round) { const lo = c.longitude || [-Math.PI, Math.PI], la = c.latitude || [-Math.PI / 2, Math.PI / 2]; ox = round === 2 ? (lo[0] + lo[1]) / 2 : 0; oy = round === 2 ? (la[0] + la[1]) / 2 : 0; } }
-    const V0 = M.inv(m), b = this.flat ? this.flat.bounds : { centre: [0, 0, 0], radius: 1 }, d = -M.point(V0, b.centre)[2], r = b.radius * 7.2; let n = Math.max(d - b.radius * 1.05, (d + r) * 5e-4, 1e-6), f = Math.max(d + r, n * 2); if (flat) n = d - r; else if (low != null) n = Math.max(Math.min(n, Math.abs(m[13] - low) * .5), (d + r) * 2e-4); if (!flat && !P && !traced && Number.isFinite(c.maxAutoNear) && c.maxAutoNear > 0) n = Math.min(n, Math.max(1e-6, c.maxAutoNear)); if (near != null) n = Math.max(n, near); if (c.far) f = Math.max(n * 1.001 + 1e-6, Math.min(f, c.far)); if (f <= n) f = n + r; let ap = c.aperture || 0; if (c.fStop && c.lens) ap = c.lens / 1000 / c.fStop / 2;
+    const V0 = M.inv(m), b = this.flat ? this.flat.bounds : { centre: [0, 0, 0], radius: 1 }, d = -M.point(V0, b.centre)[2], r = b.radius * 7.2; let n = Math.max(d - b.radius * 1.05, (d + r) * 5e-4, 1e-6), f = Math.max(d + r, n * 2); if (flat) n = d - r; else if (low != null) n = Math.max(Math.min(n, Math.abs(m[13] - low) * .5), (d + r) * 2e-4); if (!flat && !P && !traced && Number.isFinite(c.maxAutoNear) && c.maxAutoNear > 0) n = Math.min(n, Math.max(1e-6, c.maxAutoNear)); if (near != null) n = Math.max(n, near); if (c.far) f = Math.max(n * 1.001 + 1e-6, Math.min(f, c.far)); if (f <= n) f = n + r; if (this.stage && c.near && c.far) { n = c.near; f = c.far; } let ap = c.aperture || 0; if (c.fStop && c.lens) ap = c.lens / 1000 / c.fStop / 2;
     return { m, V: V0, hw, hh, ox, oy, flat, kind: round || (flat ? 1 : 0), near: n, far: f, clip: near ?? (flat ? n : 0), eye: [m[12], m[13], m[14]], fwd: [-m[8], -m[9], -m[10]], dof: [ap, c.focus || d], P: (jx = 0, jy = 0) => M.proj(hw, hh, ox + jx * hw, oy + jy * hh, n, f, flat) };
   }
 
@@ -1750,7 +1751,7 @@ class Engine {
   frameSet(w, h, old, ms) {
     if (old && old.w === w && old.h === h && old.ms === ms) return old; this.dropFrame(old); const { g, gl } = this, F = { w, h, ms }; F.col = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.geoT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.NEAREST); F.d = g.rb(w, h, gl.DEPTH_COMPONENT24, 0, 4); F.geo = g.fbo([F.geoT], F.d); if (ms) { F.mc = g.rb(w, h, gl.RGBA16F, ms, 8); F.md = g.rb(w, h, gl.DEPTH_COMPONENT24, ms, 4); F.draw = g.fbo([F.mc], F.md); F.res = g.fbo([F.col]); } else F.draw = F.res = g.fbo([F.col], F.d); F.accT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.acc = g.fbo([F.accT]); F.oneT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.NEAREST); F.one = g.fbo([F.oneT]); return F;
   }
-  dropFrame(F) { if (F) { this.g.free(F.col, F.geoT, F.d, F.geo, F.mc, F.md, F.draw, F.res, F.accT, F.acc, F.oneT, F.one, F.behind, F.moteT, F.moteF, F.glow ? F.glow.held : []); } }
+  dropFrame(F) { if (F) { this.g.free(F.col, F.geoT, F.d, F.geo, F.mc, F.md, F.draw, F.res, F.accT, F.acc, F.oneT, F.one, F.behind, F.moteT, F.moteF, F.softT, F.soft, F.glow ? F.glow.held : []); } }
   // one pass of any mode except the path tracer, averaged into F.acc
   drawTriangles(F, s, i) {
     this.simple = !!this.live && F === this.live.F && this.farSet !== false && this.flat.batches.length > 0; if (this.simple) this.farReady(); this.bend(); const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', style = styleFor(mode, o), st = STYLES[style] || STYLES.pixel, own = style && style !== 'pixel' ? styleNumbers(style, o, w, h) : null, styl = !!style && style !== 'cel', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps(s, !!this.live && F === this.live.F);
@@ -1758,14 +1759,15 @@ class Engine {
     const base = { uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h, ...(own && own.draw) };
     const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, seen = o.cull === false ? null : this.inParts(VP), many = this.copiesFor(cam, styl ? h : this.canvas.height), sees = many.length && o.cull !== false ? edgesOf(VP) : null, tally = { triangles: 0, of: 0, ...(many.length ? { copies: 0, draws: 0 } : {}) }, all = (from, n) => { gl.bindVertexArray(m.vao); tally.of += n / 3; if (!seen) { tally.triangles += n / 3; gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); return; } for (let i = 0; i < seen.length; i += 2) { const a = Math.max(from, seen[i]), b = Math.min(from + n, seen[i] + seen[i + 1]); if (b > a) { tally.triangles += (b - a) / 3; gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); } } }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const N = flat.idx.length, clear = solid || wire ? N : flat.solidCount; if (floor) this.putFloor(fl);
-    if (!wire || o.grid) { target(F.geo); if (many.length) { g.set(g.use(st.geo + 'I'), base); this.drawCopies(many, sees, tally); } const q = g.use(st.geo); g.set(q, base); all(0, N); if (floor) ground(); }
+    if (!wire || o.grid) { target(F.geo); if (many.length) { g.set(g.use(st.geo + 'I'), base); this.drawCopies(many, sees, tally); } const q = g.use(st.geo); g.set(q, base); all(0, N); if (floor) ground(); if (this.stage && this.stage.lists) this.stage.geo(this.stageSet(s, own, w, h), w, h); }
     target(F.draw); if (wire) this.drawLines(base, o, all, N, many, sees); else {
       const sc = o.solid, dress = { ...base, ...L, uSpec: this.sky.spec, uSpecN: this.sky.levels, uStand: this.soft < 1, uSH: this.soft === 1 ? this.sky.SH : this.sky.SH.map(v => v * this.soft), uShadow: this.shadowTex, uSM: this.SM, uSlot: this.SL, uRes: [w, h], uSolid: solid ? { studio: 1, clay: 2, metal: 3 }[sc.light] || 1 : 0, uSolidC: [...(sc.single || [.75, .75, .77]), sc.colour === 'random' ? 2 : sc.colour === 'single' ? 0 : 1], uBehind: null }; if (many.length) { g.set(g.use(st.shade + 'I'), dress); this.drawCopies(many, sees, tally, b => solid || !b.clear, g.use(st.shade + 'I')); } let q = g.use(st.shade); g.set(q, dress); if (clear) all(0, clear);
       const blend = () => { gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }; if (floor) { blend(); ground(); gl.disable(gl.BLEND); }
       const far = solid ? [] : many.filter(c => c.b.clear), change = to => { if (to === q.name) return; q = g.use(to); g.set(q, dress); }; if (clear < N || far.length) { const list = flat.items.filter(t => t.clear && !t.batch).concat(this.clearCopies(far, sees)).map(t => ({ t, d: V.dot(V.sub(V.mul(V.add(t.lo, t.hi), .5), cam.eye), cam.fwd) })).sort((a, b) => b.d - a.d); if (list.some(x => flat.materials[x.t.material].transmission > 0)) { const lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (!F.behind) F.behind = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR, lv); this.resolve(F); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.res); gl.bindTexture(gl.TEXTURE_2D, F.behind); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, F.draw); dress.uBehind = F.behind; g.set(q, dress); } blend(); gl.enable(gl.CULL_FACE); for (const { t } of list) { change(t.c ? st.shade + 'I' : st.shade); const [front, back] = t.mirrored ? [gl.BACK, gl.FRONT] : [gl.FRONT, gl.BACK], all1 = () => { if (t.c) { this.drawRuns(t.c, t.run); tally.draws++; } else all(t.i, t.count); }; if (flat.materials[t.material].alphaMode === 'BLEND') { gl.depthMask(false); gl.cullFace(front); all1(); } else gl.depthMask(true); gl.cullFace(back); all1(); } gl.disable(gl.CULL_FACE); gl.depthMask(true); }
     }
-    this.drawn = tally; this.resolve(F); const motes = this.motesFor(s), dots = motes.length ? this.drawMotes(F, s, cam, VP, motes, !wire || o.grid) : null, grade = this.lookFor(s), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : own ? own.fx : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : [.5, .3, 0, 0];
-    const end = { ...L, uC: F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null;
+    if (this.stage && this.stage.lists) { this.stage.shade(this.stageSet(s, own, w, h), w, h); tally.stage = this.stage.tally; }
+    this.drawn = tally; this.resolve(F); const motes = this.motesFor(s), dots = motes.length ? this.drawMotes(F, s, cam, VP, motes, !wire || o.grid) : null, grade = this.lookFor(s), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : own ? own.fx : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : this.stage ? [this.stage.corners === false ? 0 : .62, .42, 0, 0] : [.5, .3, 0, 0];
+    const end = { ...L, uC: this.stage?.lens && !styl && !wire ? this.stage.soften(F, cam, w, h) : F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: this.stage ? 1 : flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null;
     if (!wire && flat.air?.length) this.drawAtmospheres(F, end, cam);
     if (grade && grade.bloom > 0) { const G = F.glow = this.glowSet(w, h, F.glow), q = g.use('join2'); g.flat(G.from.f, G.from.w, G.from.h); g.set(q, { ...end, uP: dots, uFx: [0, 0, 0, 0], uCrush: [0, 0, 0, 0], uGrid: new Array(32).fill(0), uDrop: new Array(16).fill(0), uView: 4, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); glow = this.spread(G, G.from.t, [1, 1], grade, end.uExp); }
     const j = g.use(own ? st.join : grade || dots ? 'join2' : 'join'); g.flat(styl || !i ? F.acc : F.one, w, h); g.set(j, end); if (own || grade || dots) g.set(j, { uP: dots, ...(grade ? this.gradeOf(grade, glow) : { uGrade: false, uGlowK: 0, uGlow: null }) }); g.tri();
@@ -1910,7 +1912,7 @@ class Engine {
   async stepTrace(s, W, H, now) {
     this.simple = false; this.live = this.live || {}; const L = this.live; if (this.waitingTrace) this.n = 0; /* Preview was up meanwhile: what was traced before it is of another model or shape */ this.waitingTrace = false; if (this.tracing !== s.prog.trace) { if (this.n && this.tracing && s.prog.full) this.keep = Math.min(16, s.options.samples); this.tracing = s.prog.trace; this.n = 0; } const moving = now - (this.moved || 0) < 180, t0 = performance.now(); if (!this.cost) this.cost = 14 / 30000; let k = 1; if (moving) k = clamp(Math.ceil(Math.sqrt(16 / this.cost / (W * H)) * 8) / 8, .125, 1); const vw = Math.max(8, Math.round(W * k)), vh = Math.max(8, Math.round(H * k)), T = L.T = this.traceSet(W, H, L.T); if (this.n === 0 || T.vw !== vw) { if (this.n === 0 || !moving) { this.clearTrace(T); T.vw = vw; T.vh = vh; this.began = now; this.n = 1; } }
     if (T.n >= s.options.samples && !s.prog.full) return true; if (T.n >= s.options.samples) { if (!T.told) { T.told = true; this.emit('progress', { state: 'done', samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return moving; } T.told = false;
-    const goal = moving ? 14 : 22, area = T.vw * T.vh, spp = Math.max(1, Math.min(s.options.samples - T.n, T.row ? T.spp : Math.floor(goal / (this.cost * area)), 8)), rows = Math.max(1, Math.min(T.vh, Math.floor(goal / (this.cost * T.vw * spp)))), r0 = T.row; T.spp = spp; const whole = this.traceRows(T, s, spp, rows, T.vw, T.vh, [T.vw, T.vh], [0, 0]); await this.g.done(); const ms = performance.now() - t0; this.cost = clamp(ms / (Math.min(rows, T.vh - r0) * T.vw * spp), this.cost * .5, this.cost * 4); if (this.n === 0) return true;
+    const goal = moving ? 14 : 22, area = T.vw * T.vh, spp = Math.max(1, Math.min(s.options.samples - T.n, T.row ? T.spp : Math.floor(goal / (this.cost * area)), 8)), rows = Math.max(1, Math.min(T.vh, Math.floor(goal / (this.cost * T.vw * spp)))), r0 = T.row; T.spp = spp; const whole = this.traceRows(T, s, spp, rows, T.vw, T.vh, [T.vw, T.vh], [0, 0]); await this.g.done(); const ms = performance.now() - t0; this.lag = Math.min(ms, 40, (this.lag ?? 40) * 1.01); /* the wait there is however little is asked: not work, or a busy page would be given a row at a time */ { const over = ms / (this.lag + goal); this.cost = Math.max(1e-7, this.cost * (over < 1 ? .67 : over < 2 ? 1.25 : Math.min(4, over))); } if (this.n === 0) return true;
     if (moving || T.n >= (this.keep || 0)) this.keep = 0; // the quick picture stays up until the full one has caught up
     if (whole && !this.keep && (T.n <= 16 || now - (T.shown || 0) > 220 || T.n >= s.options.samples)) { T.shown = now; this.develop(T, s, T.vw, T.vh); this.groundOver(T, s, T.vw, T.vh); this.traced = true; await this.g.calm(); const cell = this.scene2d.cell; this.present(T.outT, cell > 1 ? [T.vw / T.w * this.canvas.width / cell / W, T.vh / T.h * this.canvas.height / cell / H] : [T.vw / T.w, T.vh / T.h], cell > 1 && T.vw === T.w, [T.w, T.h]); this.emit('progress', { state: T.n >= s.options.samples && s.prog.full ? 'done' : 'rendering', quick: !s.prog.full, samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return true;
   }
@@ -2836,9 +2838,18 @@ function thin(list) {
   return out;
 }
 
-const KINDS = ['static', 'dynamic', 'kinematic', 'character'], RANK = { sphere: 0, capsule: 0, box: 1, mesh: 2 };
+const KINDS = ['static', 'dynamic', 'kinematic', 'character'], RANK = { sphere: 0, capsule: 0, box: 1, mesh: 2, parts: 3 };
+/** The single shapes a body is made of, each as a body of its own. */
+const piecesOf = (b) => b.shape.type !== 'parts' ? [b] : b.shape.list.map(({ shape, p }) => ({ shape, p: V.add(b.p, turn(b.R, p)), R: b.R }));
+/** Does a shape start inside any one part of a body? Then a ray or a slide ignores all of it, as it does a single shape. */
+const within = (b, A) => piecesOf(b).some((x) => collide(A, x, 0).some((k) => k.s < -2 * SKIN));
 /** Contacts between two bodies that are within `margin` of each other. */
 function collide(A, B, margin) {
+  if (A.shape.type === 'parts' || B.shape.type === 'parts') {
+    const near = [], a = piecesOf(A), b = piecesOf(B), boxes = b.map((y) => boundsOfBody(y, margin));
+    for (const x of a) { const p = boundsOfBody(x); b.forEach((y, i) => { const q = boxes[i]; if (p[0] <= q[3] && p[3] >= q[0] && p[1] <= q[4] && p[4] >= q[1] && p[2] <= q[5] && p[5] >= q[2]) near.push(...collide(x, y, margin)); }); }
+    return thin(near);
+  }
   const a = RANK[A.shape.type], b = RANK[B.shape.type];
   if (a > b) return collide(B, A, margin).map((c) => ({ p: c.p, n: neg(c.n), s: c.s }));
   const out = [];
@@ -2856,6 +2867,7 @@ function collide(A, B, margin) {
 /** World box around a body, grown by `margin`. */
 function boundsOfBody(b, margin = 0) {
   const { shape: s, R, p } = b;
+  if (s.type === 'parts') { const all = piecesOf(b).map((x) => boundsOfBody(x, margin)); return all[0].map((_, k) => (k < 3 ? Math.min : Math.max)(...all.map((x) => x[k]))); }
   if (s.type === 'mesh') {
     const { lo, hi } = s.data, c = turn(R, [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]), h = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2];
     const e = [0, 3, 6].map((i) => Math.abs(R[i]) * h[0] + Math.abs(R[i + 1]) * h[1] + Math.abs(R[i + 2]) * h[2] + margin);
@@ -2874,6 +2886,7 @@ function boundsOfBody(b, margin = 0) {
 
 /** Where a ray (unit direction) first meets a body from outside: { t, n } or null. */
 function rayBody(b, from, dir, max) {
+  if (b.shape.type === 'parts') return within(b, { shape: { type: 'sphere', r: 0 }, p: from, R: b.R }) ? null : piecesOf(b).map((x) => rayBody(x, from, dir, max)).reduce((x, y) => (!x || (y && y.t < x.t) ? y : x), null);
   const o = unturn(b.R, sub(from, b.p)), d = unturn(b.R, dir), s = b.shape;
   let t = Infinity, n = null;
   if (s.type === 'box') {
@@ -2987,6 +3000,7 @@ function castMiddle(A, B, d, max) {
   return last;
 }
 function castBody(A, B, d, max) {
+  if (B.shape.type === 'parts') return within(B, A) ? null : piecesOf(B).map((x) => castBody(A, x, d, max)).reduce((x, y) => (!x || (y && y.t < x.t) ? y : x), null);
   if (B.shape.type !== 'mesh') return castMiddle(middleOf(A), middleOf(B), d, max);
   const S = B.R, m = B.shape.data, D = unturn(S, d), local = { shape: A.shape, p: unturn(S, sub(A.p, B.p)), R: [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => S[i] * A.R[j] + S[3 + i] * A.R[3 + j] + S[6 + i] * A.R[6 + j])) };
   const a = middleOf(local), x = boundsOfBody(local), size = [x[3] - local.p[0], x[4] - local.p[1], x[5] - local.p[2]]; let best = null;
@@ -3063,7 +3077,7 @@ const reachAlong = (b, n) => { const s = b.shape; return s.type === 'box' ? spre
 function passes(world, a, b) {
   if (!a.oneWay === !b.oneWay) return false;
   const [p, o] = a.oneWay ? [a, b] : [b, a], n = turn(p.R, p.oneWay);
-  if (o.shape.type === 'mesh') return false;
+  if (RANK[o.shape.type] > 1) return false;
   if (o.through > world.time) return true;
   const gap = dot(n, sub(o.p, p.p)) - reachAlong(p, n) - reachAlong(o, n);
   return gap < -0.05 || (gap < -1e-3 && dot(n, sub(o.v, p.v)) > 0.5);
@@ -3074,7 +3088,8 @@ const bodyOf = (world, id) => lookup(world).byId.get(id) || null;
 function massOf(shape, mass) {
   const m = Math.max(mass, 1e-6);
   let i;
-  if (shape.type === 'box') { const [x, y, z] = shape.h; i = [(y * y + z * z) * m / 3, (x * x + z * z) * m / 3, (x * x + y * y) * m / 3]; }
+  if (shape.type === 'parts') i = shape.spread.map((x) => x * m);
+  else if (shape.type === 'box') { const [x, y, z] = shape.h; i = [(y * y + z * z) * m / 3, (x * x + z * z) * m / 3, (x * x + y * y) * m / 3]; }
   else {
     const r = shape.r, L = 2 * (shape.h || 0), tube = L * r * r, balls = 4 / 3 * r ** 3, mt = m * tube / (tube + balls), mb = m - mt;
     const side = mt * (r * r / 4 + L * L / 12) + mb * (0.4 * r * r + L * L / 4 + 0.375 * L * r);
@@ -3087,13 +3102,13 @@ function massOf(shape, mass) {
  * Adds a body and returns it. kind: static | dynamic | kinematic | character. `offset` is from the thing's own middle to
  * the shape's, before turning. `hold` is the turn a character is drawn with, as its capsule always stands up straight.
  */
-function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null }) {
+function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null, damping = null }) {
   if (bodyOf(world, id)) throw unsure(`There is already a body for ${id}`);
   if (!KINDS.includes(kind)) throw unsure(`A body is ${KINDS.join(', ')}, not ${kind}.`);
-  if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule or mesh.');
+  if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule, mesh or parts.');
   if (kind === 'dynamic' && shape.type === 'mesh') throw unsure('A mesh collider cannot fall. Use a box, sphere or capsule.');
   if (kind === 'character' && shape.type !== 'capsule') throw unsure('A character needs a capsule.');
-  if (oneWay && shape.type === 'mesh') throw unsure('A one-way platform cannot be a mesh. Use a box, sphere or capsule.');
+  if (oneWay && RANK[shape.type] > 1) throw unsure('A one-way platform cannot be a mesh or parts. Use a box, sphere or capsule.');
   if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
   if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
   if (pull) {
@@ -3106,13 +3121,26 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
     ...(pull && { pull }), id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
     v: [0, 0, 0], w: [0, 0, 0], force: [0, 0, 0], ...(kind === 'dynamic' ? massOf(shape, mass) : { invMass: 0, invInertia: [0, 0, 0] }), mass,
     friction, bounce, gravityScale, lockMove: [...lockMove], lockTurn: [...lockTurn], trigger, layer, asleep: false, still: 0, target: null, driven: false,
-    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0
+    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0, damping: damping && [...damping]
   };
   if (shape.type === 'mesh') world.meshes[id] = shape.data;
   world.bodies.push(body); world.version++;
   if (pull) wakeAround(world, body);
   if (body.kind === 'character') alignCharacter(world, body);
   return body;
+}
+
+/** Changes how a body is moved: a thing that stood still may fall, and one that fell may be carried. A mesh can only stand still or be carried. */
+function setKind(world, id, kind) {
+  const b = bodyOf(world, id);
+  if (!b) return false;
+  if (!KINDS.includes(kind) || kind === 'character' || b.kind === 'character') throw unsure('A body can change between static, dynamic and kinematic.');
+  if (kind === 'dynamic' && b.shape.type === 'mesh') throw unsure('A mesh collider cannot fall. Use a box, sphere or capsule.');
+  if (b.pull && kind !== 'static') throw unsure('A body with a pull of its own has to stay still.');
+  if (kind === b.kind) return true;
+  wakeAround(world, b); b.kind = kind; Object.assign(b, kind === 'dynamic' ? massOf(b.shape, b.mass) : { invMass: 0, invInertia: [0, 0, 0] });
+  b.v = [0, 0, 0]; b.w = [0, 0, 0]; b.force = [0, 0, 0]; b.target = null; b.driven = false; wake(b); world.version++;
+  return true;
 }
 
 function wake(body) { if (body) { body.asleep = false; body.still = 0; } }
@@ -3220,7 +3248,7 @@ function raycast(world, from, direction, max = 1000, options = {}) {
 }
 /** A shape standing somewhere, for sweep() and overlaps(). at: [x, y, z] or { t, r }. */
 function stood(shape, at) {
-  if (!shape || !(shape.type in RANK) || shape.type === 'mesh') throw unsure('Only a box, a sphere or a capsule can be tried out.');
+  if (!shape || !(shape.type in RANK) || RANK[shape.type] > 1) throw unsure('Only a box, a sphere or a capsule can be tried out.');
   return { shape, p: Array.isArray(at) ? [...at] : at.t || [0, 0, 0], R: matrixOf(quatNorm((!Array.isArray(at) && at.r) || [0, 0, 0, 1])) };
 }
 /** The first thing a shape would meet if it were slid along, without turning: { id, distance, point, normal } or null. One that it starts inside is ignored. */
@@ -3480,7 +3508,7 @@ function tick(world, dt) {
   const movers = [];
   for (const b of world.bodies) {
     if (b.kind === 'static') continue;
-    const s = b.shape, size = s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
+    const s = b.shape, size = s.type === 'parts' ? s.reach : s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
     const speed = hypot(b.v[0], b.v[1], b.v[2]), spin = hypot(b.w[0], b.w[1], b.w[2]);
     const reach = b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? (sources.length ? hypot(...gravityAt(world, b.p)) : hypot(...g)) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt;
     movers.push({ b, reach, box: boundsOfBody(b, reach), active: b.kind === 'dynamic' ? !b.asleep : speed + spin > 1e-9 });
@@ -3575,7 +3603,7 @@ function tick(world, dt) {
       const b = awake[n], o = SLOTS * (n + 1);
       if (!b.invMass) continue;
       const gravity = sources.length ? gravityAt(world, b.p) : g;
-      const slow = 1 / (1 + 0.01 * h), slower = 1 / (1 + 0.3 * h);
+      const slow = 1 / (1 + (b.damping ? b.damping[0] : 0.01) * h), slower = 1 / (1 + (b.damping ? b.damping[1] : 0.3) * h);
       for (let k = 0; k < 3; k++) { if (!b.lockMove[k]) v[o + k] = (v[o + k] + (gravity[k] * b.gravityScale + b.force[k] * b.invMass) * h) * slow; else v[o + k] = 0; v[o + 3 + k] *= b.lockTurn[k] ? 0 : slower; }
     }
     for (let n = 0; n < count; n++) { const o = n * P, a = ends[n * 2], b = ends[n * 2 + 1]; push(p, v, o, a, b, p[o + 49]); push(p, v, o + 16, a, b, p[o + 50]); push(p, v, o + 32, a, b, p[o + 51]); }
@@ -3600,7 +3628,7 @@ function tick(world, dt) {
     if (b.kind === 'character') { b.p = places.get(b); b.v = b.shown; delete b.shown; continue; }
     if (b.target) { b.p = b.target.p; b.q = b.target.q; b.R = matrixOf(b.q); b.target = null; continue; }
     const w = [v[o + 9], v[o + 10], v[o + 11]], angle = hypot(...w);
-    const by = [v[o + 6], v[o + 7], v[o + 8]], far = hypot(...by), core = b.shape.type === 'box' ? Math.min(...b.shape.h) : b.shape.r || 0;
+    const by = [v[o + 6], v[o + 7], v[o + 8]], far = hypot(...by), core = b.shape.type === 'parts' ? b.shape.core : b.shape.type === 'box' ? Math.min(...b.shape.h) : b.shape.r || 0;
     if (b.invMass && far > core * 0.5) { // a last guard for fast tumbling things: the middle may not cross a still surface
       const d = by.map((x) => x / far); let stop = far;
       for (const y of fixed) { if (y.b.trigger || !meets(world, y.b, b) || passes(world, y.b, b)) continue; const hit = rayBody(y.b, b.p, d, far); if (hit) stop = Math.min(stop, Math.max(0, hit.t - core * 0.5)); }
@@ -3689,12 +3717,20 @@ const shapes = {
     for (let i = 0; i < positions.length; i += 3) points.push([positions[i] * scale[0], positions[i + 1] * scale[1], positions[i + 2] * scale[2]]);
     for (let i = 0; i + 2 < n; i += 3) { const [a, b, c] = indices ? [indices[i], indices[i + 1], indices[i + 2]] : [i, i + 1, i + 2]; tris.push(flip ? [a, c, b] : [a, b, c]); }
     return { type: 'mesh', data: buildMesh(points, tris, precise) };
+  },
+  /** One body of several boxes, balls and capsules, for things that fall: a car, a table. list: { shape, p }, p from the thing's own middle.
+   *  Give the shape's `middle` to addBody as its offset: it is where the weight is. */
+  parts(list) {
+    if (!list.length || list.some((x) => !(RANK[x.shape?.type] < 2))) throw unsure('Parts are boxes, spheres and capsules.');
+    const size = list.map(({ shape: s }) => s.type === 'box' ? 8 * s.h[0] * s.h[1] * s.h[2] : Math.PI * s.r * s.r * (2 * (s.h || 0) + 4 / 3 * s.r)), all = size.reduce((a, b) => a + b, 0), middle = [0, 1, 2].map((k) => list.reduce((a, x, i) => a + x.p[k] * size[i], 0) / all), spread = [0, 0, 0]; let reach = 0;
+    const own = list.map(({ shape, p }, i) => { const q = sub(p, middle), I = massOf(shape, 1).invInertia, d = dot(q, q); for (let k = 0; k < 3; k++) spread[k] += (1 / I[k] + d - q[k] * q[k]) * size[i] / all; reach = Math.max(reach, hypot(...q) + (shape.type === 'box' ? hypot(...shape.h) : shape.r + (shape.h || 0))); return { shape, p: q }; });
+    return { type: 'parts', list: own, middle, spread, reach, core: Math.max(...list.map(({ shape: s }) => s.type === 'box' ? Math.min(...s.h) : s.r)) };
   }
 };
 /** A shape round some geometry: { shape, offset } for addBody. type: box | sphere | capsule | mesh. */
 function fit({ positions, indices = null }, type = 'box', scale = [1, 1, 1]) {
   if (type === 'mesh') return { shape: shapes.mesh(positions, indices, scale), offset: [0, 0, 0] };
-  if (!(type in RANK)) throw unsure(`There is no shape called ${type}. Use box, sphere, capsule or mesh.`);
+  if (!(RANK[type] < 2)) throw unsure(`There is no shape called ${type}. Use box, sphere, capsule or mesh.`);
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < positions.length; i++) { const k = i % 3; if (positions[i] < lo[k]) lo[k] = positions[i]; if (positions[i] > hi[k]) hi[k] = positions[i]; }
   if (!positions.length) { lo.fill(0); hi.fill(0); }
@@ -3744,6 +3780,7 @@ function show(world, engine) {
 }
 /** Lines round a body, six numbers each in the world, for engine.overlay. most: how many edges of a mesh to give. */
 function outline(b, most = 6000) {
+  if (b.shape.type === 'parts') return piecesOf(b).flatMap((x) => outline(x, most));
   const out = [], s = b.shape, at = (p) => V.add(turn(b.R, p), b.p), line = (p, q) => out.push(...at(p), ...at(q));
   const arc = (f, from = 0, to = 1) => { for (let i = 0; i < 32; i++) { const [x, y] = [i, i + 1].map((k) => (from + (to - from) * k / 32) * Math.PI * 2); line(f(Math.cos(x), Math.sin(x)), f(Math.cos(y), Math.sin(y))); } };
   if (s.type === 'box') { const [x, y, z] = s.h; for (const i of [-1, 1]) for (const j of [-1, 1]) { line([-x, y * i, z * j], [x, y * i, z * j]); line([x * i, -y, z * j], [x * i, y, z * j]); line([x * i, y * j, -z], [x * i, y * j, z]); } }
@@ -3816,7 +3853,7 @@ function controller(world, id, { view = 'third', yaw, pitch, distance, speed, sp
   return me;
 }
 
-return { STEP, createWorld, gravityAt, addBody, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
+return { STEP, createWorld, gravityAt, addBody, setKind, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
 })();
 
 // ---- many copies of a mesh in one draw. The mesh is on the card once, in its own space, with a list of places beside it: twelve numbers of a matrix, a tint, and whose copy it is.
@@ -4588,7 +4625,7 @@ Object.assign(Engine.prototype, {
   batch(fn) { this.holding = (this.holding || 0) + 1; try { return fn(this); } finally { if (!--this.holding) this.arrange(); } },
   opened() { if (this.dead) this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first, or clear() for an empty scene.'); if (!this.busy && !this.holding) this.arrange(); return this.flat; },
   // One change. what: items (what is drawn has changed), pictures, materials, deep (the light has other surfaces to meet)
-  change(what, fn) { const flat = this.flat; this.edit(() => { if (fn && fn() === false) return; const d = this.due && this.due.flat === flat ? this.due : this.due = { flat }; Object.assign(d, what); if (!this.holding) this.arrange(); }); },
+  change(what, fn) { const flat = this.flat; this.edit(() => { if (fn && fn() === false) return; const d = this.due && this.due.flat === flat ? this.due : this.due = { flat }; for (const k in what) if (what[k]) d[k] = what[k]; /* what one change owes, a later one in the same batch does not pay */ if (!this.holding) this.arrange(); }); },
   // Do what is owed. Everything that needs the lists in order calls this first; it costs nothing when nothing is owed.
   arrange() {
     const d = this.due; if (!d || this.busy) return; this.due = null; if (d.flat !== this.flat || this.dead) return; const { flat, g, m } = this; flat.materials = flat.model.materials.slice(); const fog = flat.volumes.length;
@@ -6093,6 +6130,378 @@ FuseEngine.heights = (work, { step = .25, key = '', most = 2e5, check = 64 } = {
     clear(next) { notes.clear(); if (next !== undefined) name = nameOf(next); state = 'working them out'; }, get why() { return state; }, get known() { return notes.size; }, get sums() { return sums; }
   };
 };
+
+// ---- the stage: a scene of things that change every frame, for games. Each thing keeps its own corners and pictures on the card, so moving, showing or hiding one costs next to nothing,
+// and a game may add its own lines to how a surface looks and how it is lit. What it draws goes through the same corner shading, outlines, looks and stylised modes as everything else.
+// It reads plain objects: { visible, children, matrixWorld: { elements }, geometry: { index, attributes }, material } and so on, whoever made them.
+const PLACES = ['position', 'normal', 'uv', 'uv1', 'color', 'skinIndex', 'skinWeight', 'instanceMatrix', null, null, null, 'instanceColor']; // where each list of corners is plugged in; a game's own names take the last four
+const STAGE_VS = (o, k) => `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+${o.defs}
+in vec3 position,normal; in vec2 uv,uv1; in vec4 color,skinIndex,skinWeight; in mat4 instanceMatrix; in vec3 instanceColor;
+uniform mat4 modelMatrix,uVP,uV; uniform vec4 uSnap; uniform vec3 uEye; uniform mat3 uMapT,uOwnT; uniform float uSize,uTall;
+out vec3 vW,vN; out vec2 vMapUv,vOwnUv,vUv0,vUv1; out vec4 vColor; out float vDeep;
+#ifdef MORPH
+uniform sampler2D uMorph; uniform float uMorphK[MORPH]; uniform int uMorphN;
+vec3 morphAt(int t,int s){ int i=(t*2+s)*uMorphN+gl_VertexID; return texelFetch(uMorph,ivec2(i&1023,i>>10),0).xyz; }
+#endif
+#ifdef USE_SKINNING
+uniform sampler2D uBones; uniform mat4 uBind,uBindInv;
+mat4 getBoneMatrix(float f){ int i=int(f)*4; return mat4(texelFetch(uBones,ivec2(i,0),0),texelFetch(uBones,ivec2(i+1,0),0),texelFetch(uBones,ivec2(i+2,0),0),texelFetch(uBones,ivec2(i+3,0),0)); }
+#endif
+${k.vpars || ''}
+void main(){
+ vec3 transformed=position,objectNormal=normal; vUv0=uv; vUv1=uv1;
+ vMapUv=(uMapT*vec3(MAP_UV,1.)).xy; vOwnUv=(uOwnT*vec3(uv,1.)).xy;
+ vColor=vec4(1.);
+#ifdef USE_COLOR
+ vColor=color;
+#endif
+#ifdef USE_ICOLOR
+ vColor.rgb*=instanceColor;
+#endif
+ ${k.begin || ''}
+#ifdef MORPH
+ for(int i=0;i<MORPH;i++)if(uMorphK[i]!=0.){ transformed+=morphAt(i,0)*uMorphK[i]; objectNormal+=morphAt(i,1)*uMorphK[i]; }
+#endif
+#ifdef USE_SKINNING
+ { mat4 b=skinWeight.x*getBoneMatrix(skinIndex.x)+skinWeight.y*getBoneMatrix(skinIndex.y)+skinWeight.z*getBoneMatrix(skinIndex.z)+skinWeight.w*getBoneMatrix(skinIndex.w); b=uBindInv*b*uBind; transformed=(b*vec4(transformed,1.)).xyz; objectNormal=mat3(b)*objectNormal; }
+#endif
+ mat4 M=modelMatrix;
+#ifdef USE_INSTANCING
+ M=M*instanceMatrix;
+#endif
+ vec4 wq=M*vec4(transformed,1.); vW=wq.xyz; mat3 m3=mat3(M); vN=m3*(objectNormal/max(vec3(dot(m3[0],m3[0]),dot(m3[1],m3[1]),dot(m3[2],m3[2])),vec3(1e-12)));
+ ${k.world || ''}
+ gl_Position=uVP*vec4(vW,1.); vDeep=-(uV*vec4(vW,1.)).z;
+ ${k.project || ''}
+ if(uSnap.z>0.&&gl_Position.w>1e-3){ vec2 s=uSnap.xy/uSnap.z; gl_Position.xy=floor(gl_Position.xy/gl_Position.w*s+.5)/s*gl_Position.w; }
+#ifdef POINTS
+ gl_PointSize=uSize*uTall*.5/max(vDeep,.01);
+#endif
+}`;
+const STAGE_PARS = `
+#define texture2D texture
+#define saturate(x) clamp(x,0.,1.)
+in vec3 vW,vN; in vec2 vMapUv,vOwnUv,vUv0,vUv1; in vec4 vColor; in float vDeep;
+uniform vec3 uEye,uDiffuse,uGlow,uFwd; uniform float uOpacity,uCutoff,uRough,uMetal,uTime,uBump,uOcc,uEnvPower; uniform vec2 uNormalK,uEnvT; uniform mat4 uV; uniform sampler2D map,normalMap,roughnessMap,metalnessMap,emissiveMap,aoMap,bumpMap; uniform vec4 uFog,uSolidC,uToon; uniform vec2 uFogFar; uniform int uSolid; uniform vec2 uRes;
+uniform sampler2DArray uSpec; uniform float uSpecN;
+uniform highp sampler2DArrayShadow uLampS; uniform highp sampler2DArray uLampD; uniform int uLampN; uniform vec4 uLampP[8],uLampK[8]; uniform vec4 uLampE[8]; uniform mat4 uLampM[8];
+#define PI 3.14159265359
+float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
+float ggxD(float nh,float a){ float a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(PI*d*d); }
+float ggxV(float nv,float nl,float a){ float a2=a*a; return .5/max(1e-6,nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl)); }
+vec3 ggx(vec3 L,vec3 V,vec3 N,vec3 f0,float f90,float r){ float a=r*r; vec3 H=normalize(L+V); float nl=saturate(dot(N,L)),nv=saturate(dot(N,V)),nh=saturate(dot(N,H)),vh=saturate(dot(V,H)); return (f0+(f90-f0)*exp2((-5.55473*vh-6.98316)*vh))*ggxV(nv,nl,a)*ggxD(nh,a); }
+vec2 envFit(float nv,float r){ vec4 q=r*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04); float a=min(q.x*q.x,exp2(-9.28*nv))*q.x+q.y; return vec2(-1.04,1.04)*a+q.zw; }
+vec3 around(vec3 d,float r){ vec2 u=vec2(atan(d.x,-d.z)/(2.*PI)+.5,acos(clamp(d.y,-1.,1.))/PI); float l=sqrt(r)*(uSpecN-1.),f=floor(l); return mix(textureLod(uSpec,vec3(u,f),0.).rgb,textureLod(uSpec,vec3(u,min(f+1.,uSpecN-1.)),0.).rgb,l-f); }
+// lamps that throw a moving shadow. uLampP: where it is (w 1) or which way it lies (w 0). uLampK: how much of the picture a metre covers a metre away, how far shadows are pushed off a surface, how much it counts, how wide the lamp is
+// uLampE: its colour, and how far its picture reaches. The wider the lamp and the further from what blocks it, the softer the edge, as it is in life
+vec3 lampWay(int i,vec3 p){ return uLampP[i].w>.5?normalize(uLampP[i].xyz-p):uLampP[i].xyz; }
+float lampShade(int i,vec3 p,vec3 n){ vec4 q=uLampM[i]*vec4(p+n*uLampK[i].y,1.); if(q.w<=0.)return 1.; vec3 c=q.xyz/q.w*.5+.5; vec2 e=min(c.xy,1.-c.xy); float in1=min(e.x,e.y); if(in1<=0.||c.z>=1.||c.z<=0.)return 1.;
+ bool sun=uLampP[i].w<.5; float far=uLampE[i].w,near=.12,here=sun?c.z*far:q.w,k=sun?uLampK[i].x:uLampK[i].x/here,wide=uLampK[i].w,a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2832,sum=0.,num=0.;
+ float look=sun?wide*2.5:wide*.6; for(int j=0;j<10;j++){ float r=sqrt((float(j)+.5)/10.),t=a+float(j)*2.39996,z=textureLod(uLampD,vec3(c.xy+vec2(cos(t),sin(t))*r*look*k,float(i)),0.).r; if(z<c.z){ sum+=sun?z*far:near*far/(far-z*(far-near)); num+=1.; } }
+ if(num<.5)return 1.; float gap=max(here-sum/num,0.),blur=max((sun?wide*gap:wide*.5*gap/max(sum/num,.05))*k,.0011),s=0.; for(int j=0;j<16;j++){ float r=sqrt((float(j)+.5)/16.),t=a+float(j)*2.39996; s+=texture(uLampS,vec4(c.xy+vec2(cos(t),sin(t))*r*blur,float(i),c.z)); } return mix(1.,s/16.,smoothstep(0.,.06,in1)); }
+// the way a surface faces once a height in metres is worked into it
+vec3 bumped(vec3 n,float h,float k){ vec3 sx=dFdx(vW),sy=dFdy(vW); vec2 dh=vec2(dFdx(h),dFdy(h))*k; vec3 r1=cross(sy,n),r2=cross(n,sx); float dt=dot(sx,r1); vec3 g=sign(dt)*(dh.x*r1+dh.y*r2); return normalize(abs(dt)*n-g); }
+`;
+const STAGE_FS = (o, k, pass) => `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray; precision highp sampler3D;
+${o.defs}
+${STAGE_PARS}
+out vec4 outColour;
+${k.pars || ''}
+void main(){
+ vec4 diffuseColor=vec4(uDiffuse,uOpacity); vec3 Ng=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(Ng,uEye-vW)<0.)Ng=-Ng;
+#ifdef POINTS
+#define PUV vec2(gl_PointCoord.x,1.-gl_PointCoord.y)
+#else
+#define PUV vMapUv
+#endif
+#ifdef USE_MAP
+ diffuseColor*=texture(map,PUV);
+#endif
+#ifdef ANY_COLOR
+ diffuseColor*=vColor;
+#endif
+${pass === 'depth' || pass === 'geo' ? `
+#ifdef USE_ALPHATEST
+ if(diffuseColor.a<uCutoff)discard;
+#endif
+ ${k.cut || ''}
+ ${pass === 'geo' ? 'vec3 N=normalize(vN); if(dot(N,uEye-vW)<0.)N=-N; outColour=vec4(mat3(uV)*N,vDeep);' : 'outColour=vec4(1.);'}
+}` : `
+ float roughnessFactor=uRough,metalnessFactor=uMetal,face=gl_FrontFacing?1.:-1.;
+ ${k.colour || ''}
+ ${k.alpha || ''}
+#ifdef USE_ALPHATEST
+#ifdef USE_A2C
+ diffuseColor.a=smoothstep(uCutoff,uCutoff+max(fwidth(diffuseColor.a),1e-4),diffuseColor.a); if(diffuseColor.a<=0.)discard;
+#else
+ if(diffuseColor.a<uCutoff)discard;
+#endif
+#endif
+#ifdef OPAQUE
+ diffuseColor.a=1.;
+#endif
+#ifdef USE_ROUGHNESSMAP
+ roughnessFactor*=texture(roughnessMap,vOwnUv).g;
+#endif
+#ifdef USE_METALNESSMAP
+ metalnessFactor*=texture(metalnessMap,vOwnUv).b;
+#endif
+ ${k.rough || ''}
+ vec3 V=normalize(uEye-vW),N=normalize(vN),geoN; N*=TURN; geoN=N;
+#ifdef USE_NORMALMAP
+ { vec3 q0=dFdx(vW),q1=dFdy(vW); vec2 s0=dFdx(vOwnUv),s1=dFdy(vOwnUv); vec3 a=cross(q1,N),b=cross(N,q0),T=a*s0.x+b*s1.x,B=a*s0.y+b*s1.y; float d=max(dot(T,T),dot(B,B)),q=d==0.?0.:inversesqrt(d); vec3 n=texture(normalMap,vOwnUv).xyz*2.-1.; n.xy*=uNormalK*NORMAL_K; N=normalize(T*q*n.x+B*q*n.y+N*n.z); }
+#endif
+#ifdef USE_BUMPMAP
+ { vec3 sx=normalize(dFdx(vW)),sy=normalize(dFdy(vW)); float h=texture(bumpMap,vOwnUv).r; vec2 dh=vec2(texture(bumpMap,vOwnUv+dFdx(vOwnUv)).r-h,texture(bumpMap,vOwnUv+dFdy(vOwnUv)).r-h)*uBump; vec3 r1=cross(sy,N),r2=cross(N,sx); float dt=dot(sx,r1); N=normalize(abs(dt)*N-sign(dt)*(dh.x*r1+dh.y*r2)); }
+#endif
+ ${k.normal || ''}
+ vec3 emit=uGlow;
+#ifdef USE_EMISSIVEMAP
+ emit*=texture(emissiveMap,vOwnUv).rgb;
+#endif
+ float occ=1.;
+#ifdef USE_AOMAP
+ occ=(texture(aoMap,vUv1).r-1.)*uOcc+1.;
+#endif
+ if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>.5?min(diffuseColor.rgb,vec3(.9)):uSolidC.rgb; float q=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 L=vec3(1.,.97,.93)*q*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); outColour=vec4(c*L,diffuseColor.a); return; }
+#ifdef BASIC
+ vec3 c=diffuseColor.rgb;
+#else
+ float metal=saturate(metalnessFactor),rough=clamp(roughnessFactor,.0525,1.); { vec3 d=max(abs(dFdx(geoN)),abs(dFdy(geoN))); rough=min(rough+max(max(d.x,d.y),d.z),1.); }
+ vec3 dif=diffuseColor.rgb*(1.-metal),f0=mix(vec3(.04),diffuseColor.rgb,metal),lit=vec3(0.),shine=vec3(0.),E=vec3(.5),radiance; float f90=1.; radiance=around(normalize(mix(reflect(-V,N),N,rough*rough)),rough)*uEnvPower;
+ ${k.light || ''}
+ lit+=dif*E*occ; { vec2 ab=envFit(saturate(dot(N,V)),rough); shine+=radiance*(f0*ab.x+f90*ab.y)*occ; }
+ ${k.finish || ''}
+ if(uToon.x>0.){ float a=lum(lit)/max(lum(dif),1e-4),z=log2(max(a,1e-5))*uToon.x*.36,w=clamp(max(fwidth(z),uToon.y),.02,1.),s=exp2((floor(z)+smoothstep(1.-w,1.,fract(z))+.4)/(uToon.x*.36)); lit=dif*mix(vec3(1.),lit/max(dif,vec3(1e-3))/max(a,1e-4),.75)*s; shine*=smoothstep(.12,.3,lum(shine)); }
+ vec3 c=lit+shine+emit;
+#endif
+ ${k.last || ''}
+#ifdef USE_FOG
+ { float f=uFog.w>0.?smoothstep(uFogFar.x,uFogFar.y,vDeep):0.; c=mix(c,uFog.rgb,f); }
+#endif
+ outColour=vec4(min(c,vec3(6e4)),diffuseColor.a);
+}`}`;
+const STAGE_SKY = [`#version 300 es
+out vec2 q; void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.; q=p; gl_Position=vec4(p,1.,1.); }`, `#version 300 es
+precision highp float; precision highp sampler2D; in vec2 q; out vec4 o; uniform mat4 uBackP; uniform mat4 uCamM; uniform sampler2D uSky; uniform vec4 uFlatSky;
+void main(){ if(uFlatSky.a>.5){ o=vec4(uFlatSky.rgb,1.); return; } vec4 a=uBackP*vec4(q,1.,1.); vec3 d=normalize(mat3(uCamM)*(a.xyz/a.w)); vec2 u=vec2(atan(d.z,d.x)/6.2831853+.5,asin(clamp(d.y,-1.,1.))/3.14159265+.5); o=vec4(textureLod(uSky,u,0.).rgb,1.); }`];
+const STAGE_ROUND = [FULL, `#version 300 es
+precision highp float; precision highp sampler2DArray; in vec2 vUv; out vec4 o; uniform sampler2DArray uFaces;
+void main(){ float p=(vUv.x-.5)*6.2831853,t=vUv.y*3.14159265; vec3 d=vec3(sin(p)*sin(t),cos(t),-cos(p)*sin(t)),a=abs(d); float f; vec2 u; if(a.x>=a.y&&a.x>=a.z){ f=d.x>0.?0.:1.; u=vec2(d.x>0.?d.z:-d.z,d.y)/a.x; } else if(a.y>=a.z){ f=d.y>0.?2.:3.; u=vec2(d.x,d.y>0.?d.z:-d.z)/a.y; } else { f=d.z>0.?4.:5.; u=vec2(d.z>0.?-d.x:d.x,d.y)/a.z; } o=vec4(texture(uFaces,vec3(u*.5+.5,f)).rgb,1.); }`];
+const FACES = [[[1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 1, 0]], [[0, 1, 0], [0, 0, 1]], [[0, -1, 0], [0, 0, -1]], [[0, 0, 1], [0, 1, 0]], [[0, 0, -1], [0, 1, 0]]];
+
+// a box round something, asked of the card: would any of it be seen?
+const STAGE_BOX = [`#version 300 es
+uniform mat4 uVP; uniform mat4 uM; uniform vec3 uLo; uniform vec3 uHi;
+void main(){ int k=gl_VertexID/6,c=gl_VertexID%6; vec2 q=vec2(c==1||c==2||c==4,c==2||c==4||c==5); float s=float(k&1); vec3 p=k<2?vec3(s,q):k<4?vec3(q.x,s,q.y):vec3(q,s); gl_Position=uVP*(uM*vec4(mix(uLo,uHi,p),1.)); }`, `#version 300 es
+precision mediump float; out vec4 o; void main(){ o=vec4(1.); }`];
+// a lens in the live view: every point spread as wide as the lens makes it, with the path tracer's own sums. What is sharp and nearer is never smeared over what is behind it
+PROGRAMS.soft = [FULL, `#version 300 es
+precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform sampler2D uG; uniform vec2 uRes; uniform vec4 uSoft; uniform float uTaps;
+float deep(vec2 u){ float d=textureLod(uG,u,0.).w; return d>0.?d:1e5; }
+float wide(float d){ return min(uSoft.x*abs(d-uSoft.y)/d,uSoft.z); }
+void main(){ vec4 c=textureLod(uC,vUv,0.); float d0=deep(vUv),w0=wide(d0),tot=1.,k=uSoft.z*uSoft.z/uTaps,a=0.;
+  for(float i=.5;i<uTaps;i+=1.){ float r=sqrt(i*k); a+=2.39996323; vec2 u=vUv+vec2(cos(a),sin(a))*r/uRes; float d=deep(u),w=wide(d); if(d>d0)w=min(w,w0*2.); vec4 q=textureLod(uC,u,0.); c+=mix(c/tot,q,smoothstep(r-.5,r+.5,w)); tot+=1.; }
+  o=c/tot; }`];
+
+// one place to draw into that a surface can then wear: a mirror, a screen
+class StageTarget { constructor(w = 8, h = 8) { this.width = w; this.height = h; this.texture = { isTexture: true, isTarget: true, target: this }; this.scissor = null; } setSize(w, h) { this.width = w; this.height = h; } }
+
+const FILLING = 31; // where pictures are bound while they are filled, so none that is about to be drawn loses its place
+class Stage {
+  constructor(engine) { this.e = engine; this.fog = null; this.scene = this.cam = null; this.lamps = []; this.globals = {}; this.around = null; this.reset(); }
+  // everything on the card, forgotten: when the card has been taken away and given back
+  reset() { this.hides = null; this.ask = null; this.geos = new Map; this.pics = new WeakMap; this.progs = new Map; this.poses = new WeakMap; this.samplers = {}; this.names = {}; this.targets = new Map; this.around = null; this.none = null; this.lampT = this.lampF = null; this.tally = { draws: 0, triangles: 0, items: 0 }; }
+  get gl() { return this.e.gl; }
+
+  // ---- pictures
+  sampler(t, levels) { const { gl } = this, A = this.e.g.aniso, W = w => w === 1000 ? gl.REPEAT : w === 1002 ? gl.MIRRORED_REPEAT : gl.CLAMP_TO_EDGE, near = t.magFilter === 1003, an = levels > 1 && !near && A ? Math.min(t.anisotropy || 1, this.e.g.finest) : 1, k = [t.wrapS, t.wrapT, near, levels > 1, an].join(); let s = this.samplers[k]; if (!s) { s = this.samplers[k] = gl.createSampler(); gl.samplerParameteri(s, gl.TEXTURE_WRAP_S, W(t.wrapS)); gl.samplerParameteri(s, gl.TEXTURE_WRAP_T, W(t.wrapT)); gl.samplerParameteri(s, gl.TEXTURE_MAG_FILTER, near ? gl.NEAREST : gl.LINEAR); gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : near ? gl.NEAREST : gl.LINEAR); if (an > 1) gl.samplerParameterf(s, A.TEXTURE_MAX_ANISOTROPY_EXT, an); } return s; }
+  plain() { const { gl } = this; let s = this.samplers.plain; if (!s) { s = this.samplers.plain = gl.createSampler(); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.samplerParameteri(s, k, gl.NEAREST); gl.samplerParameteri(s, gl.TEXTURE_COMPARE_MODE, gl.NONE); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.samplerParameteri(s, k, gl.CLAMP_TO_EDGE); } return s; } // a depth picture read as plain numbers
+  picture(t) {
+    const { gl } = this, g = this.e.g; if (t.isTarget) { const q = this.targets.get(t.target); return q ? { tex: q.tex, s: this.sampler({ wrapS: 1001, wrapT: 1001 }, 1), kind: gl.TEXTURE_2D } : null; }
+    if (t.isDepth || t.raw) return { tex: t.tex, s: t.s || null, kind: t.kind }; const src = t.source, im = src && src.data; let by = this.pics.get(src); if (!by) { by = {}; this.pics.set(src, by); } const vol = im && im.depth > 1, flip = t.flipY && !vol, k = (t.colorSpace === 'srgb' ? 's' : '') + (flip ? 'f' : '') + (t.generateMipmaps === false ? 'n' : ''); let q = by[k];
+    if (!q || q.v < t.version) {
+      const w = im ? im.videoWidth || im.naturalWidth || im.width : 0, h = im ? im.videoHeight || im.naturalHeight || im.height : 0; if (!w || !h || !t.version || im.complete === false) return q || null; const kind = vol ? gl.TEXTURE_3D : gl.TEXTURE_2D, levels = vol || t.generateMipmaps === false || t.minFilter === 1003 ? 1 : Math.floor(Math.log2(Math.max(w, h))) + 1, ifmt = t.colorSpace === 'srgb' ? gl.SRGB8_ALPHA8 : gl.RGBA8; gl.activeTexture(gl.TEXTURE0 + FILLING);
+      if (!q || q.w !== w || q.h !== h || q.levels !== levels) { if (q) g.free(q.tex); const tex = g.hold('Texture', gl.createTexture(), w * h * (vol ? im.depth : 1) * 4 * (levels > 1 ? 4 / 3 : 1)); gl.bindTexture(kind, tex); if (vol) gl.texStorage3D(kind, 1, ifmt, w, h, im.depth); else gl.texStorage2D(kind, levels, ifmt, w, h); for (const c of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(kind, c, gl.LINEAR); for (const c of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) if (vol || c !== gl.TEXTURE_WRAP_R) gl.texParameteri(kind, c, gl.CLAMP_TO_EDGE); q = by[k] = { tex, w, h, levels, kind }; }
+      gl.bindTexture(kind, q.tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); if (vol) gl.texSubImage3D(kind, 0, 0, 0, 0, w, h, im.depth, gl.RGBA, gl.UNSIGNED_BYTE, im.data); else if (im.data && !im.close && !im.getContext) gl.texSubImage2D(kind, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, im.data); else gl.texSubImage2D(kind, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); if (levels > 1) gl.generateMipmap(kind); q.v = t.version; if (!t.told) { t.told = true; t.addEventListener?.('dispose', () => { const B = this.pics.get(t.source); if (B?.[k]) { g.free(B[k].tex); delete B[k]; } t.told = false; }); } t.onUpdate?.(t);
+    } return { tex: q.tex, s: vol ? null : this.sampler(t, q.levels), kind: q.kind };
+  }
+
+  // ---- shapes
+  typeOf(a) { const { gl } = this; return a instanceof Float32Array ? gl.FLOAT : a instanceof Uint16Array ? gl.UNSIGNED_SHORT : a instanceof Int16Array ? gl.SHORT : a instanceof Uint32Array ? gl.UNSIGNED_INT : a instanceof Int8Array ? gl.BYTE : a instanceof Int32Array ? gl.INT : gl.UNSIGNED_BYTE; }
+  buffer(a, kind) { // a list of numbers, sent when it is new or has changed
+    const { gl } = this, d = a.data?.array ? a.data : a, had = this.geos.get(d); if (had && had.v === (d.version | 0)) return had; const g = this.e.g, u = d.array; if (!u.length && had) return had; let q = had; gl.bindVertexArray(null);
+    if (!q || q.bytes < u.byteLength) { if (q) g.free(q.b); const now = q || {}; now.b = g.hold('Buffer', gl.createBuffer(), u.byteLength); now.bytes = u.byteLength; now.type = this.typeOf(u); now.n = (now.n | 0) + 1; now.count = a.count; q = now; this.geos.set(d, q); gl.bindBuffer(kind, q.b); gl.bufferData(kind, u, d.usage === 35048 ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW); }
+    else { gl.bindBuffer(kind, q.b); const r = d.updateRanges; if (r && r.length) { for (const x of r) gl.bufferSubData(kind, x.start * u.BYTES_PER_ELEMENT, u, x.start, x.count); d.updateRanges.length = 0; } else gl.bufferSubData(kind, 0, u); }
+    q.v = d.version | 0; const up = d.onUploadCallback; if (up) up.call(d); return q;
+  }
+  place(name) { let i = PLACES.indexOf(name); if (i < 0) { i = this.names[name]; if (i == null) { i = 12 + Object.keys(this.names).length % 4; this.names[name] = i; } } return i; }
+  shape(o, G = o.geometry) { // the corners of a thing, plugged in
+    const { gl } = this, A = G.attributes; let key = '', S = this.shapes ||= new WeakMap, h = o.isInstancedMesh && G === o.geometry ? o : G, q = S.get(h); if (!q || q.of !== this.progs) { q = { of: this.progs, vao: null, key: '' }; S.set(h, q); const drop = all => { for (const a of all) { const d = a && (a.data?.array ? a.data : a), b = d && this.geos.get(d); if (b) { this.e.g.free(b.b); this.geos.delete(d); } } }; h.addEventListener?.('dispose', () => { const x = S.get(h); if (x?.wire) this.e.g.free(x.wire.b); if (x?.vao) { gl.deleteVertexArray(x.vao); S.delete(h); } if (h !== G) drop([h.instanceMatrix, h.instanceColor]); }); G.addEventListener?.('dispose', () => drop([G.index, ...Object.values(G.attributes)])); }
+    const L = q.list ||= []; L.length = 0; for (const n in A) { const a = A[n], b = this.buffer(a, gl.ARRAY_BUFFER); L.push([n, a, b]); key += n + b.n + ','; } if (o.isInstancedMesh) { const b = this.buffer(o.instanceMatrix, gl.ARRAY_BUFFER); L.push(['instanceMatrix', o.instanceMatrix, b]); key += 'M' + b.n; if (o.instanceColor) { const c = this.buffer(o.instanceColor, gl.ARRAY_BUFFER); L.push(['instanceColor', o.instanceColor, c]); key += 'C' + c.n; } } const I = G.index && this.buffer(G.index, gl.ELEMENT_ARRAY_BUFFER); if (I) key += 'I' + I.n;
+    if (q.key !== key || q.geo !== G) { if (q.vao) gl.deleteVertexArray(q.vao); q.vao = gl.createVertexArray(); q.key = key; q.geo = G; gl.bindVertexArray(q.vao); for (const [n, a, b] of L) { const at = this.place(n), size = a.itemSize, st = a.data?.array ? a.data.stride * a.data.array.BYTES_PER_ELEMENT : 0, off = a.data?.array ? a.offset * a.data.array.BYTES_PER_ELEMENT : 0; gl.bindBuffer(gl.ARRAY_BUFFER, b.b); if (n === 'instanceMatrix') for (let k = 0; k < 4; k++) { gl.enableVertexAttribArray(at + k); gl.vertexAttribPointer(at + k, 4, gl.FLOAT, false, 64, k * 16); gl.vertexAttribDivisor(at + k, 1); } else { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, b.type, !!a.normalized, st, off); if (n === 'instanceColor') gl.vertexAttribDivisor(at, 1); } } if (I) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, I.b); gl.bindVertexArray(null); }
+    q.index = I; q.total = I ? I.count : A.position.count; return q;
+  }
+  wires(o, q) { // each side of each triangle once, for Wireframe
+    const { gl } = this, G = o.geometry; if (q.wire && q.wireKey === q.key) return q.wire; const I = G.index?.array, n = I ? I.length : G.attributes.position.count, seen = new Set, out = []; if (I && !I.length) return null; for (let i = 0; i + 2 < n; i += 3) { const t = I ? [I[i], I[i + 1], I[i + 2]] : [i, i + 1, i + 2]; for (let k = 0; k < 3; k++) { const a = Math.min(t[k], t[(k + 1) % 3]), b = Math.max(t[k], t[(k + 1) % 3]), key = a * 67108864 + b; if (!seen.has(key)) { seen.add(key); out.push(a, b); } } } gl.bindVertexArray(null); if (q.wire) this.e.g.free(q.wire.b); const b = this.e.g.hold('Buffer', gl.createBuffer(), out.length * 4); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(out), gl.STATIC_DRAW); q.wireKey = q.key; return q.wire = { b, n: out.length };
+  }
+  bones(o) { // where every joint is, once a frame for each skeleton
+    const { gl } = this, S = o.skeleton; let q = this.poses.get(S); const n = S.bones.length; if (!q) { gl.activeTexture(gl.TEXTURE0 + FILLING); q = { d: new Float32Array(n * 16), tex: this.e.g.tex2(n * 4, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, null), at: -1 }; this.poses.set(S, q); }
+    if (q.at !== this.frame) { q.at = this.frame; for (let i = 0; i < n; i++) mulInto(q.d, i * 16, S.bones[i].matrixWorld.elements, S.boneInverses[i].elements); gl.activeTexture(gl.TEXTURE0 + FILLING); gl.bindTexture(gl.TEXTURE_2D, q.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n * 4, 1, gl.RGBA, gl.FLOAT, q.d); } return q.tex;
+  }
+  morphs(G) { const { gl } = this, S = this.shifts ||= new WeakMap; let q = S.get(G); if (q && q.of === this.progs) return q.tex; const P = G.morphAttributes.position, N = G.morphAttributes.normal, n = G.attributes.position.count, T = P.length, H = Math.ceil(n * T * 2 / 1024), d = new Float32Array(H * 4096), rel = G.morphTargetsRelative !== false; for (let t = 0; t < T; t++) for (const [s, L, base] of [[0, P, G.attributes.position], [1, N, G.attributes.normal]]) if (L?.[t]) for (let i = 0; i < n; i++) { const o = ((t * 2 + s) * n + i) * 4; d[o] = L[t].getX(i) - (rel ? 0 : base.getX(i)); d[o + 1] = L[t].getY(i) - (rel ? 0 : base.getY(i)); d[o + 2] = L[t].getZ(i) - (rel ? 0 : base.getZ(i)); } gl.activeTexture(gl.TEXTURE0 + FILLING); q = { of: this.progs, tex: this.e.g.tex2(1024, H, gl.RGBA32F, gl.RGBA, gl.FLOAT, d) }; S.set(G, q); return q.tex; }
+
+  // ---- programs
+  keyOf(o, m, pass) {
+    const G = o.geometry, k = m.look, a = pass === 'shade'; let d = '';
+    if (m.map) d += '#define USE_MAP\n'; if (m.vertexColors && G.attributes.color) d += '#define USE_COLOR\n'; if (o.instanceColor) d += '#define USE_ICOLOR\n'; if (m.vertexColors || o.instanceColor) d += '#define ANY_COLOR\n'; if (m.alphaTest > 0) d += '#define USE_ALPHATEST\n'; d += `#define MAP_UV ${m.map?.channel ? 'uv1' : 'uv'}\n`;
+    if (o.isSkinnedMesh) d += '#define USE_SKINNING\n'; if (o.isInstancedMesh) d += '#define USE_INSTANCING\n'; if (o.isPoints) d += '#define POINTS\n'; const T = G.morphAttributes?.position?.length; if (T && o.morphTargetInfluences) d += `#define MORPH ${T}\n`;
+    if (a) { d += `#define NORMAL_K ${k?.normalK || '1.'}\n#define TURN ${m.side === 2 ? 'face' : m.side === 1 ? '-1.' : '1.'}\n`; if (!m.isMeshStandardMaterial) d += '#define BASIC\n'; else for (const n of ['roughnessMap', 'metalnessMap', 'normalMap', 'emissiveMap', 'aoMap', 'bumpMap']) if (m[n]) d += `#define USE_${n.toUpperCase()}\n`; if (m.alphaToCoverage) d += '#define USE_A2C\n'; else if (!m.transparent) d += '#define OPAQUE\n'; if (m.fog !== false) d += '#define USE_FOG\n'; }
+    return pass + (k ? k.key : '') + d; // look.key names the lines a game has added
+  }
+  program(o, m, pass, wait = true) {
+    const own = m.progs ||= {}, tag = pass + (o.isSkinnedMesh ? 's' : '') + (o.isInstancedMesh ? 'i' : '') + (o.instanceColor ? 'c' : '') + (o.morphTargetInfluences ? 'm' + (o.geometry.morphAttributes?.position?.length | 0) : '') + (m.vertexColors && o.geometry.attributes.color ? 'v' : ''), was = own[tag]; if (was && was.of === this.progs && was.v === m.version && was.t === m.transparent && was.a === m.alphaTest > 0 && was.mp === m.map && was.k === (m.look && m.look.key)) return was.p;
+    const key = this.keyOf(o, m, pass); let p = this.progs.get(key); if (!p) { const defs = key.slice(key.indexOf('#define')), k = m.look || {}; p = this.build(STAGE_VS({ defs }, k), STAGE_FS({ defs }, k, pass)); p.key = key; this.progs.set(key, p); } own[tag] = { p, of: this.progs, v: m.version, t: m.transparent, a: m.alphaTest > 0, mp: m.map, k: m.look && m.look.key }; void wait; return p;
+  }
+  build(vs, fs) { const { gl } = this, p = gl.createProgram(), sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; }); PLACES.forEach((n, i) => n && gl.bindAttribLocation(p, i, n)); for (const m of vs.matchAll(/\bin\s+(?:vec[234]|float)\s+([\w,]+);/g)) for (const n of m[1].split(',')) if (!PLACES.includes(n)) gl.bindAttribLocation(p, this.place(n), n); gl.linkProgram(p); return { p, sh, fs, u: null }; }
+  done(q) { const x = this.e.g.par; return !!q.u || (x ? !!this.gl.getProgramParameter(q.p, x.COMPLETION_STATUS_KHR) : true); }
+  use(q) {
+    const { gl } = this; if (!q.u) { if (!gl.getProgramParameter(q.p, gl.LINK_STATUS)) { if (gl.isContextLost()) throw new FuseError('context-lost', 'The graphics card stopped responding.'); const log = q.sh.map(h => gl.getShaderInfoLog(h)).join('\n') + (gl.getProgramInfoLog(q.p) || ''), at = /0:(\d+)/.exec(log); throw new FuseError('unsupported', `A stage surface (${(q.key || '').slice(0, 60)}) did not compile: ${log.slice(0, 1200)}${at ? '\n> ' + q.fs.split('\n').slice(Math.max(0, at[1] - 2), +at[1] + 1).join('\n> ').slice(0, 900) : ''}`); } q.sh.forEach(h => gl.deleteShader(h)); q.u = []; let unit = 0; gl.useProgram(q.p); const S = { [gl.SAMPLER_2D]: gl.TEXTURE_2D, [gl.SAMPLER_3D]: gl.TEXTURE_3D, [gl.SAMPLER_2D_ARRAY]: gl.TEXTURE_2D_ARRAY, [gl.SAMPLER_2D_SHADOW]: gl.TEXTURE_2D, [gl.SAMPLER_2D_ARRAY_SHADOW]: gl.TEXTURE_2D_ARRAY };
+      for (let i = 0, n = gl.getProgramParameter(q.p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(q.p, i), l = gl.getUniformLocation(q.p, a.name), u = { name: a.name.replace('[0]', ''), l, t: a.type, n: a.size, unit: -1, kind: S[a.type] }; if (u.kind) { u.unit = unit++; gl.uniform1i(l, u.unit); } q.u.push(u); q.u[u.name] = u; } }
+    else gl.useProgram(q.p); return q;
+  }
+  blank(u) { const { gl } = this, g = this.e.g; if (u.t === gl.SAMPLER_2D_SHADOW) { if (!this.none) { const t = this.none = this.depthPic(1), to = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), mask = gl.getParameter(gl.DEPTH_WRITEMASK); gl.depthMask(true); gl.bindTexture(gl.TEXTURE_2D, t); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t, 0); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.deleteFramebuffer(f); gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.depthMask(mask); } return this.none; } return u.kind === gl.TEXTURE_3D ? g.none3 : u.t === gl.SAMPLER_2D_ARRAY_SHADOW ? g.noneS : u.kind === gl.TEXTURE_2D_ARRAY ? g.noneA : g.none; }
+  put(u, v) {
+    const { gl } = this; if (u.unit >= 0) { const p = v && (v.isTexture || v.raw || v.isDepth) ? this.picture(v) : null; const tex = p?.tex || this.blank(u); gl.activeTexture(gl.TEXTURE0 + u.unit); if (u.tex !== tex || this.bound[u.unit] !== tex) { gl.bindTexture(u.kind, tex); this.bound[u.unit] = tex; } const s = p?.s || null; if (this.sam[u.unit] !== s) { gl.bindSampler(u.unit, s); this.sam[u.unit] = s; } return; }
+    if (v == null) return; const F = v.elements || v; switch (u.t) {
+      case gl.FLOAT: if (u.n > 1) gl.uniform1fv(u.l, v); else if (u.was !== v) { gl.uniform1f(u.l, v); u.was = v; } break; case gl.INT: case gl.BOOL: if (u.was !== v) { gl.uniform1i(u.l, v); u.was = v; } break;
+      case gl.FLOAT_VEC2: if (v.x !== undefined) gl.uniform2f(u.l, v.x, v.y); else gl.uniform2fv(u.l, this.list(v, 2)); break; case gl.FLOAT_VEC3: if (v.x !== undefined) gl.uniform3f(u.l, v.x, v.y, v.z); else if (v.r !== undefined) gl.uniform3f(u.l, v.r, v.g, v.b); else gl.uniform3fv(u.l, this.list(v, 3)); break; case gl.FLOAT_VEC4: if (v.x !== undefined) gl.uniform4f(u.l, v.x, v.y, v.z, v.w); else gl.uniform4fv(u.l, this.list(v, 4)); break;
+      case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.l, false, F); break; case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.l, false, F); break; }
+  }
+  list(v, n) { if (typeof v[0] === 'number') return v; const o = v.flat32 ||= new Float32Array(v.length * n); v.forEach((q, i) => { o[i * n] = q.x; o[i * n + 1] = q.y; if (n > 2) o[i * n + 2] = q.z; if (n > 3) o[i * n + 3] = q.w; }); return o; }
+
+  // ---- what is there to draw
+  // eye: { VP }. out: lists of [thing, material, first, count, distance]
+  collect(root, eye, want) {
+    const solid = [], clear = [], see = edgesOf(eye.VP), lo = [0, 0, 0], hi = [0, 0, 0], VP = eye.VP; const walk = o => {
+      if (!o.visible) return; const m = o.material; if (m && o.geometry && (o.isMesh || o.isPoints || o.isLine) && !(want && !want(o)) && o.count !== 0) { const G = o.geometry; let ok = true; if (o.frustumCulled !== false && !o.isSkinnedMesh) { if (o.isInstancedMesh) { if (!o.boundingSphere) o.computeBoundingSphere(); } else if (!G.boundingSphere) G.computeBoundingSphere(); const s = o.isInstancedMesh ? o.boundingSphere : G.boundingSphere, e = o.matrixWorld.elements, c = s.center, x = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12], y = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13], z = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14], r = s.radius * Math.sqrt(Math.max(e[0] * e[0] + e[1] * e[1] + e[2] * e[2], e[4] * e[4] + e[5] * e[5] + e[6] * e[6], e[8] * e[8] + e[9] * e[9] + e[10] * e[10])); lo[0] = x - r; hi[0] = x + r; lo[1] = y - r; hi[1] = y + r; lo[2] = z - r; hi[2] = z + r; ok = see(lo, hi); }
+        if (ok) { const e = o.matrixWorld.elements, d = VP[3] * e[12] + VP[7] * e[13] + VP[11] * e[14] + VP[15], put = (mt, a, n) => { if (mt && mt.visible !== false) (mt.transparent ? clear : solid).push({ o, m: mt, a, n, d }); }; if (Array.isArray(m)) for (const q of G.groups) put(m[q.materialIndex || 0], q.start, q.count); else put(m, 0, -1); } }
+      for (const c of o.children) walk(c); }; walk(root); solid.sort((a, b) => (a.o.renderOrder - b.o.renderOrder) || (a.m.id - b.m.id) || (a.d - b.d)); clear.sort((a, b) => (a.o.renderOrder - b.o.renderOrder) || (b.d - a.d)); return { solid, clear };
+  }
+  begin() { this.bound = []; this.sam = []; }
+  end() { const { gl } = this; for (let i = 0; i < 16; i++) if (this.sam[i]) gl.bindSampler(i, null); this.sam = []; this.bound = []; gl.bindVertexArray(null); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.enable(gl.DEPTH_TEST); gl.frontFace(gl.CCW); gl.activeTexture(gl.TEXTURE0); }
+  // draw a list. pass: shade, geo or depth. all: what every surface is told
+  run(list, pass, all, wire) {
+    const { gl, tally } = this; let q = null, mat = null, side = -1, ccw = true, a2c = false, off = false, dw = true, dt = true, mix = 0;
+    for (const { o, m, a, n } of list) {
+      const p = this.program(o, m, pass); if (p !== q) { this.use(p); q = p; mat = null; for (const u of p.u) { const v = all[u.name]; if (v !== undefined) this.put(u, v); } }
+      const U = p.u, S = pass === 'depth' && n < 0 && !o.isInstancedMesh && (!o.morphTargetInfluences || o.geometry.light?.attributes.position.count === o.geometry.attributes.position.count) && o.geometry.light ? this.shape(o, o.geometry.light) : this.shape(o); // geometry.light: a lighter copy, for shadows only
+       if (m !== mat) {
+        mat = m; if (U.uDiffuse) this.put(U.uDiffuse, m.color); if (U.uOpacity) this.put(U.uOpacity, m.opacity); if (U.uCutoff) this.put(U.uCutoff, m.alphaTest); if (U.uRough) this.put(U.uRough, m.roughness ?? 1); if (U.uMetal) this.put(U.uMetal, m.metalness ?? 0); if (U.uGlow) { const c = m.emissive, k = c ? m.emissiveIntensity ?? 1 : 0; gl.uniform3f(U.uGlow.l, k && c.r * k, k && c.g * k, k && c.b * k); } if (U.uNormalK) this.put(U.uNormalK, m.normalScale); if (U.uBump) this.put(U.uBump, m.bumpScale ?? 1); if (U.uOcc) this.put(U.uOcc, m.aoMapIntensity ?? 1); if (U.uEnvPower) this.put(U.uEnvPower, m.envMapIntensity ?? 1); if (U.uSize) this.put(U.uSize, m.size);
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'bumpMap']) if (U[k]) this.put(U[k], m[k]); if (U.uMapT) this.put(U.uMapT, lie(m.map)); if (U.uOwnT) this.put(U.uOwnT, lie(m.normalMap || m.roughnessMap || m.emissiveMap || m.bumpMap || m.metalnessMap)); const own = m.look && m.look.uniforms; if (own) for (const k in own) if (U[k]) this.put(U[k], own[k].value);
+        const cut = pass === 'shade' && !!m.alphaToCoverage; if (cut !== a2c) { a2c = cut; cut ? gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE) : gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); } const po = !!m.polygonOffset || pass === 'depth'; if (po !== off) { off = po; po ? gl.enable(gl.POLYGON_OFFSET_FILL) : gl.disable(gl.POLYGON_OFFSET_FILL); } if (pass === 'depth') gl.polygonOffset(1.5, 2); else if (po) gl.polygonOffset(m.polygonOffsetFactor || 0, m.polygonOffsetUnits || 0);
+        const w = m.depthWrite !== false || pass !== 'shade'; if (w !== dw) { dw = w; gl.depthMask(w); } const t = m.depthTest !== false; if (t !== dt) { dt = t; t ? gl.enable(gl.DEPTH_TEST) : gl.disable(gl.DEPTH_TEST); } const b = pass === 'shade' && m.transparent ? m.blending === 2 ? 2 : 1 : 0; if (b !== mix) { mix = b; if (!b) gl.disable(gl.BLEND); else { gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFuncSeparate(gl.SRC_ALPHA, b === 2 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } }
+      }
+      const e = o.matrixWorld.elements, flip = e[0] * (e[5] * e[10] - e[9] * e[6]) - e[4] * (e[1] * e[10] - e[9] * e[2]) + e[8] * (e[1] * e[6] - e[5] * e[2]) < 0, sd = pass === 'depth' ? 2 : m.side; if (sd !== side) { side = sd; if (sd === 2) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(sd === 1 ? gl.FRONT : gl.BACK); } } if (flip === ccw) { ccw = !flip; gl.frontFace(flip ? gl.CW : gl.CCW); }
+      if (U.modelMatrix) gl.uniformMatrix4fv(U.modelMatrix.l, false, e); if (o.isSkinnedMesh) { if (U.uBones) this.put(U.uBones, { raw: 1, tex: this.bones(o), kind: gl.TEXTURE_2D }); if (U.uBind) gl.uniformMatrix4fv(U.uBind.l, false, o.bindMatrix.elements); if (U.uBindInv) { const B = o.bindInv ||= {}; const k = o.isAttached === false ? 'x' : 'e'; if (B.k !== k || o.bindMode === 'attached') B[k] = M.inv(o.bindMode === 'attached' ? e : o.bindMatrix.elements); B.k = k; gl.uniformMatrix4fv(U.uBindInv.l, false, B[k]); } }
+      if (U.uMorph) { this.put(U.uMorph, { raw: 1, tex: this.morphs(o.geometry), kind: gl.TEXTURE_2D }); gl.uniform1i(U.uMorphN.l, o.geometry.attributes.position.count); gl.uniform1fv(U.uMorphK.l, o.morphTargetInfluences); }
+      gl.bindVertexArray(S.vao); let from = a, count = n < 0 ? S.total : Math.min(n, S.total - a); const dr = o.geometry.drawRange; if (dr) { const end = Math.min(from + count, dr.start + dr.count); from = Math.max(from, dr.start); count = end - from; } if (count <= 0) continue; const copies = o.isInstancedMesh ? o.count : 0; tally.draws++; tally.triangles += count / 3 * Math.max(1, copies);
+      if (wire && o.isMesh) { const w = this.wires(o, S); if (!w) continue; gl.bindVertexArray(S.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, w.b); if (copies) gl.drawElementsInstanced(gl.LINES, w.n, gl.UNSIGNED_INT, 0, copies); else gl.drawElements(gl.LINES, w.n, gl.UNSIGNED_INT, 0); if (S.index) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, S.index.b); continue; }
+      const kind = o.isPoints ? gl.POINTS : o.isLine ? gl.LINES : gl.TRIANGLES; if (S.index) { const t = S.index.type, sz = t === gl.UNSIGNED_INT ? 4 : t === gl.UNSIGNED_SHORT ? 2 : 1; if (copies) gl.drawElementsInstanced(kind, count, t, from * sz, copies); else gl.drawElements(kind, count, t, from * sz); } else if (copies) gl.drawArraysInstanced(kind, from, count, copies); else gl.drawArrays(kind, from, count);
+    }
+    if (side !== 2) gl.disable(gl.CULL_FACE); if (!ccw) gl.frontFace(gl.CCW); if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); if (off) gl.disable(gl.POLYGON_OFFSET_FILL); if (!dw) gl.depthMask(true); if (!dt) gl.enable(gl.DEPTH_TEST); if (mix) gl.disable(gl.BLEND);
+  }
+  eye(cam) { const V = cam.matrixWorldInverse.elements, P = cam.projectionMatrix.elements, W = cam.matrixWorld.elements; return { V, P, W, VP: M.mul(P, V), at: [W[12], W[13], W[14]], fwd: [-W[8], -W[9], -W[10]] }; }
+  told(eye, w, h, more) { // what every surface is told about this view
+    const L = this.lamps, f = this.scene.fog, A = this.around, n = L.length, q = this.lampU ||= { P: new Float32Array(32), K: new Float32Array(32), E: new Float32Array(32), M: new Float32Array(128) }; L.forEach((l, i) => { q.P.set(l.at, i * 4); q.P[i * 4 + 3] = l.sun ? 0 : 1; q.K.set([l.span || 1, l.push || 0, l.power ?? 1, l.wide ?? (l.sun ? .03 : .3)], i * 4); q.E.set(l.colour, i * 4); q.E[i * 4 + 3] = l.reach || 1; if (l.VP) q.M.set(l.VP, i * 16); });
+    return { uVP: eye.VP, uV: eye.V, uEye: eye.at, uFwd: eye.fwd, uRes: [w, h], uTall: h, uFog: f ? [f.color.r, f.color.g, f.color.b, 1] : [0, 0, 0, 0], uFogFar: f ? [f.near, f.far] : [0, 1], uSpec: A ? { raw: 1, tex: A.spec, kind: this.gl.TEXTURE_2D_ARRAY } : null, uSpecN: A ? 7 : 1, uLampS: this.lampT ? { raw: 1, tex: this.lampT, kind: this.gl.TEXTURE_2D_ARRAY } : null, uLampD: this.lampT ? { raw: 1, tex: this.lampT, kind: this.gl.TEXTURE_2D_ARRAY, s: this.plain() } : null, uLampN: n, uLampP: q.P, uLampK: q.K, uLampE: q.E, uLampM: q.M, uSnap: [0, 0, 0, 0], uToon: [0, 0, 0, 0], uSolid: 0, uSolidC: [.75, .75, .77, 1], ...this.globals, ...more };
+  }
+  sky(eye) { const { gl } = this, b = this.scene.background; if (!b) return; const p = this.skyP ||= {}; if (p.of !== this.progs) { p.q = this.build(...STAGE_SKY); p.of = this.progs; } this.use(p.q); const pic = b.isTexture; this.put(p.q.u.uFlatSky, pic ? [0, 0, 0, 0] : [b.r, b.g, b.b, 1]); this.put(p.q.u.uBackP, M.inv(eye.P)); this.put(p.q.u.uCamM, eye.W); this.put(p.q.u.uSky, pic ? b : null); gl.bindVertexArray(this.e.g.vao); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true); }
+
+  // ---- things hidden behind other things. Each has a box; once the solid things are drawn the card says whether any of the box would show. A hidden thing is left out until it would.
+  // set stage.cull = false to draw everything
+  bounds(o) { const G = o.geometry; if (o.isInstancedMesh) { const s = o.boundingSphere, c = s.center, r = s.radius; return [[c.x - r, c.y - r, c.z - r], [c.x + r, c.y + r, c.z + r]]; } if (!G.boundingBox) G.computeBoundingBox(); const { min: a, max: b } = G.boundingBox; return [[a.x, a.y, a.z], [b.x, b.y, b.z]]; }
+  unseen(lists) { // leave out what was hidden when last asked
+    const H = this.hides ||= new WeakMap, t = this.turn = (this.turn | 0) + 1, { gl } = this; this.ask = []; if (this.cull === false || this.e.mode === 'wireframe') return lists; const could = new Map, pick = x => { const o = x.o; let s = could.get(o); if (s === undefined) { s = null; if (o.isMesh && !o.isSkinnedMesh && !o.morphTargetInfluences && o.frustumCulled !== false && o.userData?.cull !== false) { s = H.get(o); if (!s) H.set(o, s = { hid: false, at: -9, q: null, wait: false, n: (this.many = (this.many | 0) + 1) % 8 });
+      if (s.at < t - 2) { s.hid = false; s.old = true; } s.at = t; if (s.wait && gl.getQueryParameter(s.q, gl.QUERY_RESULT_AVAILABLE)) { s.wait = false; const seen = gl.getQueryParameter(s.q, gl.QUERY_RESULT); if (!s.old) s.hid = !seen; s.old = false; } if (!s.wait && (s.hid || (t + s.n) % 8 === 0)) this.ask.push([o, s]); } could.set(o, s); } if (s?.hid) { this.tally.hidden = (this.tally.hidden | 0) + 1; return false; } return true; };
+    return { solid: lists.solid.filter(pick), clear: lists.clear.filter(pick) };
+  }
+  askSeen(eye) {
+    const { gl } = this, L = this.ask; if (!L?.length) return; this.ask = null; const p = this.boxP ||= {}; if (p.of !== this.progs) { p.q = this.build(...STAGE_BOX); p.of = this.progs; } this.use(p.q); const U = p.q.u; this.put(U.uVP, eye.VP); gl.bindVertexArray(this.e.g.vao); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.colorMask(false, false, false, false);
+    for (const [o, s] of L) { const [lo, hi] = this.bounds(o), e = o.matrixWorld.elements; let inside = true; for (let k = 0; k < 3; k++) { const z = Math.hypot(e[k * 4], e[k * 4 + 1], e[k * 4 + 2]) || 1, m = .25 / z; lo[k] -= m; hi[k] += m; } for (let r = 0; r < 3; r++) { let c = e[12 + r], w = .5; for (let k = 0; k < 3; k++) { c += e[k * 4 + r] * (lo[k] + hi[k]) / 2; w += Math.abs(e[k * 4 + r]) * (hi[k] - lo[k]) / 2; } if (Math.abs(eye.at[r] - c) > w) inside = false; } if (inside) { s.hid = false; continue; }
+      s.q ||= gl.createQuery(); gl.uniformMatrix4fv(U.uM.l, false, e); gl.uniform3fv(U.uLo.l, lo); gl.uniform3fv(U.uHi.l, hi); gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, s.q); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE); s.wait = true; }
+    gl.colorMask(true, true, true, true); gl.depthMask(true);
+  }
+  // the lens. stage.lens = { aperture (its radius in metres), focus (metres), most (the widest blur in dots of the picture), taps }
+  soften(F, cam, w, h) {
+    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat) return F.col; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
+    const q = g.use('soft'), [ap, focus] = cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: F.col, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, 0], uTaps: L.taps || 96 }); g.tri(); return F.softT;
+  }
+
+  // ---- called by drawTriangles, inside its passes
+  geo(s, w, h) { const eye = this.main, own = s.own || {}; this.begin(); this.run(this.lists.solid.filter(x => !x.o.userData?.noAO && !x.m.isLineBasicMaterial), 'geo', this.told(eye, w, h, own)); this.end(); }
+  shade(s, w, h) { const { gl } = this, eye = this.main, all = this.told(eye, w, h, s.own); this.begin(); if (!s.wire) { this.run(this.lists.solid, 'shade', all); this.askSeen(eye); } if (!s.wire && !all.uSolid) this.sky(eye); if (s.wire) this.run([...this.lists.solid, ...this.lists.clear], 'shade', { ...all, uSolid: 2, uSolidC: s.wire }, true); else this.run(this.lists.clear, 'shade', all); this.end(); void gl; }
+  // who throws a shadow from the lamps that follow the player
+  shadows() {
+    const { gl } = this, g = this.e.g, L = this.lamps, S = this.shadowSize || 1024; if (!L.length) return; if (!this.lampT || this.lampS !== S) { g.free(this.lampT); this.lampT = g.shadows(S, 8); this.lampS = S; this.lampF ||= g.hold('Framebuffer', gl.createFramebuffer(), 0); }
+    this.begin(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.lampF); L.forEach((l, i) => {
+      const c = l.about, r = l.radius; let P, V; if (l.sun) { const W = M.look(l.at, [0, 0, 0]), t = 2 * r / S; let at = c; for (const k of [0, 4]) { const x = [W[k], W[k + 1], W[k + 2]], d = V3dot(at, x), m = Math.round(d / t) * t - d; at = [at[0] + x[0] * m, at[1] + x[1] * m, at[2] + x[2] * m]; } V = M.inv(M.look([at[0] + l.at[0] * 12, at[1] + l.at[1] * 12, at[2] + l.at[2] * 12], at)); P = M.proj(r, r, 0, 0, .05, 12 + r * 3, true); l.push = t * 1.5; l.span = .5 / r; l.reach = 12 + r * 3; }
+      else { const d = Math.hypot(l.at[0] - c[0], l.at[1] - c[1], l.at[2] - c[2]), t = Math.min(1.6, r / Math.max(d, .1)); V = M.inv(M.look(l.at, c, Math.abs(l.at[0] - c[0]) + Math.abs(l.at[2] - c[2]) < .05 * d ? [0, 0, 1] : undefined)); P = M.proj(t, t, 0, 0, .12, d + r * 2.5, false); l.push = 2 * r / S * 1.8; l.span = .5 / t; l.reach = d + r * 2.5; } l.VP = M.mul(P, V);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.lampT, 0, i); gl.drawBuffers([gl.NONE]); gl.viewport(0, 0, S, S); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); if (!((l.dim ?? 1) > .01)) return; const eye = { VP: l.VP, V, at: l.at, fwd: [0, -1, 0] }, q = this.collect(this.scene, eye, o => o.castShadow && !o.userData?.still); this.run(q.solid.concat(q.clear.filter(x => x.m.alphaTest > 0 && !/Soft$/.test(x.m.name))), 'depth', this.told(eye, S, S)); }); this.end();
+  }
+  // everything put in order for one picture. Call before the engine draws
+  ready(scene, cam) { if (this.lamps.length > 8) throw new FuseError('unsupported', 'A stage has room for eight lamps at a time.'); this.scene = scene; this.frame = (this.frame | 0) + 1; scene.updateMatrixWorld(); if (!cam.parent) cam.updateMatrixWorld(); this.tally = { draws: 0, triangles: 0 }; this.shadows(); this.main = this.eye(cam); this.lists = this.unseen(this.collect(scene, this.main)); const L = this.lens; this.e.setCamera({ matrix: this.main.W, projectionMatrix: this.main.P, near: cam.near, far: cam.far, ...(L?.aperture > 0 && { aperture: L.aperture, focus: L.focus }) }); }
+  // the scene from somewhere else, into a picture a surface can wear
+  into(target, scene, cam, hide = []) {
+    const { gl } = this, g = this.e.g, { width: w, height: h } = target; let q = this.targets.get(target); if (!q || q.w !== w || q.h !== h) { if (q) g.free(q.tex, q.d, q.fb, q.mc, q.mf); const ms = g.ms; q = { w, h, tex: g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR), d: g.rb(w, h, gl.DEPTH_COMPONENT24, ms, 4), mc: ms ? g.rb(w, h, gl.RGBA16F, ms, 8) : null }; q.fb = g.fbo([q.tex], ms ? undefined : q.d); q.mf = ms ? g.fbo([q.mc], q.d) : q.fb; this.targets.set(target, q); }
+    const was = this.scene, vis = hide.map(o => o.visible); hide.forEach(o => o.visible = false); this.scene = scene; this.frame = (this.frame | 0) + 1; scene.updateMatrixWorld(); const eye = this.eye(cam); gl.bindFramebuffer(gl.FRAMEBUFFER, q.mf); gl.viewport(0, 0, w, h); const s = target.scissor; if (s) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...s); } gl.disable(gl.BLEND); gl.colorMask(true, true, true, true); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const L = this.collect(scene, eye), all = this.told(eye, w, h, { ...this.styleU }); this.begin(); this.run(L.solid, 'shade', all); this.sky(eye); this.run(L.clear, 'shade', all); this.end(); if (q.mf !== q.fb) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, q.mf); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, q.fb); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST); } gl.disable(gl.SCISSOR_TEST); hide.forEach((o, i) => o.visible = vis[i]); this.scene = was;
+  }
+  depthPic(n) { const { gl } = this, g = this.e.g, t = g.hold('Texture', gl.createTexture(), n * n * 4); gl.activeTexture(gl.TEXTURE0 + FILLING); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, n, n); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL); return t; }
+  // a whole place as the sun sees it, kept until it is asked for again. Read with a sampler2DShadow
+  sunPicture(scene, cam, n, old, want) {
+    const { gl } = this, g = this.e.g, q = old && old.n === n && old.of === this.progs ? old : { n, of: this.progs, tex: this.depthPic(n), isDepth: true, kind: gl.TEXTURE_2D }; q.fb ||= g.hold('Framebuffer', gl.createFramebuffer(), 0); if (old && old !== q && old.of === this.progs) g.free(old.tex, old.fb); const was = this.scene; this.scene = scene; this.frame = (this.frame | 0) + 1; scene.updateMatrixWorld(); const eye = this.eye(cam); gl.bindFramebuffer(gl.FRAMEBUFFER, q.fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, q.tex, 0); gl.drawBuffers([gl.NONE]); gl.viewport(0, 0, n, n); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); const L = this.collect(scene, eye, want); this.begin(); this.run(L.solid.concat(L.clear.filter(x => x.m.depthWrite !== false)), 'depth', this.told(eye, n, n)); this.end(); this.scene = was; return q;
+  }
+  // what a room full of lamps can see, a layer each: every lamp hangs at `at` and shines down, as wide as `tan`. A surface asks it whether a lamp reaches a place.
+  // only: which layers to draw again. want: which things count. Gives { raw, tex, kind, at (one mat4 after another) }, to hand to a sampler2DArrayShadow
+  lampPictures(scene, lamps, { size = 1024, count = lamps.length, old = null, only = null, want } = {}) {
+    const { gl } = this, g = this.e.g; let q = old; if (!q || q.size !== size || q.count !== count || q.of !== this.progs) { if (q && q.of === this.progs) g.free(q.tex, q.fb); q = { raw: 1, kind: gl.TEXTURE_2D_ARRAY, size, count, of: this.progs, tex: g.shadows(size, count), fb: g.hold('Framebuffer', gl.createFramebuffer(), 0), at: new Float32Array(16 * count) }; only = null; }
+    const was = this.scene; this.scene = scene; this.frame = (this.frame | 0) + 1; if (!only) scene.updateMatrixWorld(); this.begin(); gl.bindFramebuffer(gl.FRAMEBUFFER, q.fb); gl.drawBuffers([gl.NONE]); gl.viewport(0, 0, size, size); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearDepth(1);
+    for (const i of only || lamps.keys()) { const l = lamps[i]; if (!l) continue; const t = l.tan || 2.2, V = M.inv(M.look(l.at, [l.at[0], l.at[1] - 1, l.at[2]], [0, 0, 1])), VP = M.mul(M.proj(t, t, 0, 0, l.near || .3, l.far || 30, false), V); q.at.set(VP, i * 16); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, q.tex, 0, i); gl.clear(gl.DEPTH_BUFFER_BIT); const eye = { VP, V, at: l.at, fwd: [0, -1, 0] }, L = this.collect(scene, eye, want); this.run(L.solid.concat(L.clear.filter(x => x.m.alphaTest > 0)), 'depth', this.told(eye, size, size)); }
+    this.end(); this.scene = was; return q;
+  }
+  // what shiny things reflect: the scene looked at all round from one spot, and blurred step by step
+  lookAround(scene, at, cam, hide = []) {
+    const { gl } = this, g = this.e.g, N = 128, faces = g.arr(N, N, 6, gl.RGBA16F, 1, gl.LINEAR), d = g.rb(N, N, gl.DEPTH_COMPONENT24, 0, 4), fb = g.hold('Framebuffer', gl.createFramebuffer(), 0), vis = hide.map(o => o.visible), was = this.scene; hide.forEach(o => o.visible = false); this.scene = scene; this.frame = (this.frame | 0) + 1; scene.updateMatrixWorld();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
+    FACES.forEach(([f, up], i) => { const W = M.look(at, [at[0] + f[0], at[1] + f[1], at[2] + f[2]], up), P = M.proj(1, 1, 0, 0, cam.near, cam.far, false), V = M.inv(W), eye = { V, P, W, VP: M.mul(P, V), at, fwd: f }; gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, faces, 0, i); gl.drawBuffers([gl.COLOR_ATTACHMENT0]); gl.viewport(0, 0, N, N); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const L = this.collect(scene, eye), all = this.told(eye, N, N, { uSnap: [0, 0, 0, 0] }); this.begin(); this.run(L.solid, 'shade', all); this.sky(eye); this.run(L.clear, 'shade', all); this.end(); });
+    const lv = 10, env = g.tex2(512, 256, gl.RGBA16F, 0, 0, null, gl.LINEAR, lv), ef = g.fbo([env]); gl.bindTexture(gl.TEXTURE_2D, env); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); const R = this.roundP ||= {}; if (R.of !== this.progs) { R.q = this.build(...STAGE_ROUND); R.of = this.progs; } g.flat(ef, 512, 256); this.begin(); this.use(R.q); this.put(R.q.u.uFaces, { raw: 1, tex: faces, kind: gl.TEXTURE_2D_ARRAY }); g.tri(); this.end(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, env); gl.generateMipmap(gl.TEXTURE_2D);
+    const spec = g.arr(256, 128, 7, gl.RGBA16F, 1, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); const sf = g.hold('Framebuffer', gl.createFramebuffer(), 0); for (let i = 0; i < 7; i++) { g.flat(sf, 256, 128); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, spec, 0, i); const q = g.use('spec'); g.set(q, { uEnv: env, uRough: Math.pow(i / 6, 2), uTop: lv - 1, uN: [512, 256] }); g.tri(); }
+    g.free(faces, d, fb, env, ef, sf, this.around?.spec); this.around = { spec }; hide.forEach((o, i) => o.visible = vis[i]); this.scene = was;
+  }
+  // build every program a scene needs with the page left free
+  async prepare(root) { const all = []; root.traverse(o => { if (!o.material || !o.geometry || !(o.isMesh || o.isPoints || o.isLine)) return; for (const m of [].concat(o.material)) { all.push(this.program(o, m, 'shade')); if (!m.transparent) all.push(this.program(o, m, 'geo')); if (o.castShadow) all.push(this.program(o, m, 'depth')); } }); for (let i = 0; i < 2400 && all.some(p => !this.done(p)); i++) await new Promise(r => setTimeout(r, 25)); }
+}
+const V3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const mulInto = (o, at, a, b) => { for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[at + c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; };
+const SAME3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+const lie = t => { if (!t || !t.repeat) return SAME3; const c = Math.cos(t.rotation), s = Math.sin(t.rotation), sx = t.repeat.x, sy = t.repeat.y, cx = t.center.x, cy = t.center.y; if (!t.rotation && sx === 1 && sy === 1 && !t.offset.x && !t.offset.y) return SAME3; return [sx * c, -sy * s, 0, sx * s, sy * c, 0, -sx * (c * cx + s * cy) + cx + t.offset.x, -sy * (-s * cx + c * cy) + cy + t.offset.y, 1]; };
+
+Object.assign(Engine.prototype, {
+  // the stage of this engine, made the first time it is asked for
+  getStage() { this.check(); if (!this.stage) { this.stage = new Stage(this); this.on('restored', () => this.stage.reset()); } return this.stage; },
+  // draw what is there now, at once: for a game with a loop of its own. False while the programs it needs are still being built
+  drawNow() {
+    if (this.lost || this.dead || !this.flat) return false; this.arrange(); this.sendRows(); const s = this.now(); if (s.mode === 'rendered') s.mode = 'preview'; const o = s.options, c = this.canvas, styl = ![null, 'cel'].includes(styleFor(s.mode, o)), cell = this.cellNow(s.mode), big = styl || cell > 1, w = big ? Math.ceil(c.width / cell) : Math.max(8, Math.round(c.width * o.resolution)), h = big ? Math.ceil(c.height / cell) : Math.max(8, Math.round(c.height * o.resolution)); this.live ||= {}; if (!this.g.all(this.drawsWith(s.mode, s))) return false;
+    const F = this.live.F = this.liveSet(w, h, styl ? 0 : this.g.ms); this.drawTriangles(F, s, 0); this.present(F.accT, big ? [c.width / cell / w, c.height / cell / h] : [1, 1], big, [w, h]); return true;
+  },
+  // what the stage's surfaces are told in each mode
+  stageSet(s, own, w, h) { const o = s.options, m = s.mode; this.stage.styleU = own?.draw || {}; return { wire: m === 'wireframe' ? [.86, .9, .95, 0] : null, own: { ...(own?.draw || {}), uSolid: m === 'solid' ? { studio: 1, clay: 2, metal: 3 }[o.solid.light] || 1 : 0, uSolidC: [...(o.solid.single || [.75, .75, .77]), o.solid.colour === 'single' ? 0 : 1] } }; }
+});
+FuseEngine.StageTarget = StageTarget;
+FuseEngine.simplify = simplify;
 
 if (typeof module !== 'undefined' && module.exports) module.exports = FuseEngine; else root.FuseEngine = FuseEngine;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

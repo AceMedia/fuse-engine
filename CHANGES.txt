@@ -3,6 +3,32 @@
 = 0.10.0 =
 Not released yet
 
+* I added a stage for games, with engine.getStage and engine.drawNow. It draws a scene of plain objects that move every frame, and a game can add its own lines to how a surface looks and is lit.
+
+* I added lamps to the stage whose shadows are sharp where things touch and soften further away, as they do in life. A wider lamp gives softer ones.
+
+* The stage can draw a scene into a picture for mirrors and screens, look all round for reflections, and keep what the sun or a room full of lamps can see.
+
+* The stage leaves out things hidden behind others, such as a room behind a wall, until they would be seen. They still cast shadows.
+
+* I added a lens to the stage, so what is near or far can be out of focus while you play.
+
+* I added bodies made of several shapes to the game physics, with shapes.parts, so a table can stand on its legs. A ray or a ball goes between them.
+
+* A body can have damping of its own, and setKind changes whether it stands still, falls or is carried.
+
+* I added an aces view, for games that were lit for that film curve.
+
+* I made Rendered up to several times faster on a busy page. The wait for the graphics card was counted as work, so a page doing other things got a row at a time.
+
+* I fixed pictures that never showed when they were added in a batch with a later material that had none.
+
+* A scene can now have as many pictures as the graphics card allows, up to 2048. The limit was 256.
+
+* geometry.light gives a thing on the stage a lighter shape for its shadows only.
+
+* FuseEngine.simplify makes simpler versions of a mesh for your own use.
+
 * I added shadows that stay with one place, setOptions({ shadows: { centre, radius, reach } }), so somebody in a big world has a sharp shadow. Unlit materials with baked light can take shadows too, with shadowed.
 
 * I added baked light for unlit materials. A light picture lies on a second set of texture coordinates, so a room can keep its worked-out shadows over small repeating pictures. addMesh now takes uvs1.

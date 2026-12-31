@@ -31,7 +31,7 @@ Object.assign(Engine.prototype, {
   batch(fn) { this.holding = (this.holding || 0) + 1; try { return fn(this); } finally { if (!--this.holding) this.arrange(); } },
   opened() { if (this.dead) this.check(); if (!this.flat) throw new FuseError('bad-file', 'Open a model first, or clear() for an empty scene.'); if (!this.busy && !this.holding) this.arrange(); return this.flat; },
   // One change. what: items (what is drawn has changed), pictures, materials, deep (the light has other surfaces to meet)
-  change(what, fn) { const flat = this.flat; this.edit(() => { if (fn && fn() === false) return; const d = this.due && this.due.flat === flat ? this.due : this.due = { flat }; Object.assign(d, what); if (!this.holding) this.arrange(); }); },
+  change(what, fn) { const flat = this.flat; this.edit(() => { if (fn && fn() === false) return; const d = this.due && this.due.flat === flat ? this.due : this.due = { flat }; for (const k in what) if (what[k]) d[k] = what[k]; /* what one change owes, a later one in the same batch does not pay */ if (!this.holding) this.arrange(); }); },
   // Do what is owed. Everything that needs the lists in order calls this first; it costs nothing when nothing is owed.
   arrange() {
     const d = this.due; if (!d || this.busy) return; this.due = null; if (d.flat !== this.flat || this.dead) return; const { flat, g, m } = this; flat.materials = flat.model.materials.slice(); const fog = flat.volumes.length;

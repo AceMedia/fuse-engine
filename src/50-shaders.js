@@ -136,6 +136,7 @@ vec3 toS(vec3 c){ c=clamp(c,0.,1.); return mix(12.92*c,1.055*pow(max(c,vec3(1e-6
 vec3 look(vec3 c){ if(uView==4)return c; c=max(c,vec3(0.))*uExp; if(uView==3)return clamp(c,0.,1.);
  if(uView==0){ float p=max(c.r,max(c.g,c.b)); if(p>.76){ float n=1.-.0576/(p-.52); c*=n/p; c=mix(c,vec3(n),1.-1./(.15*(p-n)+1.)); } } // bright colours keep their hue, after the Khronos PBR Neutral curve (Apache 2.0)
  if(uView==5){ c=mat3(.88,.055,.05, .085,.89,.10, .035,.055,.85)*max(c,1e-6); vec3 y=1./(1.+exp(-.7316*log2(c/.18)+.02)); y=mix(y,y*y*(3.-2.*y),.42); return clamp(mat3(1.13,-.055,-.05, -.095,1.115,-.10, -.035,-.06,1.15)*y,0.,1.); } // our own film curve, from the doughnut picture
+ if(uView==6){ c=mat3(.59719,.07600,.02840, .35458,.90834,.13383, .04823,.01566,.83777)*(c/.6); c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.4329510)+.238081); return toS(clamp(mat3(1.60475,-.10208,-.00327, -.53108,1.10813,-.07276, -.07367,-.00605,1.07602)*c,0.,1.)); } // Stephen Hill's fit of the ACES film curve
  if(uView==1){ c*=.72; c=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.); } // Narkowicz's public-domain filmic fit
  return toS(c); }
 `;

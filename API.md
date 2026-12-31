@@ -157,7 +157,7 @@ In the live view people see Preview first (`progress` with `state: 'preparing'`)
 pictures never depend on this. A program that can do more than a scene needs is used again, not compiled again; a page that keeps asking for something new gets the whole path tracer in the background (unless `warm: false`).
 
 ### `engine.setOptions(options)`
-`resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'standard' | 'raw'`),
+`resolution` (0.25 to 1), `samples` (the still view stops here), `bounces` (6), `volumeBounces` (64), `clamp` (10, 0 is off), `denoise` (true: smoothing that starts to fade at 200 samples and is off by about 2,300), `clearGlassShadows` (true: light passes straight through glass, quick and clean; false: glass blocks direct light and only bent light gets through, as Cycles does, with more grain), `exposure` (stops, 0), `view` (`'natural' | 'photo' | 'filmic' | 'aces' | 'standard' | 'raw'`; `'aces'`, new in 0.10.0, is the ACES film curve as many games have it, where very bright colours go pale),
 `grid` (`false`, `true` or an object, below), `backdrop` (`null`, or what is behind the model in the live view, below), `transparent` (the live view lets the page show through behind the model), `floor` (`false` or `true` or `{ colour, roughness, height, shadow }`; with `shadow: true` nothing of it is seen but the shadows on it), `wire: { colour, hidden, width }` (`width` is 1 to 4 pixels), `steady` (false; true: when frames run long while the camera or the model moves, the live Wireframe, Solid and Preview drop to 80%, 65% and then 50% of their resolution, a step at a time; a still view is always drawn in full), `cull` (true: a model of 65,536 triangles or more is drawn in parts, and the parts out of view are left out; the picture is the same either way, and `engine.drawn` says how much of the last one was drawn), `farShadows` (0; milliseconds: while an animation plays and the model fills less than about a quarter of the view, its shadows are redrawn only this often; 250 is a fair figure), `solid: { colour: 'material' | 'single' | 'random', cavity, light: 'studio' | 'clay' | 'metal' }`,
 `stylised: { rows: 270, levels: 16, dither: 1, outline: 1, style: 'pixel', cel, handheld, console }`, below.
 
@@ -304,6 +304,105 @@ Each `add` call gives back a number, which works wherever a number or a name doe
 - **`batch(() => { ... })`** makes many changes as one. Adding or removing something that is drawn lays out the whole scene's corners again, which takes about a millisecond for 40,000 corners on a Raspberry Pi 5, and then sends them. Inside a batch that is done once, at the end.
 
 For things that come and go all the time in a game, keep some nodes and use `setVisible` and `setTransform`, which send much less. `facts()` stays up to date, in the same object. A volume cannot be turned into an ordinary material, and morph targets can only come in with `load` or `append`.
+
+### The stage: scenes that change every frame, for games
+New in 0.10.0. `engine.getStage()` gives a scene of its own for a game that has a loop of its own and moves many things at once. Each thing keeps its corners and pictures on the card, so moving, showing or hiding one costs next to nothing. A game can add its own lines to how a surface looks and how it is lit. Solid, Wireframe, the styles, bloom and the corner shading work on it as they do on a model. It is not in Rendered, which draws the engine's own model.
+
+    const engine = await FuseEngine.create(canvas), stage = engine.getStage();
+    await engine.clear();                       // the engine needs something open, and it may be empty
+    engine.setOptions({ view: 'aces' });
+    stage.lamps = [{ at: [0, 4, 0], about: [0, 1, 0], radius: 2.5, wide: .4, colour: [9, 8.5, 8], power: 1, dim: 1 }];
+    await stage.prepare(scene);                 // build the programs before it is shown
+    function frame() { move(); stage.ready(scene, camera); engine.drawNow(); requestAnimationFrame(frame); }
+
+**What it reads.** Plain objects, whoever made them, with the names and numbers three.js uses.
+
+- The scene has `children`, `updateMatrixWorld()`, `background` (a colour `{ r, g, b }` or an all-round picture) and `fog` (`{ color, near, far }`). `prepare` also needs `traverse(f)`.
+- A thing has `visible`, `children`, `matrixWorld.elements`, `geometry`, `material`, `renderOrder`, `userData`, and one of `isMesh`, `isPoints` and `isLine`. `castShadow` lets it stand in the way of lamps. `frustumCulled: false` draws it even when it seems out of view. Copies (`isInstancedMesh`), skins (`isSkinnedMesh`) and morphs work. `userData.still` keeps it out of the lamps' shadows, for a building whose shadows are worked out already. `userData.noAO` keeps it out of the corner shading.
+- A geometry has `attributes`, `index`, `groups`, `drawRange` a `boundingSphere` and a `boundingBox`, or `computeBoundingSphere()` and `computeBoundingBox()` to make them. `light` may be another geometry with fewer triangles, which is drawn for shadows in its place. Put a list's `version` up when its numbers change. `updateRanges` sends only a part.
+- A material has `id`, `version`, `color`, `opacity`, `side` (0 front, 1 back, 2 both), `transparent`, `alphaTest`, `depthWrite`, `depthTest`, `blending` (2 adds), `map` and so on. With `isMeshStandardMaterial` it is lit, and has `roughness`, `metalness`, `emissive` and their pictures. Without it, it is plain colour. Put `version` up when you change what kind of surface it is.
+- A picture has `source.data`, `version`, `wrapS`, `wrapT`, `repeat`, `offset`, `center`, `rotation`, `flipY` and `colorSpace`.
+- Things with `addEventListener` are listened to for `dispose`, and what the card held for them is given back.
+
+**The calls**
+
+| | |
+|---|---|
+| `stage.ready(scene, camera)` | puts one picture in order: where everything is, what is in view, and the lamps' shadows. It also sets the engine's camera, with the `near` and `far` you gave. Call it once before each `drawNow()` |
+| `engine.drawNow()` | draws at once, with no waiting. `false` means nothing was drawn: programs of the engine's own are still being built, nothing is open, or the card has gone. Rendered is drawn as Preview |
+| `await stage.prepare(scene)` | builds every program the scene will need, with the page left free. A program that was not prepared is built when it is first drawn, which can stop a game for a moment |
+| `stage.into(target, scene, camera, hide?)` | draws the scene into a `StageTarget`, without the things in the list `hide`. For mirrors and screens |
+| `stage.lookAround(scene, at, { near, far }, hide?)` | what shiny things reflect, seen all round from one spot. Do it once for a place, not every frame |
+| `stage.sunPicture(scene, camera, size, old?, want?)` | what the sun can see of a whole place, through a flat camera of yours. Keep it and give it back as `old` to draw it again. `want(thing)` picks who is in it. A surface reads it with a `sampler2DShadow` |
+| `stage.lampPictures(scene, lamps, { size, count, old, only, want })` | what each lamp of a room can see, a layer each. A lamp is `{ at, tan: 2.2, near: .3, far: 30 }` and shines straight down, `tan` metres to each side for each metre down. `only: [2, 5]` draws just those again, so a room can take turns. `at` in what comes back is a matrix for each, one after another. A surface reads it with a `sampler2DArrayShadow` |
+
+`new FuseEngine.StageTarget(width, height)` is a picture to draw into. Its `texture` goes wherever a picture does, such as `map`. `setSize(width, height)` changes it from the next `into`, and `scissor: [x, y, width, height]` draws only a part. The colours in it are light, before exposure and `view`.
+
+`stage.corners = false` leaves out the soft shading in corners, which is one of the dearer parts on a small card. `stage.shadowSize` (1024) is how many dots across each lamp's shadow picture is. `stage.globals = { uTime: seconds }` is told to every surface that asks for it. `stage.tally` counts the draws and triangles of the last picture, shadows and all, and `hidden` is how many things were left out.
+
+**What is behind a wall** is not drawn. After the solid things, the card is asked whether any of the box round a thing would show, and a hidden thing is left out until it would. The answer comes a picture or two later, so something uncovered in one jump can be missing for that long. Hidden things still cast shadows, and are in what `into`, `lookAround`, `sunPicture` and `lampPictures` draw. Skins, things with morphs, and things with `frustumCulled: false` or `userData.cull = false` are always drawn. Set that on something whose own lines move it out of its box. `stage.cull = false` turns all of it off. Wireframe shows everything.
+
+**A lens.** `stage.lens = { aperture: .02, focus: 3 }` puts what is nearer or further than `focus` metres out of focus. `aperture` is the radius of the lens in metres, as it is for the camera of a finished picture, so give both. `most` is the widest blur, in dots of the picture (a sixtieth of its height), and `taps` (96) is how many looks are taken for each dot; fewer is quicker and rougher. It works in Preview, Solid and the cel style, not in the other styles, Wireframe or with a flat camera. `null` takes it off. See-through things are blurred as if they were as far off as what is behind them.
+
+After a card has gone and come back, pictures from `sunPicture` and `lampPictures` are lost. They are out of date when their `of` is not `stage.progs`.
+
+**Lamps.** `stage.lamps` is up to eight lamps whose shadows are drawn again for every picture. They are for the person you follow and what is near them.
+
+| | |
+|---|---|
+| `at` | where the lamp is. For a sun, the way to it, one metre long |
+| `about`, `radius` | the middle of the place that gets sharp shadows, and how far it goes. Small is sharp. Outside it nothing is in shadow |
+| `wide` | how wide the lamp is, in metres (.3). Shadows are sharp where a thing touches the ground and soften further from it, and a wider lamp softens them sooner. For a sun it is how fast they soften for each metre (.03) |
+| `colour` | how bright, as light |
+| `power` | how much the lamp counts, for a surface to use (1) |
+| `dim` | at .01 or less nobody casts a shadow from it, which saves the work. Always give it. Take it and `power` down together to let a lamp fade out |
+| `sun: true` | light from a long way off, all one way |
+
+A lamp on this list lights nothing by itself. A surface adds it in its own `light` lines, so a game with light worked out beforehand can use a lamp only to take light away:
+
+    material.look = { key: 'lit|', light: `
+      E = vec3(.05);
+      for (int i = 0; i < uLampN; i++) {
+        vec3 L = lampWay(i, vW); float d = length(uLampP[i].xyz - vW), far = uLampP[i].w > .5 ? 1. / (d * d + .3) : 1.;
+        vec3 c = uLampE[i].rgb * uLampK[i].z * far * max(dot(N, L), 0.) * lampShade(i, vW, N);
+        lit += c * dif / PI; shine += c * ggx(L, V, N, f0, f90, rough);
+      }` };
+
+**Lines of your own.** `material.look` is `{ key, uniforms, ...lines }`. Each set of lines is GLSL, put in at one place. `key` has to be different for every different set of lines, because surfaces with one key share a program. `uniforms` is `{ uName: { value } }`, read again for every picture; declare them in `pars` or `vpars`. When you swap one look for another with the same key, put `version` up.
+
+| | where | what you may change |
+|---|---|---|
+| `vpars` | before the corners' `main` | uniforms, `in` lists of your own (see below), `out` values, functions |
+| `begin` | first, before morphs and joints | `transformed`, `objectNormal`, `vColor`, `vMapUv` |
+| `world` | once it is placed in the world | `vW`, `vN`, and `M`, the matrix it was placed with |
+| `project` | last | `gl_Position` |
+| `pars` | before the surface's `main` | uniforms, `in` values, functions |
+| `colour` | after the map and corner colours | `diffuseColor`, `roughnessFactor`, `metalnessFactor` |
+| `alpha` | before cut-outs | `diffuseColor.a` |
+| `rough` | after the roughness and metal pictures | `roughnessFactor`, `metalnessFactor` |
+| `normal` | after the normal and bump pictures | `N`. `V` is the way to the eye, and `geoN` is `N` before any picture |
+| `normalK` | not lines but a number, as text | how strong the normal picture is, such as `'1.5'` |
+| `light` | before the light is added up | `E`, light from all round. `lit` and `shine`, light added so far. `dif`, `f0`, `f90`, `rough`, `metal`, `radiance` (what is reflected) and `occ` |
+| `finish` | after it is added up | `lit`, `shine`, `emit` |
+| `last` | before fog | `c`, the colour |
+| `cut` | only when drawing depth and shape | `discard` where `colour` or `alpha` would have made a hole |
+
+`light` and `finish` are only for lit materials. For depth and shape, which is what shadows and corner shading are drawn from, only `pars`, `cut` and the corners' lines go in.
+
+A surface may use `vW` (where it is in the world), `vN`, `vUv0`, `vUv1`, `vMapUv`, `vOwnUv`, `vColor`, `vDeep` (metres from the eye, straight ahead), `Ng` (the way the flat triangle faces), `face`, `uEye`, `uFwd`, `uRes`, `uV` and `uTime`, which is 0 until you set it in `globals`. The corners have `uVP`, `uV`, `uEye`, `modelMatrix` and, for skins, `getBoneMatrix(joint)`. These help:
+
+- `lum(c)`, `saturate(x)` and `PI`.
+- `ggx(L, V, N, f0, f90, rough)` is the shine from one direction, and `envFit(dot(N, V), rough)` how much of what is all round is reflected.
+- `around(direction, rough)` is what `lookAround` saw that way.
+- `bumped(N, height, strength)` works a height in metres into the way a surface faces.
+- `lampWay(i, place)` is the way to lamp `i`, and `lampShade(i, place, N)` how much of it gets there, 0 to 1.
+- `uLampN` lamps are on. `uLampP[i]` is where one is (`w` is 1) or the way to a sun (`w` is 0). `uLampE[i].rgb` is its colour. `uLampK[i].z` is its `power` and `.w` how wide it is.
+
+A list of corners with a name the stage does not know takes one of four places, whether a surface reads it or not. A fifth name takes the place of the first, so leave out lists nobody reads, such as `tangent`.
+
+Lines that do not compile throw `unsupported` the first time they are drawn, with the browser's words and the lines round the fault.
+
+`FuseEngine.simplify(mesh, goals)` is the engine's own maker of simpler shapes, for a game that wants them for its stage. `mesh` is `{ pos, nrm, idx }`, and may have `uv`, `uv1` and `col` (four numbers a corner). `goals` are how many triangles to aim for, most first. You get a mesh for each, with `error`, the furthest it strays from the one you gave.
 
 ### Drawing at another size: `renderScale` and Fuse Upscale
 New in 0.10.0. The live view can draw fewer dots than the canvas has, for a card that is slow, or more, for smoother edges. Only the 3D picture changes: marks, gizmos and outlines (`overlay`) are drawn over it at full size, and so is everything of the page's own.
@@ -955,6 +1054,30 @@ Give a solid static body a `pull` to draw loose objects and ordinary walking cha
 - `P.gravityAt(scene, [x, y, z])` returns an acceleration vector before the body's gravity scale. The closest surface in range wins, with the first added winning ties. Outside all fields the scene's gravity applies. At the exact centre the source has no direction and is ignored.
 - Movement and facing use the walker's local ground plane. Velocities, forces and impulses use scene axes. The controller returns an `up` vector on a planet. Keep it with the position and target so the view follows the walker at the poles and during a jump between worlds.
 - This applies to the built-in physics controller. The optional Fuse Character moves and water behaviour are separate.
+
+### Things made of several shapes, damping, and changing kind
+New in 0.10.0. These belong to `FuseEngine.physics`. The rest of it is under Game physics in the README.
+
+**`shapes.parts([{ shape, p }])`** is one body of several boxes, balls and capsules, for things that fall and are not one plain shape, such as a table or a car. `p` is where the middle of each is, from the thing's own middle. All of them lie the way the body does, so a part cannot be turned on its own.
+
+    const P = FuseEngine.physics, { box, parts } = P.shapes;
+    const table = parts([
+      { shape: box(1.6, .1, 1), p: [0, .75, 0] },
+      ...[-.7, .7].flatMap(x => [-.4, .4].map(z => ({ shape: box(.1, .7, .1), p: [x, .35, z] })))
+    ]);
+    P.addBody(world, { id: 'table', kind: 'dynamic', shape: table, offset: table.middle, mass: 20, p: [0, 1, 0], damping: [.05, .4] });
+
+- **Always give `offset: shape.middle`.** `middle` is where the weight is, worked out from the size of each part, and the body turns about it. `placeOf` still says where the thing's own middle is.
+- `spread` is how hard it is to turn about each of its own axes, for one kilogram. `reach` is how far the furthest part goes from `middle`. A box cut in two weighs, turns and falls as the whole box does. The weight is taken to be even about the three axes, so a very lopsided shape, such as an L, tumbles nearly right and not exactly.
+- Parts may touch and overlap. Where they overlap the weight counts twice.
+- Rays, `sweep()` and `overlaps()` find each part, and go between them. What stands inside a part touches it, and what stands in a gap does not.
+- A body of parts may be still, falling, carried or a trigger. It cannot be a character or a one-way platform, and a one-way platform is solid to it from both sides. It cannot be what is slid along in `sweep()`. Every part costs about as much as a body when things touch, so use a few.
+
+**`damping: [move, turn]`** in `addBody` is how fast a falling body slows down by itself, as a share of its speed for each second. It is `[.01, .3]` if you say nothing. `[0, 0]` never slows, and `[2, 4]` is like moving through water. It works between touches, beside `friction`, which works where things rub. `body.damping` can be changed at any time.
+
+**`setKind(world, id, kind)`** changes how a body is moved: `'static'` stands still, `'dynamic'` falls and `'kinematic'` is carried with `moveTo()`. The body stays where it is and keeps its shape, mass and name. It starts from rest, and whatever lay on it wakes up. It gives `false` when there is no such body. A mesh can be carried but cannot fall, and a character cannot change.
+
+`snapshot()` and `restore()` bring all of this back.
 
 ### Moves for characters: `FuseCharacter`, in `dist/fuse-character.js`
 

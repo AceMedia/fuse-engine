@@ -6,7 +6,7 @@ const STAGE_VS = (o, k) => `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 ${o.defs}
 in vec3 position,normal; in vec2 uv,uv1; in vec4 color,skinIndex,skinWeight; in mat4 instanceMatrix; in vec3 instanceColor;
-uniform mat4 modelMatrix,uVP,uV; uniform vec4 uSnap; uniform vec3 uEye; uniform mat3 uMapT,uOwnT; uniform float uSize,uTall;
+uniform mat4 modelMatrix,uVP,uV; uniform vec4 uSnap; uniform vec3 uEye; uniform mat3 uMapT,uOwnT; uniform float uSize,uTall; uniform vec4 uPaint; uniform vec3 uFwd;
 out vec3 vW,vN; out vec2 vMapUv,vOwnUv,vUv0,vUv1; out vec4 vColor; out float vDeep;
 #ifdef MORPH
 uniform sampler2D uMorph; uniform float uMorphK[MORPH]; uniform int uMorphN;
@@ -40,6 +40,9 @@ void main(){
 #endif
  vec4 wq=M*vec4(transformed,1.); vW=wq.xyz; mat3 m3=mat3(M); vN=m3*(objectNormal/max(vec3(dot(m3[0],m3[0]),dot(m3[1],m3[1]),dot(m3[2],m3[2])),vec3(1e-12)));
  ${k.world || ''}
+#ifdef INK
+ { vec3 away=vW-uEye; float d=max(dot(away,uFwd),.05); vW+=normalize(vN)*min(uPaint.z*.55*d,.0065+.0011*uPaint.w)+normalize(away)*.012; } // a little bigger than itself and a little further off, so only the edge shows
+#endif
  gl_Position=uVP*vec4(vW,1.); vDeep=-(uV*vec4(vW,1.)).z;
  ${k.project || ''}
  if(uSnap.z>0.&&gl_Position.w>1e-3){ vec2 s=uSnap.xy/uSnap.z; gl_Position.xy=floor(gl_Position.xy/gl_Position.w*s+.5)/s*gl_Position.w; }
@@ -51,11 +54,12 @@ const STAGE_PARS = `
 #define texture2D texture
 #define saturate(x) clamp(x,0.,1.)
 in vec3 vW,vN; in vec2 vMapUv,vOwnUv,vUv0,vUv1; in vec4 vColor; in float vDeep;
-uniform vec3 uEye,uDiffuse,uGlow,uFwd; uniform float uOpacity,uCutoff,uRough,uMetal,uTime,uBump,uOcc,uEnvPower; uniform vec2 uNormalK,uEnvT; uniform mat4 uV; uniform sampler2D map,normalMap,roughnessMap,metalnessMap,emissiveMap,aoMap,bumpMap; uniform vec4 uFog,uSolidC,uToon; uniform vec2 uFogFar; uniform int uSolid; uniform vec2 uRes;
+uniform vec3 uEye,uDiffuse,uGlow,uFwd; uniform float uOpacity,uCutoff,uRough,uMetal,uTime,uBump,uOcc,uEnvPower; uniform vec2 uNormalK,uEnvT; uniform mat4 uV; uniform sampler2D map,normalMap,roughnessMap,metalnessMap,emissiveMap,aoMap,bumpMap; uniform vec4 uFog,uSolidC,uToon,uPaint; uniform vec3 uPaintC; uniform float uFolk; uniform vec2 uFogFar; uniform int uSolid; uniform vec2 uRes;
 uniform sampler2DArray uSpec; uniform float uSpecN;
 uniform highp sampler2DArrayShadow uLampS; uniform highp sampler2DArray uLampD; uniform int uLampN; uniform vec4 uLampP[8],uLampK[8]; uniform vec4 uLampE[8]; uniform mat4 uLampM[8];
 #define PI 3.14159265359
 float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
+${PAINT}
 float ggxD(float nh,float a){ float a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(PI*d*d); }
 float ggxV(float nv,float nl,float a){ float a2=a*a; return .5/max(1e-6,nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl)); }
 vec3 ggx(vec3 L,vec3 V,vec3 N,vec3 f0,float f90,float r){ float a=r*r; vec3 H=normalize(L+V); float nl=saturate(dot(N,L)),nv=saturate(dot(N,V)),nh=saturate(dot(N,H)),vh=saturate(dot(V,H)); return (f0+(f90-f0)*exp2((-5.55473*vh-6.98316)*vh))*ggxV(nv,nl,a)*ggxD(nh,a); }
@@ -65,7 +69,7 @@ vec3 around(vec3 d,float r){ vec2 u=vec2(atan(d.x,-d.z)/(2.*PI)+.5,acos(clamp(d.
 // uLampE: its colour, and how far its picture reaches. The wider the lamp and the further from what blocks it, the softer the edge, as it is in life
 vec3 lampWay(int i,vec3 p){ return uLampP[i].w>.5?normalize(uLampP[i].xyz-p):uLampP[i].xyz; }
 float lampShade(int i,vec3 p,vec3 n){ vec4 q=uLampM[i]*vec4(p+n*uLampK[i].y,1.); if(q.w<=0.)return 1.; vec3 c=q.xyz/q.w*.5+.5; vec2 e=min(c.xy,1.-c.xy); float in1=min(e.x,e.y); if(in1<=0.||c.z>=1.||c.z<=0.)return 1.;
- bool sun=uLampP[i].w<.5; float far=uLampE[i].w,near=.12,here=sun?c.z*far:q.w,k=sun?uLampK[i].x:uLampK[i].x/here,wide=uLampK[i].w,a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2832,sum=0.,num=0.;
+ bool sun=uLampP[i].w<.5; float far=uLampE[i].w,near=.12,here=sun?c.z*far:q.w,k=sun?uLampK[i].x:uLampK[i].x/here,wide=uLampK[i].w*(uPaint.x>0.?.1:1.),a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2832,sum=0.,num=0.;
  float look=sun?wide*2.5:wide*.6; for(int j=0;j<10;j++){ float r=sqrt((float(j)+.5)/10.),t=a+float(j)*2.39996,z=textureLod(uLampD,vec3(c.xy+vec2(cos(t),sin(t))*r*look*k,float(i)),0.).r; if(z<c.z){ sum+=sun?z*far:near*far/(far-z*(far-near)); num+=1.; } }
  if(num<.5)return 1.; float gap=max(here-sum/num,0.),blur=max((sun?wide*gap:wide*.5*gap/max(sum/num,.05))*k,.0011),s=0.; for(int j=0;j<16;j++){ float r=sqrt((float(j)+.5)/16.),t=a+float(j)*2.39996; s+=texture(uLampS,vec4(c.xy+vec2(cos(t),sin(t))*r*blur,float(i),c.z)); } return mix(1.,s/16.,smoothstep(0.,.06,in1)); }
 // the way a surface faces once a height in metres is worked into it
@@ -85,21 +89,22 @@ void main(){
 #define PUV vMapUv
 #endif
 #ifdef USE_MAP
- diffuseColor*=texture(map,PUV);
+ diffuseColor*=texture(map,PUV,uPaint.x>0.?(uFolk>.5?.4:1.8):0.); // painted pictures leave out the finest marks
 #endif
 #ifdef ANY_COLOR
  diffuseColor*=vColor;
 #endif
-${pass === 'depth' || pass === 'geo' ? `
+${pass === 'depth' || pass === 'geo' || pass === 'ink' ? `
 #ifdef USE_ALPHATEST
  if(diffuseColor.a<uCutoff)discard;
 #endif
  ${k.cut || ''}
- ${pass === 'geo' ? 'vec3 N=normalize(vN); if(dot(N,uEye-vW)<0.)N=-N; outColour=vec4(mat3(uV)*N,vDeep);' : 'outColour=vec4(1.);'}
+ ${pass === 'geo' ? 'vec3 N=normalize(vN); if(dot(N,uEye-vW)<0.)N=-N; outColour=vec4(mat3(uV)*N*(uFolk>.5?.5:1.),vDeep);' : pass === 'ink' ? 'float f=uFog.w>0.?smoothstep(uFogFar.x,uFogFar.y,vDeep):0.; outColour=vec4(mix(uPaintC*uPaintC,uFog.rgb,f),1.);' : 'outColour=vec4(1.);'}
 }` : `
  float roughnessFactor=uRough,metalnessFactor=uMetal,face=gl_FrontFacing?1.:-1.;
  ${k.colour || ''}
  ${k.alpha || ''}
+ if(uPaint.x>0.)diffuseColor.rgb=painted(diffuseColor.rgb,uFolk>.5?2.4:1.5,uFolk>.5?0.:.62); // pictures as if painted by hand
 #ifdef USE_ALPHATEST
 #ifdef USE_A2C
  diffuseColor.a=smoothstep(uCutoff,uCutoff+max(fwidth(diffuseColor.a),1e-4),diffuseColor.a); if(diffuseColor.a<=0.)discard;
@@ -142,7 +147,15 @@ ${pass === 'depth' || pass === 'geo' ? `
  ${k.light || ''}
  lit+=dif*E*occ; { vec2 ab=envFit(saturate(dot(N,V)),rough); shine+=radiance*(f0*ab.x+f90*ab.y)*occ; }
  ${k.finish || ''}
- if(uToon.x>0.){ float a=lum(lit)/max(lum(dif),1e-4),z=log2(max(a,1e-5))*uToon.x*.36,w=clamp(max(fwidth(z),uToon.y),.02,1.),s=exp2((floor(z)+smoothstep(1.-w,1.,fract(z))+.4)/(uToon.x*.36)); lit=dif*mix(vec3(1.),lit/max(dif,vec3(1e-3))/max(a,1e-4),.75)*s; shine*=smoothstep(.12,.3,lum(shine)); }
+  if(uToon.x>0.&&uPaint.x>0.){
+   if(uFolk>.5){ // people: lit or not, with one clean edge between the two, as wide as a pen would leave it
+    float S=0.,K=0.,top=0.; for(int i=0;i<uLampN;i++){ float p=lum(uLampE[i].rgb)*uLampK[i].z; if(p<=0.)continue; vec3 l=lampWay(i,vW); S+=p; top=max(top,p); K+=p*smoothstep(.05,.5,dot(N,l))*lampShade(i,vW,N); }
+    float x=S>0.?K/S:saturate(N.y*.5+.5),w=max(fwidth(x),.02),t=smoothstep(.42-w,.42+w,x),M=(lum(E)+S*.8)/PI+lum(E)*.25; vec3 hue=lit/max(dif,vec3(1e-3)); hue/=max(lum(hue),1e-4);
+    lit=dif*mix(vec3(1.),hue,.4)*M*mix((1.-uToon.z)*.8*uPaintS*marks(1.-t),vec3(1.16,1.12,1.04),t); shine=vec3(step(.35,lum(shine)))*M*.35*t; }
+   else { // places: light keeps its shape and loses its fuss. Shadows are crisp and lean to blue
+    float a=lum(lit)/max(lum(dif),1e-4),q=.37*uToon.x,z=log2(max(a,1e-5))*q,w=clamp(max(fwidth(z)*1.5,max(.12,uToon.y)),.02,1.),b=exp2((floor(z)+smoothstep(.5-w,.5+w,fract(z))+.05)/q),s=mix(a,b,.42),dark=1.-smoothstep(.10,.55,a); vec3 hue=lit/max(dif,vec3(1e-3))/max(a,1e-4);
+    lit=dif*mix(vec3(1.),hue,.7)*pow(s,.86)*1.06*mix(vec3(1.),uPaintS*(1.3-.545*uToon.z),dark*.75)*marks(dark*.85); shine*=smoothstep(.12,.3,lum(shine)); } }
+  else if(uToon.x>0.){ float a=lum(lit)/max(lum(dif),1e-4),z=log2(max(a,1e-5))*uToon.x*.36,w=clamp(max(fwidth(z),uToon.y),.02,1.),s=exp2((floor(z)+smoothstep(1.-w,1.,fract(z))+.4)/(uToon.x*.36)); lit=dif*mix(vec3(1.),lit/max(dif,vec3(1e-3))/max(a,1e-4),.75)*s; shine*=smoothstep(.12,.3,lum(shine)); }
  vec3 c=lit+shine+emit;
 #endif
  ${k.last || ''}
@@ -230,7 +243,7 @@ class Stage {
 
   // ---- programs
   keyOf(o, m, pass) {
-    const G = o.geometry, k = m.look, a = pass === 'shade'; let d = '';
+    const G = o.geometry, k = m.look, a = pass === 'shade'; let d = pass === 'ink' ? '#define INK\n' : '';
     if (m.map) d += '#define USE_MAP\n'; if (m.vertexColors && G.attributes.color) d += '#define USE_COLOR\n'; if (o.instanceColor) d += '#define USE_ICOLOR\n'; if (m.vertexColors || o.instanceColor) d += '#define ANY_COLOR\n'; if (m.alphaTest > 0) d += '#define USE_ALPHATEST\n'; d += `#define MAP_UV ${m.map?.channel ? 'uv1' : 'uv'}\n`;
     if (o.isSkinnedMesh) d += '#define USE_SKINNING\n'; if (o.isInstancedMesh) d += '#define USE_INSTANCING\n'; if (o.isPoints) d += '#define POINTS\n'; const T = G.morphAttributes?.position?.length; if (T && o.morphTargetInfluences) d += `#define MORPH ${T}\n`;
     if (a) { d += `#define NORMAL_K ${k?.normalK || '1.'}\n#define TURN ${m.side === 2 ? 'face' : m.side === 1 ? '-1.' : '1.'}\n`; if (!m.isMeshStandardMaterial) d += '#define BASIC\n'; else for (const n of ['roughnessMap', 'metalnessMap', 'normalMap', 'emissiveMap', 'aoMap', 'bumpMap']) if (m[n]) d += `#define USE_${n.toUpperCase()}\n`; if (m.alphaToCoverage) d += '#define USE_A2C\n'; else if (!m.transparent) d += '#define OPAQUE\n'; if (m.fog !== false) d += '#define USE_FOG\n'; }
@@ -238,7 +251,7 @@ class Stage {
   }
   program(o, m, pass, wait = true) {
     const own = m.progs ||= {}, tag = pass + (o.isSkinnedMesh ? 's' : '') + (o.isInstancedMesh ? 'i' : '') + (o.instanceColor ? 'c' : '') + (o.morphTargetInfluences ? 'm' + (o.geometry.morphAttributes?.position?.length | 0) : '') + (m.vertexColors && o.geometry.attributes.color ? 'v' : '') + (o.isPoints ? 'p' : ''), was = own[tag]; if (was && was.of === this.progs && was.v === m.version && was.t === m.transparent && was.a === m.alphaTest > 0 && was.mp === m.map && was.k === (m.look && m.look.key)) return was.p;
-    const key = this.keyOf(o, m, pass); let p = this.progs.get(key); if (!p) { const defs = key.slice(key.indexOf('#define')), k = m.look || {}; p = this.build(STAGE_VS({ defs }, k), STAGE_FS({ defs }, k, pass)); p.key = key; this.progs.set(key, p); } own[tag] = { p, of: this.progs, v: m.version, t: m.transparent, a: m.alphaTest > 0, mp: m.map, k: m.look && m.look.key }; void wait; return p;
+    const key = this.keyOf(o, m, pass); let p = this.progs.get(key); if (!p) { const defs = key.slice(key.indexOf('#define')), k = m.look || {}; const vs = STAGE_VS({ defs }, k), fs = STAGE_FS({ defs }, k, pass), src = vs + fs; /* two surfaces that come to the same lines share one program */ const same = this.progs.same ||= new Map; p = same.get(src); if (!p) { p = this.build(vs, fs); p.key = key; same.set(src, p); } this.progs.set(key, p); } own[tag] = { p, of: this.progs, v: m.version, t: m.transparent, a: m.alphaTest > 0, mp: m.map, k: m.look && m.look.key }; void wait; return p;
   }
   build(vs, fs) { const { gl } = this, p = gl.createProgram(), sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; }); PLACES.forEach((n, i) => n && gl.bindAttribLocation(p, i, n)); const own = [...vs.matchAll(/\bin\s+(?:(?:high|medium|low)p\s+)?(?:vec[234]|float)\s+([\w,\s]+);/g)].flatMap(m => m[1].split(',').map(n => n.trim())).filter(n => !PLACES.includes(n)); this.seat(own); for (const n of own) gl.bindAttribLocation(p, this.place(n), n); gl.linkProgram(p); return { p, sh, fs, u: null }; }
   done(q) { const x = this.e.g.par; return !!q.u || (x ? !!this.gl.getProgramParameter(q.p, x.COMPLETION_STATUS_KHR) : true); }
@@ -270,16 +283,17 @@ class Stage {
   // draw a list. pass: shade, geo or depth. all: what every surface is told
   run(list, pass, all, wire) {
     const { gl, tally } = this; let q = null, mat = null, side = -1, ccw = true, a2c = false, off = false, dw = true, dt = true, mix = 0;
+    for (const { o, m } of list) this.program(o, m, pass === 'first' ? 'depth' : pass); // start whatever is new all together. One at a time, each would hold the page up until it was built
     for (const { o, m, a, n } of list) {
-      const p = this.program(o, m, pass); if (p !== q) { this.use(p); q = p; mat = null; for (const u of p.u) { const v = all[u.name]; if (v !== undefined) this.put(u, v); } }
+      const p = this.program(o, m, pass === 'first' ? 'depth' : pass); if (p !== q) { this.use(p); q = p; mat = null; const again = p.told === all; p.told = all; for (const u of p.u) { if (again && u.unit < 0) continue; const v = all[u.name]; if (v !== undefined) this.put(u, v); } } // numbers this program already holds are not sent twice
       const U = p.u, S = pass === 'depth' && n < 0 && !o.isInstancedMesh && (!o.morphTargetInfluences || o.geometry.light?.attributes.position.count === o.geometry.attributes.position.count) && o.geometry.light ? this.shape(o, o.geometry.light) : this.shape(o); // geometry.light: a lighter copy, for shadows only
        if (m !== mat) {
         mat = m; if (U.uDiffuse) this.put(U.uDiffuse, m.color); if (U.uOpacity) this.put(U.uOpacity, m.opacity); if (U.uCutoff) this.put(U.uCutoff, m.alphaTest); if (U.uRough) this.put(U.uRough, m.roughness ?? 1); if (U.uMetal) this.put(U.uMetal, m.metalness ?? 0); if (U.uGlow) { const c = m.emissive, k = c ? m.emissiveIntensity ?? 1 : 0; gl.uniform3f(U.uGlow.l, k && c.r * k, k && c.g * k, k && c.b * k); } if (U.uNormalK) this.put(U.uNormalK, m.normalScale || [1, 1]); if (U.uBump) this.put(U.uBump, m.bumpScale ?? 1); if (U.uOcc) this.put(U.uOcc, m.aoMapIntensity ?? 1); if (U.uEnvPower) this.put(U.uEnvPower, m.envMapIntensity ?? 1); if (U.uSize) this.put(U.uSize, m.size);
-        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'bumpMap']) if (U[k]) this.put(U[k], m[k]); if (U.uMapT) this.put(U.uMapT, lie(m.map)); if (U.uOwnT) this.put(U.uOwnT, lie(m.normalMap || m.roughnessMap || m.emissiveMap || m.bumpMap || m.metalnessMap)); const own = m.look && m.look.uniforms; if (own) for (const k in own) if (U[k]) this.put(U[k], own[k].value);
-        const cut = pass === 'shade' && !!m.alphaToCoverage; if (cut !== a2c) { a2c = cut; cut ? gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE) : gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); } const po = !!m.polygonOffset || pass === 'depth'; if (po !== off) { off = po; po ? gl.enable(gl.POLYGON_OFFSET_FILL) : gl.disable(gl.POLYGON_OFFSET_FILL); } if (pass === 'depth') gl.polygonOffset(1.5, 2); else if (po) gl.polygonOffset(m.polygonOffsetFactor || 0, m.polygonOffsetUnits || 0);
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'bumpMap']) if (U[k]) this.put(U[k], m[k]); if (U.uMapT) this.put(U.uMapT, lie(m.map)); if (U.uOwnT) this.put(U.uOwnT, lie(m.normalMap || m.roughnessMap || m.emissiveMap || m.bumpMap || m.metalnessMap)); const own = m.look && m.look.uniforms; if (own) for (const k in own) if (U[k]) { this.put(U[k], own[k].value); if (k in all) p.told = null; }
+        const cut = pass === 'shade' && !!m.alphaToCoverage; if (cut !== a2c) { a2c = cut; cut ? gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE) : gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); } const po = !!m.polygonOffset || pass === 'depth' || pass === 'first'; if (po !== off) { off = po; po ? gl.enable(gl.POLYGON_OFFSET_FILL) : gl.disable(gl.POLYGON_OFFSET_FILL); } if (pass === 'depth' || pass === 'first') gl.polygonOffset(1.5, 2); else if (po) gl.polygonOffset(m.polygonOffsetFactor || 0, m.polygonOffsetUnits || 0);
         const w = m.depthWrite !== false || pass !== 'shade'; if (w !== dw) { dw = w; gl.depthMask(w); } const t = m.depthTest !== false; if (t !== dt) { dt = t; t ? gl.enable(gl.DEPTH_TEST) : gl.disable(gl.DEPTH_TEST); } const b = pass === 'shade' && m.transparent ? m.blending === 2 ? 2 : 1 : 0; if (b !== mix) { mix = b; if (!b) gl.disable(gl.BLEND); else { gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFuncSeparate(gl.SRC_ALPHA, b === 2 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } }
       }
-      const e = o.matrixWorld.elements, flip = e[0] * (e[5] * e[10] - e[9] * e[6]) - e[4] * (e[1] * e[10] - e[9] * e[2]) + e[8] * (e[1] * e[6] - e[5] * e[2]) < 0, sd = pass === 'depth' ? 2 : m.side; if (sd !== side) { side = sd; if (sd === 2) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(sd === 1 ? gl.FRONT : gl.BACK); } } if (flip === ccw) { ccw = !flip; gl.frontFace(flip ? gl.CW : gl.CCW); }
+      const e = o.matrixWorld.elements, flip = e[0] * (e[5] * e[10] - e[9] * e[6]) - e[4] * (e[1] * e[10] - e[9] * e[2]) + e[8] * (e[1] * e[6] - e[5] * e[2]) < 0, sd = pass === 'depth' ? 2 : pass === 'ink' ? 1 : m.side; if (U.uFolk) gl.uniform1f(U.uFolk.l, isFolk(o) ? 1 : 0); if (sd !== side) { side = sd; if (sd === 2) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(sd === 1 ? gl.FRONT : gl.BACK); } } if (flip === ccw) { ccw = !flip; gl.frontFace(flip ? gl.CW : gl.CCW); }
       if (U.modelMatrix) gl.uniformMatrix4fv(U.modelMatrix.l, false, e); if (o.isSkinnedMesh) { if (U.uBones) this.put(U.uBones, { raw: 1, tex: this.bones(o), kind: gl.TEXTURE_2D }); if (U.uBind) gl.uniformMatrix4fv(U.uBind.l, false, o.bindMatrix.elements); if (U.uBindInv) gl.uniformMatrix4fv(U.uBindInv.l, false, M.inv(o.bindMode === 'attached' ? e : o.bindMatrix.elements)); }
       if (U.uMorph) { this.put(U.uMorph, { raw: 1, tex: this.morphs(o.geometry), kind: gl.TEXTURE_2D }); gl.uniform1i(U.uMorphN.l, o.geometry.attributes.position.count); gl.uniform1fv(U.uMorphK.l, o.morphTargetInfluences); }
       gl.bindVertexArray(S.vao); let from = a, count = n < 0 ? S.total : Math.min(n, S.total - a); const dr = S.geo.drawRange; if (dr) { const end = Math.min(from + count, dr.start + dr.count); from = Math.max(from, dr.start); count = end - from; } if (count <= 0) continue; const copies = o.isInstancedMesh ? o.count : 0; tally.draws++; tally.triangles += count / 3 * Math.max(1, copies);
@@ -291,7 +305,7 @@ class Stage {
   eye(cam) { const V = cam.matrixWorldInverse.elements, P = cam.projectionMatrix.elements, W = cam.matrixWorld.elements; return { V, P, W, VP: M.mul(P, V), at: [W[12], W[13], W[14]], fwd: [-W[8], -W[9], -W[10]] }; }
   told(eye, w, h, more) { // what every surface is told about this view
     const L = this.lamps, f = this.scene.fog, A = this.around, n = L.length, q = this.lampU ||= { P: new Float32Array(32), K: new Float32Array(32), E: new Float32Array(32), M: new Float32Array(128) }; L.forEach((l, i) => { q.P.set(l.at, i * 4); q.P[i * 4 + 3] = l.sun ? 0 : 1; q.K.set([l.span || 1, l.push || 0, l.power ?? 1, l.wide ?? (l.sun ? .03 : .3)], i * 4); q.E.set(l.colour, i * 4); q.E[i * 4 + 3] = l.reach || 1; if (l.VP) q.M.set(l.VP, i * 16); });
-    return { uVP: eye.VP, uV: eye.V, uEye: eye.at, uFwd: eye.fwd, uRes: [w, h], uTall: h, uFog: f ? [f.color.r, f.color.g, f.color.b, 1] : [0, 0, 0, 0], uFogFar: f ? [f.near, f.far] : [0, 1], uSpec: A ? { raw: 1, tex: A.spec, kind: this.gl.TEXTURE_2D_ARRAY } : null, uSpecN: A ? 7 : 1, uLampS: this.lampT ? { raw: 1, tex: this.lampT, kind: this.gl.TEXTURE_2D_ARRAY } : null, uLampD: this.lampT ? { raw: 1, tex: this.lampT, kind: this.gl.TEXTURE_2D_ARRAY, s: this.plain() } : null, uLampN: n, uLampP: q.P, uLampK: q.K, uLampE: q.E, uLampM: q.M, uSnap: [0, 0, 0, 0], uToon: [0, 0, 0, 0], uSolid: 0, uSolidC: [.75, .75, .77, 1], ...this.globals, ...more };
+    return { uVP: eye.VP, uV: eye.V, uEye: eye.at, uFwd: eye.fwd, uRes: [w, h], uTall: h, uFog: f ? [f.color.r, f.color.g, f.color.b, 1] : [0, 0, 0, 0], uFogFar: f ? [f.near, f.far] : [0, 1], uSpec: A ? { raw: 1, tex: A.spec, kind: this.gl.TEXTURE_2D_ARRAY } : null, uSpecN: A ? 7 : 1, uLampS: this.lampT ? { raw: 1, tex: this.lampT, kind: this.gl.TEXTURE_2D_ARRAY } : null, uLampD: this.lampT ? { raw: 1, tex: this.lampT, kind: this.gl.TEXTURE_2D_ARRAY, s: this.plain() } : null, uLampN: n, uLampP: q.P, uLampK: q.K, uLampE: q.E, uLampM: q.M, uSnap: [0, 0, 0, 0], uToon: [0, 0, 0, 0], uSolid: 0, uSolidC: [.75, .75, .77, 1], uPaint: [0, 0, 0, 0], uPaintC: [0, 0, 0], uMark: [0, 0, 1, 0], uPaintS: [1, 1, 1], ...this.globals, ...more };
   }
   sky(eye) { const { gl } = this, b = this.scene.background; if (!b) return; const p = this.skyP ||= {}; if (p.of !== this.progs) { p.q = this.build(...STAGE_SKY); p.of = this.progs; } this.use(p.q); const pic = b.isTexture; this.put(p.q.u.uFlatSky, pic ? [0, 0, 0, 0] : [b.r, b.g, b.b, 1]); this.put(p.q.u.uBackP, M.inv(eye.P)); this.put(p.q.u.uCamM, eye.W); this.put(p.q.u.uSky, pic ? b : null); gl.bindVertexArray(this.e.g.vao); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true); }
 
@@ -310,14 +324,19 @@ class Stage {
     gl.colorMask(true, true, true, true); gl.depthMask(true);
   }
   // the lens. stage.lens = { aperture (its radius in metres), focus (metres), most (the widest blur in dots of the picture), taps }
-  soften(F, cam, w, h) {
-    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat) return F.col; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
-    const q = g.use('soft'), [ap, focus] = cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: F.col, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, 0], uTaps: L.taps || 96 }); g.tri(); return F.softT;
+  soften(F, cam, w, h, from = F.col) {
+    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat) return from; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
+    const q = g.use('soft'), [ap, focus] = cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: from, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, 0], uTaps: L.taps || 96 }); g.tri(); return F.softT;
   }
 
   // ---- called by drawTriangles, inside its passes
   geo(s, w, h) { const eye = this.main, own = s.own || {}; this.begin(); this.run(this.lists.solid.filter(x => !x.o.userData?.noAO && !x.m.isLineBasicMaterial), 'geo', this.told(eye, w, h, own)); this.end(); }
-  shade(s, w, h) { const { gl } = this, eye = this.main, all = this.told(eye, w, h, s.own); this.begin(); if (!s.wire) { this.run(this.lists.solid, 'shade', all); this.askSeen(eye); } if (!s.wire && !all.uSolid) this.sky(eye); if (s.wire) this.run([...this.lists.solid, ...this.lists.clear], 'shade', { ...all, uSolid: 2, uSolidC: s.wire }, true); else this.run(this.lists.clear, 'shade', all); this.end(); void gl; }
+  shade(s, w, h) { const { gl } = this, eye = this.main, all = this.told(eye, w, h, s.own); this.begin(); if (!s.wire) { if (!all.uSolid) this.nearest(this.lists.solid, all); this.run(this.lists.solid, 'shade', all); this.inked(all); this.askSeen(eye); } if (!s.wire && !all.uSolid) this.sky(eye); if (s.wire) this.run([...this.lists.solid, ...this.lists.clear], 'shade', { ...all, uSolid: 2, uSolidC: s.wire }, true); else this.run(this.lists.clear, 'shade', all); this.end(); void gl; }
+  // how far off the nearest solid thing is, before anything is lit: lamps and shadows are then only worked out for what shows. It lies a hair further back than the thing itself, so the picture is the same.
+  // Worth it where light is dear and things stand in front of each other, such as a room with several lamps. Off unless stage.first = true
+  nearest(list, all) { if (!this.first) return; const { gl } = this, L = list.filter(({ o, m }) => o.isMesh && !m.alphaToCoverage && !m.polygonOffset && m.depthWrite !== false && m.depthTest !== false); if (L.length < 2) return; gl.colorMask(false, false, false, false); this.run(L, 'first', all); gl.colorMask(true, true, true, true); }
+  // ink round people: a copy of each a little bigger, turned inside out and drawn in ink behind it. userData.ink says who has it; by default, whatever has joints
+  inked(all) { if (!(all.uPaint?.[2] > 0)) return; const L = this.lists.solid.filter(({ o, m }) => isFolk(o) && !(m.alphaTest > 0) && !m.alphaToCoverage); if (L.length) this.run(L, 'ink', all); }
   // who throws a shadow from the lamps that follow the player
   shadows() {
     const { gl } = this, g = this.e.g, L = this.lamps, S = this.shadowSize || 1024; if (!L.length) return; if (!this.lampT || this.lampS !== S) { g.free(this.lampT); this.lampT = g.shadows(S, 8); this.lampS = S; this.lampF ||= g.hold('Framebuffer', gl.createFramebuffer(), 0); }
@@ -357,8 +376,9 @@ class Stage {
     g.free(faces, d, fb, env, ef, sf, this.around?.spec); this.around = { spec }; hide.forEach((o, i) => o.visible = vis[i]); this.scene = was;
   }
   // build every program a scene needs with the page left free
-  async prepare(root) { const all = []; root.traverse(o => { if (!o.material || !o.geometry || !(o.isMesh || o.isPoints || o.isLine)) return; for (const m of [].concat(o.material)) { all.push(this.program(o, m, 'shade')); if (!m.transparent) all.push(this.program(o, m, 'geo')); if (o.castShadow) all.push(this.program(o, m, 'depth')); } }); for (let i = 0; i < 2400 && all.some(p => !this.done(p)); i++) await new Promise(r => setTimeout(r, 25)); }
+  async prepare(root, told) { const all = []; root.traverse(o => { if (!o.material || !o.geometry || !(o.isMesh || o.isPoints || o.isLine)) return; for (const m of [].concat(o.material)) { all.push(this.program(o, m, 'shade')); if (!m.transparent) all.push(this.program(o, m, 'geo')); all.push(this.program(o, m, 'depth')); } }); const list = [...new Set(all)]; let left = list, was = -1; for (let i = 0; i < 2400; i++) { left = left.filter(p => !this.done(p)); if (left.length !== was) told?.(1 - (was = left.length) / Math.max(1, list.length)); if (!left.length) break; await new Promise(r => setTimeout(r, 25)); } } // told: how far along it is, 0 to 1
 }
+const isFolk = o => o.userData?.ink ?? !!o.isSkinnedMesh;
 const V3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const mulInto = (o, at, a, b) => { for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[at + c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; };
 const SAME3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);

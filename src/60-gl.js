@@ -60,7 +60,7 @@ class GL {
   launch(q) {
     const gl = this.gl, { name } = q, [kind, on] = name.split(':'), vs = PROGRAMS[kind][0], want = on == null ? null : on.split(','), fs = trim(PROGRAMS[kind][1], want).replace('//parts', partsOf(want)), p = gl.createProgram(), sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, s]) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); return h; }); if (PROGRAMS[kind][2]) gl.transformFeedbackVaryings(p, PROGRAMS[kind][2], gl.INTERLEAVED_ATTRIBS); gl.linkProgram(p); q.p = p; q.sh = sh; q.at = performance.now();
   }
-  ready(name) { const q = this.start(name); return !!q.u || (this.par ? !!this.gl.getProgramParameter(q.p, this.par.COMPLETION_STATUS_KHR) : q.over); }
+  ready(name) { const q = this.start(name); return !!q.u || !!q.linked || (this.par ? q.linked = !!this.gl.getProgramParameter(q.p, this.par.COMPLETION_STATUS_KHR) : q.over); }
   first(names) { if (this.line) for (const n of [...names].reverse()) this.line.first(this.start(n)); }
   // for the live view: may it draw now? The line then leaves room for it
   mayDraw() { const l = this.line; if (l) l.view = true; return !l || !l.busy; }

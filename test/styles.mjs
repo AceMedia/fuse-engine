@@ -21,4 +21,5 @@ ok('console about 240', [[1280, 720], [720, 1280], [800, 480]].every(([w, h]) =>
 { const pen = (w, h) => E.styleNumbers('cel', o, w, h).join.uPen[0]; ok('the pen is as wide for the size of the picture at any size', Math.abs(pen(2560, 1440) / 1440 - pen(1280, 720) / 720) < 1e-9 && pen(200, 100) === 1); }
 ok('every set of shades has four, dark to light', Object.values(E.SHADES).every(p => p.length === 4 && p.every((c, i) => !i || c[0] + c[1] + c[2] > p[i - 1][0] + p[i - 1][1] + p[i - 1][2]))); ok('four shades are twelve numbers', E.styleNumbers('handheld', o, 160, 144).join.uShades.length === 12);
 ok('no program has a setting nobody declared', ['celShade', 'celJoin', 'handJoin', 'conShade', 'conGeo', 'conJoin'].every(n => ['uToon', 'uInk', 'uPen', 'uShades', 'uSnap', 'uDots', 'uFog', 'uFogEnd'].every(u => E.PROGRAMS[n].slice(0, 2).every(s => !new RegExp(`\\b${u}\\b`).test(s) || new RegExp(`uniform [^;]*\\b${u}\\b`).test(s)))));
+ok('the new cel settings are taken, and off unless asked for', !says({ style: 'cel', cel: { fade: 26, hull: 2.6, flat: .85, pop: .3 } }) && /flat is a number from 0 to 1/.test(says({ cel: { flat: 2 } })));
 process.exit(bad ? 1 : 0);

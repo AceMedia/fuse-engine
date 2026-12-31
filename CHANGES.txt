@@ -27,6 +27,14 @@ Not released yet
 
 * I fixed pictures that never showed when they were added in a batch with a later material that had none.
 
+* The cel style can fade its ink with distance, give people one clean outline, and paint pictures in flat tones, with fade, hull, flat and pop.
+
+* Ink in the cel style now goes out of focus with a lens. It used to stay sharp on top of the blur.
+
+* A stage opens much sooner. Its programs are all started together, the same one is never built twice, and prepare says how far it has got.
+
+* stage.first settles what is nearest before colouring, which is quicker in a room full of lamps.
+
 * A scene can now have as many pictures as the graphics card allows, up to 2048. The limit was 256.
 
 * I fixed a dark band across floors in the pixel, handheld and console styles. A floor seen at a low angle was taken for one long outline.

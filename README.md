@@ -128,6 +128,8 @@ The small viewer takes its settings after the `#`: `embed.html#model=chair.glb&t
 
 **Parkour.** `dist/fuse-character.js` is a file of its own, 13 KB compressed: run, jump, vault, mantle, roll, slide, roll out of a fall and swim, a wall run, a ledge to hang from and go along, and a double jump, each with a switch and numbers. All but the last four are those of the player in Fuse Quest. See `FuseCharacter` in `API.md`.
 
+**Land and worlds.** `dist/fuse-terrain.js` is a file of its own, 7 KB compressed: mountains, seas and climates from a seed, all the way round a ball or over a flat rectangle. What it makes is an ordinary mesh, which the physics takes as it is. See `FuseTerrain` in `API.md`.
+
 **Going back.** `snapshot(world)` and `restore(world, snapshot)` bring everything back exactly. The same start and the same steps give the same end, to the last digit, in the same browser. Two different browsers may differ in the last digits of a sine, so do not count on it between players.
 `outline(body)` gives lines round a body for `engine.overlay.set(id, { lines })`, to see what the physics really uses.
 
@@ -230,6 +232,7 @@ Three small games show flat things at work: `examples/flat-platformer.html`, `ex
 
 `node test/displays.mjs` checks the view through each display, layouts, and windows kept to the same moment, without a browser. `displays` compares three displays with one wide picture and opens `examples/displays.html`, one road through three displays.
 `node test/physics.mjs` and `node test/sound.mjs` check the game physics and the sound without a browser. `node test/synth.mjs` checks the synth and opens thousands of damaged MIDI files. `node test/music.mjs` checks when each beat, change and layer of Fuse Music falls, and `node test/space.mjs` checks distance, walls, rooms and pitch in Fuse Space. `node test/sound-browser.mjs chromium firefox` measures real sound in real browsers: clicks, loops, levels, streaming and which kinds of file open. Add `memory=FILE` to see what a long file costs. It uses the browsers that are there and never fetches one.
+`node test/terrain.mjs` checks that a seed gives the land it always gave, with no holes in it and the sea where it was asked for.
 `node test/character.mjs` checks each move of the character controller, and plays a small level that cannot be finished without all of them.
 `fog`, `cutout`, `sorted` and `cloth` check fog, shadow catchers, light passes and sheen against sums done by hand, and `volumes` draws two pictures of them to look at.
 `same` and `drift` compare finished pictures with an older build put at `test/old-engine.js`. Put Playwright where Node can find it (`npm i --no-save playwright`).

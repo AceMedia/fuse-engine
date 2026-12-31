@@ -64,6 +64,7 @@ Not released yet
 * When a browser draws without the graphics card, as some do after the card has hung, engine.software says so and engine.notice is a sentence to show people: restart your browser.
 * Fixed: a label on a node with no surfaces stayed where it was when that node moved.
 * The live Rendered style shows Preview while a character is being posed, and starts afresh a quarter of a second after it stops. Finished pictures always show the pose exactly.
+* Fuse Terrain, a file of its own, makes land from a seed: whole round worlds or flat pieces and islands, with mountains, seas, and colours by height, slope and latitude. There are five kinds: earth like, desert, ice, moon and lava.
 * Fuse Character, a file of its own, gives characters the moves of the player in Fuse Quest: run, step up, jump, vault, mantle, roll, slide, roll out of a fall, and swim. It can also run along a wall, hang from a ledge, go along it and jump again in the air, which that player cannot. Each is a switch and a few numbers, there are two sets to begin from, Parkour and Walk and run, and the numbers fit themselves to how tall a character is. It works with keys, a gamepad and touch.
 
 = 0.9.0 =

@@ -68,6 +68,18 @@
    "sha256": "a53759aa1279c87a6c735a691a15662d5b8b33b7df6d5fe3e624e0ff5c9d61e6"
   },
   {
+   "name": "fuse-terrain.js",
+   "bytes": 18411,
+   "integrity": "sha384-riwswBtSH/4OvWtqkppZIHWZqzDvkspkuY8Pq2zEXyutx3A1BAzUR5Efh8LdvZYW",
+   "sha256": "b48101518eb1b667ecb77fb13d005e8eebdba51677fb3f4e1a172a82c5ff2ca9"
+  },
+  {
+   "name": "fuse-terrain.mjs",
+   "bytes": 18247,
+   "integrity": "sha384-Kttn4HBO04DkPbL99K0PX3yMab5nh0P8C2bMiI60OBiROIhALeqpQRrHPt3/8RZN",
+   "sha256": "e28358adaa70901b2312479ecd6f8223e4b6224d357dd93799edec77eff85c0d"
+  },
+  {
    "name": "fuse-upscale.js",
    "bytes": 3162,
    "integrity": "sha384-eQuyX47eODDeAmo9icDkpnZmXyPCqoi1TKksOGtINE/HkkL0tP2wRnoZqMz9vwCY",

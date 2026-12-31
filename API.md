@@ -862,6 +862,22 @@ New in 0.10.0. A file of its own (`import FuseSpace from 'fuse-engine/space'`). 
 
 On a Raspberry Pi 5, 32 moving sounds take 0.2 to 0.4 ms of each frame on the page. The browser's own sound work is about 9% of one core for simple panning, 21% with 8 on HRTF, 31 to 36% with walls and a room as well, and 43 to 52% with all 32 on HRTF, so keep `most` low on phones.
 
+### Land and whole worlds: `FuseTerrain`, in `dist/fuse-terrain.js`
+
+A file of its own (`import FuseTerrain from 'fuse-engine/terrain'`), with no page and no graphics card in it. It makes land from a seed, all the way round a ball or over a flat rectangle, with seas, mountains and colours by height, slope and latitude.
+
+    const world = FuseTerrain.create({ preset: 'earth', seed: 4, sea: 0.6 }, { round: true, radius: 200 });
+    const land = world.build({ detail: 64 }), sea = world.water({ detail: 64 });
+    engine.addMesh({ positions: land.positions, normals: land.normals, colours: land.colours, indices: land.indices });
+
+- **The recipe:** `preset` is `earth`, `desert`, `ice`, `moon` or `lava`. `seed` is a whole number. `sea` is the share that is under water, 0 to 0.95. `relief` is how far the highest land is above the sea and `feature` how wide the largest shapes are, both as a share of the radius (or of half the longer side). `island: true` sinks the edges of flat land. `colours` is nine screen colours, named in `FuseTerrain.NAMES`. What is left out comes from the preset. `settings(recipe)` gives the whole of it, with wrong numbers put right, and `LIMITS` the least and most of each.
+- **The shape:** `{ round: true, radius, centre }`, or `{ half: [across, along], centre, up: [axis, sign] }`. `up` is the way flat land faces, `[1, 1]` for up. `across` and `along` are the next two axes round from it, so z and then x.
+- **`height(x, y, z, fine)`** is metres above the sea at the place under a point, or above the middling ground of a dry world. `fine` leaves out what is smaller than that many metres.
+- **`build({ detail })`** gives `{ positions, normals, colours, indices, heights, low, high }`, one joined mesh. `detail` is the squares along each of the six sides of a ball, or along the longer side of flat land. More detail sharpens the land and does not move it. Colours are light, not screen colours.
+- **`water({ detail })`** gives the sea in the same way, or null when it is dry. `glows` says it is lava. The sea lies exactly on the radius or on the plane.
+
+The same recipe is the same land in every browser and every version, so a game can keep the recipe and not the mesh. A ball of 24,578 points takes about 0.1 s on a Raspberry Pi 5.
+
 ### Moves for characters: `FuseCharacter`, in `dist/fuse-character.js`
 
 A file of its own (`import FuseCharacter from 'fuse-engine/character'`), so pages without it load nothing more. It gives a character in the game physics the moves of the player in Fuse Quest.

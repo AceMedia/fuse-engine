@@ -25,6 +25,8 @@ Not released yet
 
 * A scene can now have as many pictures as the graphics card allows, up to 2048. The limit was 256.
 
+* I fixed a dark band across floors in the pixel, handheld and console styles. A floor seen at a low angle was taken for one long outline.
+
 * geometry.light gives a thing on the stage a lighter shape for its shadows only.
 
 * FuseEngine.simplify makes simpler versions of a mesh for your own use.

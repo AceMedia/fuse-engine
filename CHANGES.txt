@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I added shadows that stay with one place, setOptions({ shadows: { centre, radius, reach } }), so somebody in a big world has a sharp shadow. Unlit materials with baked light can take shadows too, with shadowed.
+
 * I added baked light for unlit materials. A light picture lies on a second set of texture coordinates, so a room can keep its worked-out shadows over small repeating pictures. addMesh now takes uvs1.
 
 * Picture wrapping can be given as repeat, clamp or mirror, or as the numbers WebGL uses. A wrong one is now refused instead of drawing the wrong part of the picture.

@@ -103,7 +103,7 @@ out vec4 o;
 uniform sampler2DArray uSpec; uniform sampler2D uLights,uBehind; uniform sampler2DArrayShadow uShadow; uniform mat4 uSM[4]; uniform vec4 uSlot[4]; uniform int uLightN,uSolid; uniform vec3 uSH[9]; uniform vec2 uRes; uniform mat4 uV; uniform vec4 uSolidC; uniform float uSpecN; uniform bool uStand;
 vec3 shIrr(vec3 n){ return max(vec3(0.),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+uSH[4]*(n.x*n.y)+uSH[5]*(n.y*n.z)+uSH[6]*(3.*n.z*n.z-1.)+uSH[7]*(n.x*n.z)+uSH[8]*(n.x*n.x-n.y*n.y)); }
 vec3 envSpec(vec3 d,float r){ vec2 u=envUv(envTurn(d)); float l=sqrt(r)*(uSpecN-1.),f=floor(l); return mix(textureLod(uSpec,vec3(u,f),0.).rgb,textureLod(uSpec,vec3(u,min(f+1.,uSpecN-1.)),0.).rgb,l-f)*uEnvK; }
-float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*vec4(p+n*b*(1.5+2.*(1.-nl)),1.); vec3 c=q.xyz/q.w*.5+.5; if(any(lessThan(c,vec3(0.)))||any(greaterThan(c,vec3(1.))))return 1.; float a=noise1(gl_FragCoord.xy)*6.2832,sum=0.; for(int i=0;i<12;i++){ float r=sqrt((float(i)+.5)/12.),t=a+float(i)*2.39996; sum+=texture(uShadow,vec4(c.xy+vec2(cos(t),sin(t))*r*uSlot[s].y,float(s),c.z)); } return sum/12.; }
+float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*vec4(p+n*b*(1.5+2.*(1.-nl)),1.); vec3 c=q.xyz/q.w*.5+.5; if(any(lessThan(c,vec3(0.)))||any(greaterThan(c,vec3(1.))))return 1.; float a=noise1(gl_FragCoord.xy)*6.2832,sum=0.; for(int i=0;i<12;i++){ float r=sqrt((float(i)+.5)/12.),t=a+float(i)*2.39996; sum+=texture(uShadow,vec4(c.xy+vec2(cos(t),sin(t))*r*uSlot[s].y,float(s),c.z)); } sum/=12.; if(uSlot[s].w>0.){ vec2 e=min(c.xy,1.-c.xy); sum=mix(1.,sum,smoothstep(0.,.08,min(min(e.x,e.y),1.-c.z))); } return sum; }
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
 void main(){
  vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
@@ -111,7 +111,8 @@ void main(){
   float k=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 h=normalize(normalize(vec3(-.45,.75,.6))+vec3(0,0,1)); float s=pow(max(dot(n,h),0.),uSolid==3?60.:26.);
   vec3 L=vec3(1.,.97,.93)*k*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); if(uSolid==3)c=mix(c,vec3(.8),.5)*.6;
   o=vec4(c*L+s*(uSolid==3?.9:uSolid==2?.03:.16),1.)*fade; return; }
- if(m.unlit){ o=vec4(m.base.rgb,1.)*(m.mode==2?m.base.a:1.); return; }
+ if(m.unlit){ float k=mt(vM,15).w,sh=1.; if(k>0.)for(int s=0;s<4;s++){ int i=int(uSlot[s].x); if(i<0)continue; vec3 L=lt(i,0).x<.5?lt(i,1).xyz:normalize(lt(i,1).xyz-vP); float nl=dot(Ng,L); if(nl>0.)sh=min(sh,mix(1.,shadow(s,vP,Ng,nl),smoothstep(0.,.25,nl))); } // baked surfaces are darkened by what stands on them
+  o=vec4(m.base.rgb*(1.-k*(1.-sh)),1.)*(m.mode==2?m.base.a:1.); return; }
  vec3 f0d=min(pow((m.ior-1.)/(m.ior+1.),2.)*m.specC*m.spec,vec3(1.)),f0=mix(f0d,m.base.rgb,m.metal),dif=m.base.rgb*(1.-m.metal)*(1.-m.trans); vec3 dn=max(abs(dFdx(N)),abs(dFdy(N))); float rough=clamp(m.rough+.25*max(dn.x,max(dn.y,dn.z)),.045,1.),al=rough*rough; // tight creases sparkle less
  N=m.ns; float nv=clamp(abs(dot(N,V)),1e-3,1.); vec2 ab=envBrdf(nv,rough); vec3 Fe=f0*ab.x+ab.y*clamp(50.*f0.g,0.,1.),ms=1.+f0*(1./(ab.x+ab.y)-1.); vec3 R=reflect(-V,N),kd=dif*(1.-Fe);
  float horizon=clamp(1.+dot(R,Ng),0.,1.); vec3 df=kd*shIrr(envTurn(N))*uEnvK*m.occ,sp=Fe*ms*envSpec(R,rough)*horizon*mix(1.,m.occ,.7); float cf=0.; vec3 cs=vec3(0.); if(m.coat>0.){ cf=m.coat*(.04+.96*pow(1.-nv,5.)); cs=envSpec(R,m.coatR)*cf; }
@@ -126,7 +127,7 @@ void main(){
 const CUT = `vec2 uv=uvMove(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); if(t.z>0.){ vec2 s=vec2(t.z,mt(vM,8).z); gx/=s; gy/=s; uv=cell(uv,s,floor(mt(vM,9).z),uTexN.x); } float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
 // facing and distance, for soft corners, outlines and the grid
 const GEO_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; uniform mat4 uV; void main(){ vec3 V,Ng,N=facing(V,Ng); int mode=int(mt(vM,3).x); if(mode==4||mode==3&&floorFade(vP)<.5)discard; if(mode==1){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(mat3(uV)*N,-(uV*vec4(vP,1.)).z*(mode==3?-1.:1.)); }`;
-const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
+const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5||mt(vM,4).w>.5&&mt(vM,15).w>0.)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
 const LINE_FS = HEAD + `out vec4 o; uniform vec4 uCol; void main(){ o=uCol; }`;
 
 const VIEW = `

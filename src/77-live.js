@@ -2,7 +2,7 @@
 // Things keep their numbers when others go. A number that has been freed is given to the next thing added.
 const GONE_NODE = () => ({ gone: true, name: null, children: [], parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], m: null, mesh: -1, skin: -1, w: null, light: null, camera: null });
 const putIn = (list, x) => { let i = list.findIndex(q => !q || q.gone === true); if (i < 0) i = list.length; list[i] = x; return i; };
-const NUMBERS = ['metallic', 'roughness', 'normalScale', 'occlusion', 'alphaCutoff', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'specular', 'subsurface', 'sheenRoughness', 'attenuationDistance', 'lightStrength', 'index'], TINTS = ['emission', 'sheen', 'specularColour', 'attenuation'], SLOTS = ['colour', 'normal', 'rough', 'emission', 'occlusion', 'light'];
+const NUMBERS = ['metallic', 'roughness', 'normalScale', 'occlusion', 'alphaCutoff', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'specular', 'subsurface', 'sheenRoughness', 'attenuationDistance', 'lightStrength', 'shadowed', 'index'], TINTS = ['emission', 'sheen', 'specularColour', 'attenuation'], SLOTS = ['colour', 'normal', 'rough', 'emission', 'occlusion', 'light'];
 // What a material is to be, checked. pictures: those it can name
 function checkMaterial(d, pictures, was) {
   if (!d || typeof d !== 'object') throw unsure('Say what the material is like: colour, roughness and so on.'); const o = {}, plain = MATERIAL();

@@ -602,6 +602,7 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
   if (kind === 'character' && shape.type !== 'capsule') throw unsure('A character needs a capsule.');
   if (oneWay && RANK[shape.type] > 1) throw unsure('A one-way platform cannot be a mesh or parts. Use a box, sphere or capsule.');
   if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
+  if (damping != null && !(damping.length === 2 && [...damping].every((x) => Number.isFinite(x) && x >= 0))) throw unsure('damping is two numbers, 0 or more: how fast moving and turning slow down.');
   if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
   if (pull) {
     const { r, g = 1, reach = r, c = [0, 0, 0] } = pull;

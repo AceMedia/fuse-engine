@@ -7,7 +7,7 @@ Not released yet
 
 * I added lamps to the stage whose shadows are sharp where things touch and soften further away, as they do in life. A wider lamp gives softer ones.
 
-* The stage can draw a scene into a picture for mirrors and screens, look all round for reflections, and keep what the sun or a room full of lamps can see.
+* The stage can draw a scene into a picture for mirrors and screens (dispose gives it back), look all round for reflections, and keep what the sun or a room full of lamps can see.
 
 * The stage leaves out things hidden behind others, such as a room behind a wall, until they would be seen. They still cast shadows.
 
@@ -19,7 +19,7 @@ Not released yet
 
 * I added an aces view, for games that were lit for that film curve.
 
-* I made Rendered up to several times faster on a busy page. The wait for the graphics card was counted as work, so a page doing other things got a row at a time.
+* I made Rendered up to several times faster on a busy page. The wait for the graphics card was counted as work, so a page doing other things got a row at a time. The wait is now measured by itself, once a second, and what is asked for at a time stays as short as it was.
 
 * I fixed pictures that never showed when they were added in a batch with a later material that had none.
 

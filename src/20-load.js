@@ -8,7 +8,7 @@ const blank = (name, format) => ({ name, format, materials: [], pictures: [], me
 const CT = { 5120: [Int8Array, 127], 5121: [Uint8Array, 255], 5122: [Int16Array, 32767], 5123: [Uint16Array, 65535], 5125: [Uint32Array, 4294967295], 5126: [Float32Array, 1] }, NC = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 const PLAIN = p => ({ picture: p, wrapS: 0, wrapT: 0, nearest: false, uv: 0, offset: [0, 0], scale: [1, 1], rotation: 0 });
 // how a picture goes on past its edges: our own number, a word, or the number WebGL and glTF use
-const WRAPS = new Map([[0, 0], [1, 1], [2, 2], [10497, 0], [33071, 1], [33648, 2], ['repeat', 0], ['clamp', 1], ['mirror', 2]]), layOf = t => ({ ...PLAIN(0), ...t, wrapS: WRAPS.get(t.wrapS) ?? 0, wrapT: WRAPS.get(t.wrapT) ?? 0 });
+const WRAPS = new Map([[0, 0], [1, 1], [2, 2], [10497, 0], [33071, 1], [33648, 2], ['repeat', 0], ['clamp', 1], ['mirror', 2]]), layOf = t => ({ ...PLAIN(typeof t === 'object' ? t.picture : t), ...(typeof t === 'object' && t), wrapS: WRAPS.get(t.wrapS) ?? 0, wrapT: WRAPS.get(t.wrapT) ?? 0 });
 const openPicture = blob => createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 
 function b64(s) { const c = atob(s), a = new Uint8Array(c.length); for (let i = 0; i < c.length; i++) a[i] = c.charCodeAt(i); return a; }

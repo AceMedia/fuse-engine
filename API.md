@@ -85,7 +85,7 @@ Scene description, for sending geometry without a file:
 
 `subsurface` is how far light travels between bounces under the skin, in metres (0 is off; about 0.0004 suits dough or wax). Only Rendered works it out; Preview softens the shading a little.
 A scene may also carry `view: { camera, world, options, lights }`, used when it is opened (`load(..., { view: false })` ignores it) and returned as `facts.view`; `detail`, the size in metres
-of its main object when the scene is much wider; `pictures: [{ bitmap }]` with `tex: { colour, normal, rough, emission, occlusion }` in a material; and `nodes` and `animations`.
+of its main object when the scene is much wider; `pictures: [{ bitmap }]` with `tex: { colour, normal, rough, emission, occlusion, light }` in a material; and `nodes` and `animations`.
 
 ### `engine.setMode(mode)`
 `'wireframe' | 'solid' | 'preview' | 'rendered' | 'stylised'`.
@@ -203,7 +203,7 @@ Core metal and roughness with all five pictures (colour, metal-rough, normal, em
 `KHR_materials_transmission`, `_ior`, `_volume` (colour and distance only), `_clearcoat`, `_emissive_strength`, `_specular`, `_unlit`, and `_pbrSpecularGlossiness` (approximate). Pictures
 belonging to those extensions are not used, only their numbers. `KHR_materials_sheen` (colour and roughness; Rendered only; the base underneath gets what the cloth does not send back). `_anisotropy`, `_iridescence` and `_dispersion` are ignored and named in `facts.warnings`.
 Also `KHR_texture_transform` (one transform for each material, taken from its first picture), `KHR_animation_pointer` (see Materials that move), `KHR_lights_punctual`, `KHR_mesh_quantization`, `EXT_texture_webp`, `EXT_meshopt_compression`. Not Draco, not KTX2.
-There is no fixed limit on the number of pictures: they share one graphics card array each for colours and for data, up to 256 of each, scaled together to fit `textureBudgetMB`.
+There is no fixed limit on the number of pictures: they share one graphics card array each for colours and for data, as many of each as the card allows (256 at least, 2048 at most; it was 256 before 0.10.0), scaled together to fit `textureBudgetMB`.
 Light under the skin has no glTF extension, so `extras.fuse: { subsurface: 0 to 1, subsurfaceRadius: [r, g, b] }` (metres) on a material is read: on at 0.5 and above, and the three distances are averaged.
 `extras.fuse.normalSpace: 'object'` on a material means its normal picture holds normals in the node's own space (glTF axes, Y up, dot × 2 − 1, no tangents); they are turned with the node. Not for skinned models.
 `extras.fuse.atlas: true` samples all of a material's pictures smoothly at full size only, never wrapped or shrunk with distance, for baked pictures whose neighbouring dots belong to other triangles.
@@ -290,7 +290,7 @@ Each `add` call gives back a number, which works wherever a number or a name doe
 - **`addMaterial(settings)`** takes what a scene description does. `tex: { colour, normal, rough, emission, occlusion, light }` names pictures by number or name, or as `{ picture, nearest, wrapS, wrapT, offset, scale, rotation }`. `wrapS` and `wrapT` are `'repeat'` (what you get if you say nothing), `'clamp'` or `'mirror'`. The numbers WebGL and glTF use for these work too.
 - **Baked light.** `tex.light` is light worked out beforehand, for an `unlit` material. The colour is multiplied by it and by `lightStrength` (1), so a room can have its shadows and glow at the cost of one more look at a picture. It lies on the mesh's second texture coordinates, `uvs1`, which run once over the whole room while `uvs` repeat a small, sharp picture. Its colours are sRGB. Lights in the scene do not change it.
 - **Shadows on baked light.** `shadowed` (0 to 1, 0) on an `unlit` material is how much darker it goes where something else stands in the way of a light that casts shadows. A material with it casts no shadow of its own, because its own are in the picture already.
-- **Shadows near one place.** `setOptions({ shadows: { centre: [x, y, z], radius: 5, reach: 2.5 } })` keeps all the detail of a sun's shadows for the metres round a place, such as the player, in place of the whole model. `reach` (the radius) is how far beyond the centre they go, so they do not fall through a floor to the one below. They fade out at the edges. `null` goes back to the whole model.
+- **Shadows near one place.** `setOptions({ shadows: { centre: [x, y, z], radius: 5, reach: 2.5 } })` keeps all the detail of a sun's shadows for the metres round a place, such as the player, in place of the whole model. `reach` (the radius) is how far beyond the centre they go, so they do not fall through a floor to the one below. They fade out at the edges. Something further towards the sun than twice the radius (6 metres at least) casts none. `null` goes back to the whole model.
 - **`setMaterial(target, settings)`** changes only what you give. In `tex`, `null` takes a picture off. Colours, glow, metal, coat, roughness, clear parts and where a picture lies are cheap enough for every frame. A different picture is not, as the pictures are packed again.
 - **`addTexture(image, { name }?)`** takes an image, a canvas, an ImageBitmap or `{ width, height, data }`. It is then the engine's own copy; paint on it with `updateTexture`.
 - **`addMesh({ name, positions, indices?, normals?, uvs?, uvs1?, colours?, joints?, weights?, material })`** adds a shape, which is not seen until a node shows it. `parts: [{ positions, ..., material }]` gives it several materials. To change its shape, use `updateMesh`.
@@ -318,35 +318,35 @@ New in 0.10.0. `engine.getStage()` gives a scene of its own for a game that has 
 **What it reads.** Plain objects, whoever made them, with the names and numbers three.js uses.
 
 - The scene has `children`, `updateMatrixWorld()`, `background` (a colour `{ r, g, b }` or an all-round picture) and `fog` (`{ color, near, far }`). `prepare` also needs `traverse(f)`.
-- A thing has `visible`, `children`, `matrixWorld.elements`, `geometry`, `material`, `renderOrder`, `userData`, and one of `isMesh`, `isPoints` and `isLine`. `castShadow` lets it stand in the way of lamps. `frustumCulled: false` draws it even when it seems out of view. Copies (`isInstancedMesh`), skins (`isSkinnedMesh`) and morphs work. `userData.still` keeps it out of the lamps' shadows, for a building whose shadows are worked out already. `userData.noAO` keeps it out of the corner shading.
-- A geometry has `attributes`, `index`, `groups`, `drawRange` a `boundingSphere` and a `boundingBox`, or `computeBoundingSphere()` and `computeBoundingBox()` to make them. `light` may be another geometry with fewer triangles, which is drawn for shadows in its place. Put a list's `version` up when its numbers change. `updateRanges` sends only a part.
+- A thing has `visible`, `children`, `matrixWorld.elements`, `geometry`, `material`, `renderOrder`, `userData`, and one of `isMesh`, `isPoints` and `isLine`. Lines are taken two corners at a time, as three.js's `LineSegments` are. `castShadow` lets it stand in the way of lamps. `frustumCulled: false` draws it even when it seems out of view. Copies (`isInstancedMesh`), skins (`isSkinnedMesh`) and morphs work. `userData.still` keeps it out of the lamps' shadows, for a building whose shadows are worked out already. `userData.noAO` keeps it out of the corner shading.
+- A geometry has `attributes`, `index`, `groups`, `drawRange` a `boundingSphere` and a `boundingBox`, or `computeBoundingSphere()` and `computeBoundingBox()` to make them. `light` may be another geometry with fewer triangles, which is drawn for shadows in its place. Put a list's `version` up when its numbers change, and put a new list in its place when it is to be longer. `updateRanges` sends only a part.
 - A material has `id`, `version`, `color`, `opacity`, `side` (0 front, 1 back, 2 both), `transparent`, `alphaTest`, `depthWrite`, `depthTest`, `blending` (2 adds), `map` and so on. With `isMeshStandardMaterial` it is lit, and has `roughness`, `metalness`, `emissive` and their pictures. Without it, it is plain colour. Put `version` up when you change what kind of surface it is.
 - A picture has `source.data`, `version`, `wrapS`, `wrapT`, `repeat`, `offset`, `center`, `rotation`, `flipY` and `colorSpace`.
-- Things with `addEventListener` are listened to for `dispose`, and what the card held for them is given back.
+- Things with `addEventListener` are listened to for `dispose`, and what the card held for them is given back. The joints of a skin are given back some time after it was last drawn.
 
 **The calls**
 
 | | |
 |---|---|
 | `stage.ready(scene, camera)` | puts one picture in order: where everything is, what is in view, and the lamps' shadows. It also sets the engine's camera, with the `near` and `far` you gave. Call it once before each `drawNow()` |
-| `engine.drawNow()` | draws at once, with no waiting. `false` means nothing was drawn: programs of the engine's own are still being built, nothing is open, or the card has gone. Rendered is drawn as Preview |
+| `engine.drawNow()` | draws at once, with no waiting. `false` means nothing was drawn: programs of the engine's own are still being built, a `render()` is under way, nothing is open, or the card has gone. `resolution` and `renderScale` both count. Rendered is drawn as Preview |
 | `await stage.prepare(scene)` | builds every program the scene will need, with the page left free. A program that was not prepared is built when it is first drawn, which can stop a game for a moment |
 | `stage.into(target, scene, camera, hide?)` | draws the scene into a `StageTarget`, without the things in the list `hide`. For mirrors and screens |
 | `stage.lookAround(scene, at, { near, far }, hide?)` | what shiny things reflect, seen all round from one spot. Do it once for a place, not every frame |
 | `stage.sunPicture(scene, camera, size, old?, want?)` | what the sun can see of a whole place, through a flat camera of yours. Keep it and give it back as `old` to draw it again. `want(thing)` picks who is in it. A surface reads it with a `sampler2DShadow` |
 | `stage.lampPictures(scene, lamps, { size, count, old, only, want })` | what each lamp of a room can see, a layer each. A lamp is `{ at, tan: 2.2, near: .3, far: 30 }` and shines straight down, `tan` metres to each side for each metre down. `only: [2, 5]` draws just those again, so a room can take turns. `at` in what comes back is a matrix for each, one after another. A surface reads it with a `sampler2DArrayShadow` |
 
-`new FuseEngine.StageTarget(width, height)` is a picture to draw into. Its `texture` goes wherever a picture does, such as `map`. `setSize(width, height)` changes it from the next `into`, and `scissor: [x, y, width, height]` draws only a part. The colours in it are light, before exposure and `view`.
+`new FuseEngine.StageTarget(width, height)` is a picture to draw into. Its `texture` goes wherever a picture does, such as `map`. `setSize(width, height)` changes it from the next `into`, and `scissor: [x, y, width, height]` draws only a part. Call `dispose()` when you have finished with it, or its picture stays on the card. The colours in it are light, before exposure and `view`.
 
 `stage.corners = false` leaves out the soft shading in corners, which is one of the dearer parts on a small card. `stage.shadowSize` (1024) is how many dots across each lamp's shadow picture is. `stage.globals = { uTime: seconds }` is told to every surface that asks for it. `stage.tally` counts the draws and triangles of the last picture, shadows and all, and `hidden` is how many things were left out.
 
-**What is behind a wall** is not drawn. After the solid things, the card is asked whether any of the box round a thing would show, and a hidden thing is left out until it would. The answer comes a picture or two later, so something uncovered in one jump can be missing for that long. Hidden things still cast shadows, and are in what `into`, `lookAround`, `sunPicture` and `lampPictures` draw. Skins, things with morphs, and things with `frustumCulled: false` or `userData.cull = false` are always drawn. Set that on something whose own lines move it out of its box. `stage.cull = false` turns all of it off. Wireframe shows everything.
+**What is behind a wall** is not drawn. After the solid things, the card is asked whether any of the box round a thing would show, and a hidden thing is left out until it would. The answer comes a picture or two later. The boxes are asked after a quarter of a metre bigger than they are, so at a walk things are back before they show. When the eye jumps more than two metres, or turns most of the way round, between two pictures, everything is drawn. In between, with a quick camera close to a corner, something can be missing for a picture or two: set `userData.cull = false` on what must not be. Hidden things still cast shadows, and are in what `into`, `lookAround`, `sunPicture` and `lampPictures` draw. Skins, things with morphs, things whose material has `depthTest: false`, and things with `frustumCulled: false` or `userData.cull = false` are always drawn. Set that on something whose own lines move it out of its box. `stage.cull = false` turns all of it off. Wireframe shows everything.
 
 **A lens.** `stage.lens = { aperture: .02, focus: 3 }` puts what is nearer or further than `focus` metres out of focus. `aperture` is the radius of the lens in metres, as it is for the camera of a finished picture, so give both. `most` is the widest blur, in dots of the picture (a sixtieth of its height), and `taps` (96) is how many looks are taken for each dot; fewer is quicker and rougher. It works in Preview, Solid and the cel style, not in the other styles, Wireframe or with a flat camera. `null` takes it off. See-through things are blurred as if they were as far off as what is behind them.
 
-After a card has gone and come back, pictures from `sunPicture` and `lampPictures` are lost. They are out of date when their `of` is not `stage.progs`.
+After a card has gone and come back, a `StageTarget` is empty until the next `into`, `lookAround` has to be called again, and pictures from `sunPicture` and `lampPictures` are lost. They are out of date when their `of` is not `stage.progs`.
 
-**Lamps.** `stage.lamps` is up to eight lamps whose shadows are drawn again for every picture. They are for the person you follow and what is near them.
+**Lamps.** `stage.lamps` is up to eight lamps whose shadows are drawn again for every picture. They are for the person you follow and what is near them. A see-through thing casts a shadow only if its material has `alphaTest`, and not if the material's `name` ends in `Soft`, for the thin edges of hair.
 
 | | |
 |---|---|
@@ -355,8 +355,8 @@ After a card has gone and come back, pictures from `sunPicture` and `lampPicture
 | `wide` | how wide the lamp is, in metres (.3). Shadows are sharp where a thing touches the ground and soften further from it, and a wider lamp softens them sooner. For a sun it is how fast they soften for each metre (.03) |
 | `colour` | how bright, as light |
 | `power` | how much the lamp counts, for a surface to use (1) |
-| `dim` | at .01 or less nobody casts a shadow from it, which saves the work. Always give it. Take it and `power` down together to let a lamp fade out |
-| `sun: true` | light from a long way off, all one way |
+| `dim` | at .01 or less nobody casts a shadow from it, which saves the work (1). Take it and `power` down together to let a lamp fade out |
+| `sun: true` | light from a long way off, all one way. What is more than 12 metres towards it from `about` casts nothing |
 
 A lamp on this list lights nothing by itself. A surface adds it in its own `light` lines, so a game with light worked out beforehand can use a lamp only to take light away:
 
@@ -398,7 +398,7 @@ A surface may use `vW` (where it is in the world), `vN`, `vUv0`, `vUv1`, `vMapUv
 - `lampWay(i, place)` is the way to lamp `i`, and `lampShade(i, place, N)` how much of it gets there, 0 to 1.
 - `uLampN` lamps are on. `uLampP[i]` is where one is (`w` is 1) or the way to a sun (`w` is 0). `uLampE[i].rgb` is its colour. `uLampK[i].z` is its `power` and `.w` how wide it is.
 
-A list of corners with a name the stage does not know takes one of four places, whether a surface reads it or not. A fifth name takes the place of the first, so leave out lists nobody reads, such as `tangent`.
+A surface may read up to four lists of corners with names of a game's own. Lists that no surface reads, such as `tangent`, are not sent to the card. There are four places in all, given out as programs are built, so a fifth name shares a place with an earlier one. That is fine until one surface or one shape has both, which is refused with `unsupported` and the names.
 
 Lines that do not compile throw `unsupported` the first time they are drawn, with the browser's words and the lines round the fault.
 
@@ -1071,9 +1071,9 @@ New in 0.10.0. These belong to `FuseEngine.physics`. The rest of it is under Gam
 - `spread` is how hard it is to turn about each of its own axes, for one kilogram. `reach` is how far the furthest part goes from `middle`. A box cut in two weighs, turns and falls as the whole box does. The weight is taken to be even about the three axes, so a very lopsided shape, such as an L, tumbles nearly right and not exactly.
 - Parts may touch and overlap. Where they overlap the weight counts twice.
 - Rays, `sweep()` and `overlaps()` find each part, and go between them. What stands inside a part touches it, and what stands in a gap does not.
-- A body of parts may be still, falling, carried or a trigger. It cannot be a character or a one-way platform, and a one-way platform is solid to it from both sides. It cannot be what is slid along in `sweep()`. Every part costs about as much as a body when things touch, so use a few.
+- A body of parts may be still, falling, carried or a trigger. It cannot be a character or a one-way platform, and a one-way platform is solid to it from both sides. It cannot be what is slid along in `sweep()`. Every part costs about as much as a body when things touch, so use a few. At most four touches are kept for each direction, so a thing with many feet stands on four of them at a time, and they may change as it is loaded.
 
-**`damping: [move, turn]`** in `addBody` is how fast a falling body slows down by itself, as a share of its speed for each second. It is `[.01, .3]` if you say nothing. `[0, 0]` never slows, and `[2, 4]` is like moving through water. It works between touches, beside `friction`, which works where things rub. `body.damping` can be changed at any time.
+**`damping: [move, turn]`** in `addBody` is how fast a falling body slows down by itself, as a share of its speed for each second. It is `[.01, .3]` if you say nothing. `[0, 0]` never slows, and `[2, 4]` is like moving through water. It works between touches, beside `friction`, which works where things rub. Both are 0 or more. `body.damping` can be changed at any time.
 
 **`setKind(world, id, kind)`** changes how a body is moved: `'static'` stands still, `'dynamic'` falls and `'kinematic'` is carried with `moveTo()`. The body stays where it is and keeps its shape, mass and name. It starts from rest, and whatever lay on it wakes up. It gives `false` when there is no such body. A mesh can be carried but cannot fall, and a character cannot change.
 

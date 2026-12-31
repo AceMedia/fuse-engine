@@ -43,6 +43,22 @@ const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.leng
   const k = await open({ meshes: [cube()] }), P = cube().positions.map(v => v * 2); k.updateMesh(0, { positions: P }); ok('hard edges stay hard', near(k.flat.model.meshes[0].prims[0].nrm, cube().normals));
   const tint = new Float32Array(24 * 3).fill(.5); k.updateMesh(0, { colours: tint }); ok('colours alone, three numbers each', k.flat.u[7] === 0xff808080 && k.flat.u[23 * STRIDE + 7] === 0xff808080); k.updateMesh(0, { colours: [1, 0, 0, 1], range: { start: 2, count: 1 } }); ok('or one corner', k.flat.u[2 * STRIDE + 7] === 0xff0000ff && k.flat.u[3 * STRIDE + 7] === 0xff808080);
 }
+{
+  const e = await open({ meshes: [cube()] }), mesh = cube(), p = e.flat.model.meshes[0].prims[0];
+  const rgb = new Float32Array(24 * 3).fill(.25);
+  e.updateMesh(0, { positions:mesh.positions, normals:mesh.normals, indices:mesh.indices, colours:rgb });
+  rgb.fill(0);
+  ok('an RGB replacement owns its colours and supplies opaque alpha', p.col.every((v,i) => v === (i%4 === 3 ? 1 : .25)));
+  const rgba = new Float32Array(24 * 4).fill(.5);
+  e.updateMesh(0, { indices:mesh.indices, normals:mesh.normals, colours:rgba });
+  rgba.fill(0);
+  ok('an RGBA replacement owns its colours and keeps alpha',p.col.every(v => v === .5));
+  e.updateMesh(0, { colours:[1,0,0,0,1,0], range:{ start:7, count:2 } });
+  ok('partial RGB sets just the requested alpha and leaves both neighbours alone',near(p.col.slice(24,40),[.5,.5,.5,.5,1,0,0,1,0,1,0,1,.5,.5,.5,.5]));
+  const source = p.col.subarray(28,34), copy = source.slice();
+  e.updateMesh(0, { colours:source, range:{ start:7, count:2 } });
+  ok('overlapping RGB input is read before expansion',near(p.col.slice(28,36),[...copy.slice(0,3),1,...copy.slice(3),1]));
+}
 { // ---- a different number of corners
   const small = grid(4), big = grid(9, (x, y) => x * y), a = await open({ meshes: [small, cube()] }), b = await open({ meshes: [big, cube()] }); a.sent.length = 0; a.updateMesh(0, big); ok('growing makes the same as opening it', alike(a, b) && a.info.triangles === 162 + 12); ok('and the buffers are made again', a.sent.map(x => x[0]).join() === 'all,all'); a.updateMesh(0, small); ok('shrinking too', alike(a, await open({ meshes: [small, cube()] }))); const h = a.pick(100, 50); ok('the other mesh is still where it was', h.mesh === 1 && near(h.position, [0, 0, 1]));
   const free = new Float32Array([0, 0, 2, 1, 0, 2, 0, 1, 2]); a.updateMesh(0, { positions: free }); ok('no indices: corners in threes', a.info.triangles === 13); const mine = small.positions.slice(), q = await open({ meshes: [{ ...small, positions: mine }] }); q.updateMesh(0, { positions: [5, 5, 5], range: { start: 0, count: 1 } }); ok("the caller's own lists are left alone", mine[0] === small.positions[0] && place(q, 0)[0] === 5);

@@ -2012,6 +2012,14 @@ const numbers = (a, what, each, many) => {
 // a node or a mesh by its place in the file, or by the first with that name
 const findIn = (list, target, what) => { const i = typeof target === 'number' ? target : list.findIndex(x => x && x.name === target); if (!list[i] || list[i].gone) throw unsure(`There is no ${what} called ${target}.`); return i; };
 
+// Expand RGB once, straight into the owned buffer for contiguous edits.
+function expandRGB(colours, count, out = new Float32Array(count * 4), at = 0) {
+  for (let i = 0; i < count * 3; i += 3, at += 4) {
+    out[at] = colours[i]; out[at + 1] = colours[i + 1]; out[at + 2] = colours[i + 2]; out[at + 3] = 1;
+  }
+  return out;
+}
+
 // What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
 function checkMesh(p, d) {
   if (!d || typeof d !== 'object') throw unsure('Say what to change: positions, normals, colours, uvs or indices.'); const now = p.from ? p.given : p.pos.length / 3, r = d.range; let start = 0, count, n = now;
@@ -2102,11 +2110,11 @@ const EDIT = {
   },
   reshape(p, d, { start, count, n, idx, bones }) {
     p.rev = (p.rev || 0) + 1; if (bones) Object.assign(p, bones);
-    const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals, four = c => { const w = c.length / count; if (w === 4) return c; const o = new Float32Array(count * 4).fill(1); for (let i = 0; i < count; i++) for (let k = 0; k < 3; k++) o[i * 4 + k] = c[i * 3 + k]; return o; };
+    const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals;
     if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
     if (idx) { // another set of triangles: made afresh, as when it was opened
       const same = n === (p.from ? p.given : p.pos.length / 3), was = (a, w) => { if (!a || !same) return null; if (!p.from) return a; const o = new Float32Array(n * w); for (let i = 0; i < p.from.length; i++) for (let k = 0; k < w; k++) o[p.from[i] * w + k] = a[i * w + k]; return o; };
-      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: was(p.uv1, 2), col: d.colours ? Float32Array.from(four(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), from: null, near: null, tree: null };
+      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: was(p.uv1, 2), col: d.colours ? (d.colours.length === count * 3 ? expandRGB(d.colours, count) : Float32Array.from(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), from: null, near: null, tree: null };
       if (!q.nrm) q = p.joints || p.targets.length ? { ...q, nrm: normalsFor(q.pos, q.idx) } : { ...facet(q), from: q.idx, given: n }; if (wants(q)) q.tan = tangentsFor(q); let nv = 0, ni = 0; for (const it of flat.items) { if (it.batch) continue; const x = it.prim === p ? q : it.prim; nv += x.pos.length / 3; ni += x.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'That would make the model too big: the limit is ten million triangles.');
       const fits = q.pos.length === p.pos.length && q.idx.length === p.idx.length; Object.assign(p, q); if (p.faced) outward(p); if (fits) for (const it of mine) { flat.u.fill(0, it.v * STRIDE, (it.v + it.n) * STRIDE); flat.join(it); flat.dress(it); } else flat.relay(p); flat.again(mine); for (const it of mine) it.tree = null;
       if (this.onCard) if (fits) for (const it of mine) { this.sendCorners(it.v, it.v + it.n); this.sendOrder(it.i, it.count); } else this.sendAll(); this.altered('now'); return;
@@ -2114,7 +2122,12 @@ const EDIT = {
     // the same triangles: only the numbers change
     const N = p.pos.length / 3, F = p.from; let moved = null; if (!whole) { moved = []; if (F) { for (let i = 0; i < N; i++) if (F[i] >= start && F[i] < start + count) moved.push(i); } else for (let i = start; i < start + count; i++) moved.push(i); }
     if (d.positions && !d.normals && !p.near) p.near = meeting(p); const put = (a, s, w) => { if (!F) { a.set(s, start * w); return; } const go = i => { const j = (F[i] - start) * w; for (let k = 0; k < w; k++) a[i * w + k] = s[j + k]; }; if (moved) moved.forEach(go); else for (let i = 0; i < N; i++) go(i); };
-    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.colours) put(p.col ||= new Float32Array(N * 4).fill(1), four(d.colours), 4);
+    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.colours) {
+      const rgb = d.colours.length === count * 3;
+      p.col ||= new Float32Array(N * 4).fill(1);
+      if (rgb && !F && d.colours.buffer !== p.col.buffer) expandRGB(d.colours, count, p.col, start * 4);
+      else put(p.col, rgb ? expandRGB(d.colours, count) : d.colours, 4);
+    }
     if (d.normals) { put(p.nrm, d.normals, 3); if (p.near) if (p.from) p.near.fresh = false; else p.near = null; } else if (d.positions) moved = shadeAgain(p, moved && moved.length * 2 < N ? moved : null);
     if (whole && (p.tan || wants(p)) && p.uv && (d.positions || d.normals || d.uvs)) p.tan = tangentsFor(p); if (moved && !moved.length) return; // a corner no triangle uses
     let lo = 0, hi = N; if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.positions ? 'soon' : null);

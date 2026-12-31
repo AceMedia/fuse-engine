@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I reduced the memory needed to change vertex colours by writing RGB values straight into the mesh where possible.
+
 * I stopped checking the same mesh twice during an immediate edit. Queued edits are checked again when they run.
 
 * I fixed paint repeating across a textured surface when the colour uses a second set of texture coordinates.

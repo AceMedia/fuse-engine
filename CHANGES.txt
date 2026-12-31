@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I fixed paint repeating across a textured surface when the colour uses a second set of texture coordinates.
+
 * I added gravity on round worlds. A character can walk underneath a planet and jump to another one, with the camera turning to follow.
 
 * I made small selection outlines cheaper to draw by keeping their layer close to the selected objects, at the same pixel size.

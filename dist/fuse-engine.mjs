@@ -906,7 +906,15 @@ Mat getMat(int id,vec2 uv0,vec2 uv1,vec4 col,vec3 N,vec3 T,float ts,int ob){
 #endif
  }
  m.base=a*col; m.emit=b.rgb; m.metal=b.a; m.rough=c.x; m.occ=1.; m.cut=c.w; m.mode=int(d.x); m.trans=d.z; m.ior=d.w; m.coat=e.x; m.coatR=max(e.y,.02); m.spec=e.z; m.unlit=e.w>.5; m.atten=f.rgb; m.dens=f.a; m.specC=g.rgb; m.thin=g.a>.5; m.ns=N;
- if(PICS&&t0.x>=0.){ vec4 q=TEX(uTexC,t0,uv,uTexN.x); if(fb>0.)q=mix(q,TEX(uTexC,t0,uf,uTexN.x),fb); m.base*=q; }
+ if(PICS&&t0.x>=0.){ // A negative column count marks a second layout for the base colour only.
+#ifdef GRADS
+ vec2 oldX=gx,oldY=gy; if(t0.z<0.){ gx=hx; gy=hy; }
+#endif
+ vec4 q=TEX(uTexC,t0,(t0.z<0.?uvMove(id,ob,uv1):uv),uTexN.x);
+#ifdef GRADS
+ gx=oldX; gy=oldY;
+#endif
+ if(fb>0.)q=mix(q,TEX(uTexC,t0,uf,uTexN.x),fb); m.base*=q; }
  if(PICS&&t1.x>=0.){ vec4 r=TEX(uTexD,t1,uv,uTexN.y); m.rough*=r.g; m.metal*=r.b; }
  if(PICS&&t3.x>=0.){ vec3 q=TEX(uTexC,t3,uv,uTexN.x).rgb; if(fb>0.)q=mix(q,TEX(uTexC,t3,uf,uTexN.x).rgb,fb); m.emit*=q; }
  float ow=mt(id,13).w; if(BUMP&&t2.x>=0.&&(ow>0.||dot(T,T)>.1)){ vec3 n=TEX(uTexD,t2,uv,uTexN.y).xyz*2.-1.; if(ow>0.){ int i=int(ow)-1+ob*3; m.ns=normalize(mt(0,i).xyz*n.x+mt(0,i+1).xyz*n.y+mt(0,i+2).xyz*n.z); if(dot(m.ns,N)<0.)m.ns=-m.ns; } else { n.xy*=c.y; vec3 t=normalize(T-N*dot(T,N)+1e-6); m.ns=normalize(t*n.x+cross(N,t)*ts*n.y+N*max(n.z,.05)); } }
@@ -957,7 +965,7 @@ float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*ve
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
 void main(){
  vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
- if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>1.5?.35+.5*fract(vec3(.618,.755,.569)*float(vO*7+3)):uSolidC.a>.5?mt(vM,0).rgb*vCol.rgb*(mt(vM,7).x>=0.?textureLod(uTexC,vec3(uvFix(mt(vM,7),uvAt(vM,vO,vUv.xy,uTexN.x),uTexN.x),mt(vM,7).x),mt(vM,7).y>15.?0.:log2(uTexN.x)-5.).rgb:vec3(1.)):uSolidC.rgb; c=min(c,vec3(.9)); // three fixed lamps that follow the camera
+ if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>1.5?.35+.5*fract(vec3(.618,.755,.569)*float(vO*7+3)):uSolidC.a>.5?mt(vM,0).rgb*vCol.rgb*(mt(vM,7).x>=0.?textureLod(uTexC,vec3(uvFix(mt(vM,7),uvAt(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy,uTexN.x),uTexN.x),mt(vM,7).x),mt(vM,7).y>15.?0.:log2(uTexN.x)-5.).rgb:vec3(1.)):uSolidC.rgb; c=min(c,vec3(.9)); // three fixed lamps that follow the camera
   float k=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 h=normalize(normalize(vec3(-.45,.75,.6))+vec3(0,0,1)); float s=pow(max(dot(n,h),0.),uSolid==3?60.:26.);
   vec3 L=vec3(1.,.97,.93)*k*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); if(uSolid==3)c=mix(c,vec3(.8),.5)*.6;
   o=vec4(c*L+s*(uSolid==3?.9:uSolid==2?.03:.16),1.)*fade; return; }
@@ -973,7 +981,7 @@ void main(){
  float al1=m.mode==2?m.base.a:1.; vec3 c=df*al1+sp+m.emit*al1; if(m.trans>0.){ float g=m.trans*(1.-m.metal); vec3 rd=m.thin?-V:refract(-V,N,1./m.ior); vec2 uv=gl_FragCoord.xy/uRes+(m.thin?vec2(0.):(mat3(uV)*(rd+V)).xy*vec2(uRes.y/uRes.x,1.)*.32); vec4 bh=textureLod(uBehind,clamp(uv,.001,.999),log2(uRes.y*.12)*m.rough); vec3 tint=m.base.rgb*(m.dens>0.?pow(max(m.atten,vec3(1e-3)),vec3(min(4.,uFloor.w*.3*m.dens))):vec3(1.)); c+=(bh.rgb+(1.-bh.a)*envSpec(rd,m.rough))*tint*g*(1.-fres(f0d,nv)); }
  if(only){ sun+=lum(max(shIrr(envTurn(N))*uEnvK,vec3(0.))); o=vec4(0.,0.,0.,(1.-sun.x/max(sun.y,1e-6))*fade); return; }
  c=c*(1.-cf)+cs; o=vec4(c,clamp(al1+(m.mode==2?lum(Fe):0.)*(1.-al1),0.,1.))*fade; }`;
-const CUT = `vec2 uv=uvMove(vM,vO,vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); if(t.z>0.){ vec2 s=vec2(t.z,mt(vM,8).z); gx/=s; gy/=s; uv=cell(uv,s,floor(mt(vM,9).z),uTexN.x); } float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
+const CUT = `vec2 uv=uvMove(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); if(t.z>0.){ vec2 s=vec2(t.z,mt(vM,8).z); gx/=s; gy/=s; uv=cell(uv,s,floor(mt(vM,9).z),uTexN.x); } float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
 // facing and distance, for soft corners, outlines and the grid
 const GEO_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; uniform mat4 uV; void main(){ vec3 V,Ng,N=facing(V,Ng); int mode=int(mt(vM,3).x); if(mode==4||mode==3&&floorFade(vP)<.5)discard; if(mode==1){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(mat3(uV)*N,-(uV*vec4(vP,1.)).z*(mode==3?-1.:1.)); }`;
 const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
@@ -1569,7 +1577,7 @@ class Engine {
   }
   // one material as the card reads it: sixteen fours of numbers
   rowOf(x, i) {
-    const { m } = this; const f = x.frames, n = f ? f.count || f.columns * (f.rows || 1) : 0, at = f ? ((f.frame || 0) % n + n) % n : 0, tx = (k, own) => { const t = x.tex[k], s = f && own != null ? own : +(k === 'occlusion' && !!t && !!t.uv), l = t ? this.layers.get(t) ?? -1 : -1; const d = this.dots.get((k === 'colour' || k === 'emission' ? 'colours' : 'data') + l); return x.atlas && d ? [l, 16, s, d[0] - 1 + (d[1] - 1) * 4096] : [l, t ? t.wrapS + 4 * t.wrapT : 0, s, 0]; }, any = Object.values(x.tex).find(t => t) || { offset: [0, 0], scale: [1, 1], rotation: 0 }, cx = x.tex.colour || any, c = Math.cos(cx.rotation), s = Math.sin(cx.rotation), own = m.worn.has(i); return [...x.colour.slice(0, 4), ...x.emission, x.metallic, x.roughness, x.normalScale, x.occlusion, x.alphaCutoff, x.volume ? 4 : x.floor ? 3 : x.alphaMode === 'MASK' ? 1 : x.alphaMode === 'BLEND' ? 2 : 0, x.doubleSided ? 1 : 0, x.transmission, x.ior || 1.5, x.clearcoat, x.clearcoatRoughness, x.specular, x.unlit ? 1 : 0, ...x.attenuation, x.attenuationDistance > 0 && isFinite(x.attenuationDistance) ? 1 / x.attenuationDistance : 0, ...x.specularColour, x.thin ? 1 : 0, ...tx('colour', f && f.columns), ...tx('rough', f && (f.rows || 1)), ...tx('normal', f && f.blend ? at : Math.floor(at)), ...tx('emission', n), ...tx('occlusion'), ...cx.scale, ...cx.offset, own ? 2 : c, s, x.subsurface || 0, x.objectNormals ? m.turnAt * 1024 + 1 : 0, x.slot || 0, own ? m.moveAt : 0, own ? c : 0, own ? s : 0, ...x.sheen, Math.max(.1, x.sheenRoughness)];
+    const { m } = this; const f = x.frames, n = f ? f.count || f.columns * (f.rows || 1) : 0, at = f ? ((f.frame || 0) % n + n) % n : 0, tx = (k, own) => { const t = x.tex[k], s = f && own != null ? own : k === 'colour' && t && t.uv === 1 ? -1 : +(k === 'occlusion' && !!t && !!t.uv), l = t ? this.layers.get(t) ?? -1 : -1; const d = this.dots.get((k === 'colour' || k === 'emission' ? 'colours' : 'data') + l); return x.atlas && d ? [l, 16, s, d[0] - 1 + (d[1] - 1) * 4096] : [l, t ? t.wrapS + 4 * t.wrapT : 0, s, 0]; }, any = Object.values(x.tex).find(t => t) || { offset: [0, 0], scale: [1, 1], rotation: 0 }, cx = x.tex.colour || any, c = Math.cos(cx.rotation), s = Math.sin(cx.rotation), own = m.worn.has(i); return [...x.colour.slice(0, 4), ...x.emission, x.metallic, x.roughness, x.normalScale, x.occlusion, x.alphaCutoff, x.volume ? 4 : x.floor ? 3 : x.alphaMode === 'MASK' ? 1 : x.alphaMode === 'BLEND' ? 2 : 0, x.doubleSided ? 1 : 0, x.transmission, x.ior || 1.5, x.clearcoat, x.clearcoatRoughness, x.specular, x.unlit ? 1 : 0, ...x.attenuation, x.attenuationDistance > 0 && isFinite(x.attenuationDistance) ? 1 / x.attenuationDistance : 0, ...x.specularColour, x.thin ? 1 : 0, ...tx('colour', f && f.columns), ...tx('rough', f && (f.rows || 1)), ...tx('normal', f && f.blend ? at : Math.floor(at)), ...tx('emission', n), ...tx('occlusion'), ...cx.scale, ...cx.offset, own ? 2 : c, s, x.subsurface || 0, x.objectNormals ? m.turnAt * 1024 + 1 : 0, x.slot || 0, own ? m.moveAt : 0, own ? c : 0, own ? s : 0, ...x.sheen, Math.max(.1, x.sheenRoughness)];
   }
   // which way each object is turned, for materials whose normal pictures are in object space
   turns() { const { flat } = this; if (!flat.materials.some(x => x.objectNormals)) return new Float32Array(0); const O = new Float32Array(Math.ceil(flat.parts.length * 3 / 1024) * 4096); for (const it of flat.items) { if (it.batch) continue; const c = it.turn, o = flat.u[it.v * STRIDE + 11] * 12; for (let k = 0; k < 9; k++) O[o + (k / 3 | 0) * 4 + k % 3] = c[k]; } return O; }

@@ -12,6 +12,14 @@ const grid = (n, h = () => 0) => { const P = new Float32Array((n + 1) ** 2 * 3),
 const place = (e, i) => Array.from(e.flat.f.subarray(i * STRIDE, i * STRIDE + 3));
 // two engines hold the same model if every word of every corner agrees
 const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.length === b.flat.u.length && a.flat.idx.every((v, i) => v === b.flat.idx[i]) && a.flat.f.every((v, i) => { const w = i % STRIDE; if (w === 3 || w === 6) { const p = a.flat.u[i], q = b.flat.u[i]; return [0, 16].every(k => { const d = Math.abs((p >>> k & 65535) - (q >>> k & 65535)); return Math.min(d, 65536 - d) <= 4; }); } return a.flat.u[i] === b.flat.u[i] || Math.abs(v - b.flat.f[i]) < 1e-6; });
+{
+  const e=await open({meshes:[cube()]});
+  e.layers=new Map(); e.dots=new Map(); e.m.worn=new Set();
+  const tex={offset:[0,0],scale:[1,1],rotation:0,wrapS:0,wrapT:0};
+  const row=(uv,frames)=>e.rowOf({...e.flat.materials[0],frames,tex:{colour:{...tex,uv},occlusion:{...tex,uv:1}}},0);
+  ok('paint can use a second layout independently of occlusion',row(1)[30]===-1&&row(1)[46]===1&&row(0)[30]===0);
+  ok('frame columns still take precedence on animated sheets',row(0,{columns:4,rows:3})[30]===4);
+}
 { // ---- finding a triangle
   const n = 4000, P = new Float32Array(n * 9), I = new Uint32Array(n * 3).map((_, i) => i), shake = () => { for (let i = 0; i < n; i++) { const m = [R(), R(), R()]; for (let k = 0; k < 9; k++) P[i * 9 + k] = m[k % 3] + (R() - .5) * .08; } }, slow = (o, d) => { let b = null; for (let t = 0; t < n; t++) { const p = k => Array.from(P.subarray(t * 9 + k * 3, t * 9 + k * 3 + 3)), a = p(0), e = V.sub(p(1), a), f = V.sub(p(2), a), h = V.cross(d, f), g = V.dot(e, h); if (!g) continue; const q = V.sub(o, a), u = V.dot(q, h) / g, r = V.cross(q, e), v = V.dot(d, r) / g, x = V.dot(f, r) / g; if (u >= 0 && v >= 0 && u + v <= 1 && x > 0 && (!b || x < b.t)) b = { t: x, triangle: t }; } return b; }, check = T => { let wrong = 0, met = 0; for (let i = 0; i < 300; i++) { const o = [R() * 3 - 1, R() * 3 - 1, -2], d = i % 3 ? V.norm(V.sub([R(), R(), R()], o)) : [0, 0, 1], a = slow(o, d), b = nearest(T, P, 3, I, o, d, 0, 1e30); if (a) met++; if (!a !== !b || a && (a.triangle !== b.triangle || Math.abs(a.t - b.t) > 1e-9)) wrong++; } return [!wrong && met > 50, `${met} of 300 rays met something`]; };
   shake(); const T = buildTree(P, 3, I, 32); ok('a ray finds the same triangle as trying them all', ...check(T)); shake(); refit(T, P, 3, I); ok('and still does when every corner has moved and the tree was only kept in step', ...check(T));

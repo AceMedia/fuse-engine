@@ -58,6 +58,11 @@ Mat getMat(int id,vec2 uv0,vec2 uv1,vec4 col,vec3 N,vec3 T,float ts,int ob){
 #ifdef GRADS
  if(t4.x>=0.){ gx=t4.z>.5?hx:gx; gy=t4.z>.5?hy:gy; m.occ=mix(1.,TEX(uTexD,t4,(t4.z>.5?uv1:uv),uTexN.y).r,c.z); }
 #endif
+ if(PICS&&m.unlit){ vec4 l=mt(id,15); if(l.x>.5){ // light that was worked out beforehand, on the second layout
+#ifdef GRADS
+ gx=hx; gy=hy;
+#endif
+ m.base.rgb*=TEX(uTexC,vec4(l.x-1.,l.z,0.,0.),uv1,uTexN.x).rgb*l.y; } }
  m.rough=clamp(m.rough,.03,1.); m.metal=clamp(m.metal,0.,1.); if(m.mode==0)m.base.a=1.; return m; }
 float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
@@ -98,7 +103,7 @@ out vec4 o;
 uniform sampler2DArray uSpec; uniform sampler2D uLights,uBehind; uniform sampler2DArrayShadow uShadow; uniform mat4 uSM[4]; uniform vec4 uSlot[4]; uniform int uLightN,uSolid; uniform vec3 uSH[9]; uniform vec2 uRes; uniform mat4 uV; uniform vec4 uSolidC; uniform float uSpecN; uniform bool uStand;
 vec3 shIrr(vec3 n){ return max(vec3(0.),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+uSH[4]*(n.x*n.y)+uSH[5]*(n.y*n.z)+uSH[6]*(3.*n.z*n.z-1.)+uSH[7]*(n.x*n.z)+uSH[8]*(n.x*n.x-n.y*n.y)); }
 vec3 envSpec(vec3 d,float r){ vec2 u=envUv(envTurn(d)); float l=sqrt(r)*(uSpecN-1.),f=floor(l); return mix(textureLod(uSpec,vec3(u,f),0.).rgb,textureLod(uSpec,vec3(u,min(f+1.,uSpecN-1.)),0.).rgb,l-f)*uEnvK; }
-float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*vec4(p+n*b*(1.5+2.*(1.-nl)),1.); vec3 c=q.xyz/q.w*.5+.5; if(any(lessThan(c,vec3(0.)))||any(greaterThan(c,vec3(1.))))return 1.; float a=noise1(gl_FragCoord.xy)*6.2832,sum=0.; for(int i=0;i<12;i++){ float r=sqrt((float(i)+.5)/12.),t=a+float(i)*2.39996; sum+=texture(uShadow,vec4(c.xy+vec2(cos(t),sin(t))*r*uSlot[s].y,float(s),c.z)); } return sum/12.; }
+float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*vec4(p+n*b*(1.5+2.*(1.-nl)),1.); vec3 c=q.xyz/q.w*.5+.5; if(any(lessThan(c,vec3(0.)))||any(greaterThan(c,vec3(1.))))return 1.; float k=uSlot[s].w>0.?smoothstep(0.,.08,min(min(min(c.x,1.-c.x),min(c.y,1.-c.y)),1.-c.z)):1.; float a=noise1(gl_FragCoord.xy)*6.2832,sum=0.; for(int i=0;i<12;i++){ float r=sqrt((float(i)+.5)/12.),t=a+float(i)*2.39996; sum+=texture(uShadow,vec4(c.xy+vec2(cos(t),sin(t))*r*uSlot[s].y,float(s),c.z)); } return mix(1.,sum/12.,k); } // the fade goes before the loop: after it, a Raspberry Pi drew speckles in cel
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
 void main(){
  vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
@@ -106,7 +111,8 @@ void main(){
   float k=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 h=normalize(normalize(vec3(-.45,.75,.6))+vec3(0,0,1)); float s=pow(max(dot(n,h),0.),uSolid==3?60.:26.);
   vec3 L=vec3(1.,.97,.93)*k*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); if(uSolid==3)c=mix(c,vec3(.8),.5)*.6;
   o=vec4(c*L+s*(uSolid==3?.9:uSolid==2?.03:.16),1.)*fade; return; }
- if(m.unlit){ o=vec4(m.base.rgb,1.)*(m.mode==2?m.base.a:1.); return; }
+ if(m.unlit){ float k=mt(vM,15).w,sh=1.; if(k>0.)for(int s=0;s<4;s++){ int i=int(uSlot[s].x); if(i<0)continue; vec3 L=lt(i,0).x<.5?lt(i,1).xyz:normalize(lt(i,1).xyz-vP); float nl=dot(Ng,L); if(nl>0.)sh=min(sh,mix(1.,shadow(s,vP,Ng,nl),smoothstep(0.,.25,nl))); } // baked surfaces are darkened by what stands on them
+  o=vec4(m.base.rgb*(1.-k*(1.-sh)),1.)*(m.mode==2?m.base.a:1.); return; }
  vec3 f0d=min(pow((m.ior-1.)/(m.ior+1.),2.)*m.specC*m.spec,vec3(1.)),f0=mix(f0d,m.base.rgb,m.metal),dif=m.base.rgb*(1.-m.metal)*(1.-m.trans); vec3 dn=max(abs(dFdx(N)),abs(dFdy(N))); float rough=clamp(m.rough+.25*max(dn.x,max(dn.y,dn.z)),.045,1.),al=rough*rough; // tight creases sparkle less
  N=m.ns; float nv=clamp(abs(dot(N,V)),1e-3,1.); vec2 ab=envBrdf(nv,rough); vec3 Fe=f0*ab.x+ab.y*clamp(50.*f0.g,0.,1.),ms=1.+f0*(1./(ab.x+ab.y)-1.); vec3 R=reflect(-V,N),kd=dif*(1.-Fe);
  float horizon=clamp(1.+dot(R,Ng),0.,1.); vec3 df=kd*shIrr(envTurn(N))*uEnvK*m.occ,sp=Fe*ms*envSpec(R,rough)*horizon*mix(1.,m.occ,.7); float cf=0.; vec3 cs=vec3(0.); if(m.coat>0.){ cf=m.coat*(.04+.96*pow(1.-nv,5.)); cs=envSpec(R,m.coatR)*cf; }
@@ -121,7 +127,7 @@ void main(){
 const CUT = `vec2 uv=uvMove(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); if(t.z>0.){ vec2 s=vec2(t.z,mt(vM,8).z); gx/=s; gy/=s; uv=cell(uv,s,floor(mt(vM,9).z),uTexN.x); } float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
 // facing and distance, for soft corners, outlines and the grid
 const GEO_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; uniform mat4 uV; void main(){ vec3 V,Ng,N=facing(V,Ng); int mode=int(mt(vM,3).x); if(mode==4||mode==3&&floorFade(vP)<.5)discard; if(mode==1){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(mat3(uV)*N,-(uV*vec4(vP,1.)).z*(mode==3?-1.:1.)); }`;
-const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
+const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5||mt(vM,4).w>.5&&mt(vM,15).w>0.)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
 const LINE_FS = HEAD + `out vec4 o; uniform vec4 uCol; void main(){ o=uCol; }`;
 
 const VIEW = `
@@ -130,6 +136,7 @@ vec3 toS(vec3 c){ c=clamp(c,0.,1.); return mix(12.92*c,1.055*pow(max(c,vec3(1e-6
 vec3 look(vec3 c){ if(uView==4)return c; c=max(c,vec3(0.))*uExp; if(uView==3)return clamp(c,0.,1.);
  if(uView==0){ float p=max(c.r,max(c.g,c.b)); if(p>.76){ float n=1.-.0576/(p-.52); c*=n/p; c=mix(c,vec3(n),1.-1./(.15*(p-n)+1.)); } } // bright colours keep their hue, after the Khronos PBR Neutral curve (Apache 2.0)
  if(uView==5){ c=mat3(.88,.055,.05, .085,.89,.10, .035,.055,.85)*max(c,1e-6); vec3 y=1./(1.+exp(-.7316*log2(c/.18)+.02)); y=mix(y,y*y*(3.-2.*y),.42); return clamp(mat3(1.13,-.055,-.05, -.095,1.115,-.10, -.035,-.06,1.15)*y,0.,1.); } // our own film curve, from the doughnut picture
+ if(uView==6){ c=mat3(.59719,.07600,.02840, .35458,.90834,.13383, .04823,.01566,.83777)*(c/.6); c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.4329510)+.238081); return toS(clamp(mat3(1.60475,-.10208,-.00327, -.53108,1.10813,-.07276, -.07367,-.00605,1.07602)*c,0.,1.)); } // Stephen Hill's fit of the ACES film curve
  if(uView==1){ c*=.72; c=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.); } // Narkowicz's public-domain filmic fit
  return toS(c); }
 `;
@@ -143,7 +150,7 @@ void main(){
  vec4 c=texture(uC,vUv),g=texture(uG,vUv); bool base=g.w<0.; g.w=abs(g.w); ivec2 px=ivec2(gl_FragCoord.xy); vec2 e=1./uRes; vec3 q=vec3(uLens.zw+(vUv*2.-1.)*uLens.xy,-1.); vec3 ro=uCam[3].xyz,rd=normalize(mat3(uCam)*q); if(uFlat>.5){ ro+=mat3(uCam)*vec3(q.xy,0.); rd=-uCam[2].xyz; }
  if(g.w>0.&&uFx.x>0.){ vec3 P=at(vUv,g.w),N=normalize(g.xyz); float R=uRad*uFx.y,occ=0.,a=hash(gl_FragCoord.xy)*6.2832,pr=min((uFlat>.5?R/uLens.y:R/(g.w*uLens.y))*.5,.2); for(int i=0;i<14;i++){ float r=(float(i)+.6)/14.,t=a+float(i)*2.39996; vec2 uv=vUv+vec2(cos(t)*uRes.y/uRes.x,sin(t))*r*pr; float d=abs(texture(uG,uv).w); if(d<=0.)continue; vec3 v=at(uv,d)-P; float l=length(v)+1e-6; occ+=max(0.,dot(v/l,N)-.08)*(1.-smoothstep(R*.4,R*1.2,l)); } float dim=1.-uFx.x*min(1.,occ/14.*2.2); if(base&&uGrid[7].w>0.)c.a=1.-(1.-c.a)*dim; c.rgb*=dim; }
  if(uFx.z>0.&&g.w>0.&&!base){ vec4 l=texture(uG,vUv-vec2(e.x,0)),r=texture(uG,vUv+vec2(e.x,0)),d=texture(uG,vUv-vec2(0,e.y)),u=texture(uG,vUv+vec2(0,e.y)); float k=(r.x-l.x)+(u.y-d.y),far=max(max(abs(l.w-g.w),abs(r.w-g.w)),max(abs(d.w-g.w),abs(u.w-g.w))); if(far<uRad*.02)c.rgb*=1.+clamp(k,-.5,.5)*uFx.z*(k<0.?.9:.5); }
- float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012)ed=1.; else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
+ float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012){ if(g.w<=0.||dot(at(vUv+j,sw)-at(vUv,w),normalize(g.xyz))>uRad*.02+w*.006)ed=1.; } else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
  float had=c.a; vec4 bg=vec4(0.); if(uDrop[0].w>0.); else if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; } else if(uGrid[7].z>0.&&had<1.)r+=grain(gl_FragCoord.xy)/255.*(1.-had);
  if(uGrid[0].w>0.){ float z; vec4 l=gridAt(vUv,uLens,uRes,uFlat,uCam,z); if(uView==4)l.rgb=pow(l.rgb,vec3(2.2)); if(!(g.w>0.&&z>0.&&z<=g.w*(base?1.02:1.)))l.a*=1.-had; float k=l.a+c.a*(1.-l.a); r=mix(r*c.a,l.rgb,l.a)/max(k,1e-5); c.a=k; }

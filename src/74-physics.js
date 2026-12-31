@@ -313,7 +313,7 @@ function boxMesh(A, mesh, margin, out) {
   });
 }
 
-/** Keeps at most four contacts for each direction: the deepest, then the ones that spread the load widest. */
+/** Keeps four contacts for each direction: the deepest, then the ones that spread the load widest. Up to four more that have gone in stay too, or it rocks from one to the next and never rests. */
 function thin(list) {
   if (list.length <= 4) return list;
   const groups = [];
@@ -325,14 +325,23 @@ function thin(list) {
     const far = (a, b) => (a.p[0] - b.p[0]) ** 2 + (a.p[1] - b.p[1]) ** 2 + (a.p[2] - b.p[2]) ** 2;
     const a = take((c) => -c.s), b = take((c) => far(c, a)), area = (c) => dot(cross(sub(b.p, a.p), sub(c.p, a.p)), a.n);
     const c = take((x) => Math.abs(area(x))), sign = Math.sign(area(c)) || 1, e = take((x) => -sign * area(x));
-    out.push(a, b, c, e);
+    out.push(a, b, c, e, ...g.filter((x) => x.s < 0).slice(0, 4));
   }
   return out;
 }
 
-const KINDS = ['static', 'dynamic', 'kinematic', 'character'], RANK = { sphere: 0, capsule: 0, box: 1, mesh: 2 };
+const KINDS = ['static', 'dynamic', 'kinematic', 'character'], RANK = { sphere: 0, capsule: 0, box: 1, mesh: 2, parts: 3 };
+/** The single shapes a body is made of, each as a body of its own. */
+const piecesOf = (b) => b.shape.type !== 'parts' ? [b] : b.shape.list.map(({ shape, p }) => ({ shape, p: V.add(b.p, turn(b.R, p)), R: b.R }));
+/** Does a shape start inside any one part of a body? Then a ray or a slide ignores all of it, as it does a single shape. */
+const within = (b, A) => piecesOf(b).some((x) => collide(A, x, 0).some((k) => k.s < -2 * SKIN));
 /** Contacts between two bodies that are within `margin` of each other. */
 function collide(A, B, margin) {
+  if (A.shape.type === 'parts' || B.shape.type === 'parts') {
+    const near = [], a = piecesOf(A), b = piecesOf(B), boxes = b.map((y) => boundsOfBody(y, margin));
+    for (const x of a) { const p = boundsOfBody(x); b.forEach((y, i) => { const q = boxes[i]; if (p[0] <= q[3] && p[3] >= q[0] && p[1] <= q[4] && p[4] >= q[1] && p[2] <= q[5] && p[5] >= q[2]) near.push(...collide(x, y, margin)); }); }
+    return thin(near);
+  }
   const a = RANK[A.shape.type], b = RANK[B.shape.type];
   if (a > b) return collide(B, A, margin).map((c) => ({ p: c.p, n: neg(c.n), s: c.s }));
   const out = [];
@@ -350,6 +359,7 @@ function collide(A, B, margin) {
 /** World box around a body, grown by `margin`. */
 function boundsOfBody(b, margin = 0) {
   const { shape: s, R, p } = b;
+  if (s.type === 'parts') { const all = piecesOf(b).map((x) => boundsOfBody(x, margin)); return all[0].map((_, k) => (k < 3 ? Math.min : Math.max)(...all.map((x) => x[k]))); }
   if (s.type === 'mesh') {
     const { lo, hi } = s.data, c = turn(R, [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]), h = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2];
     const e = [0, 3, 6].map((i) => Math.abs(R[i]) * h[0] + Math.abs(R[i + 1]) * h[1] + Math.abs(R[i + 2]) * h[2] + margin);
@@ -368,6 +378,7 @@ function boundsOfBody(b, margin = 0) {
 
 /** Where a ray (unit direction) first meets a body from outside: { t, n } or null. */
 function rayBody(b, from, dir, max) {
+  if (b.shape.type === 'parts') return within(b, { shape: { type: 'sphere', r: 0 }, p: from, R: b.R }) ? null : piecesOf(b).map((x) => rayBody(x, from, dir, max)).reduce((x, y) => (!x || (y && y.t < x.t) ? y : x), null);
   const o = unturn(b.R, sub(from, b.p)), d = unturn(b.R, dir), s = b.shape;
   let t = Infinity, n = null;
   if (s.type === 'box') {
@@ -481,6 +492,7 @@ function castMiddle(A, B, d, max) {
   return last;
 }
 function castBody(A, B, d, max) {
+  if (B.shape.type === 'parts') return within(B, A) ? null : piecesOf(B).map((x) => castBody(A, x, d, max)).reduce((x, y) => (!x || (y && y.t < x.t) ? y : x), null);
   if (B.shape.type !== 'mesh') return castMiddle(middleOf(A), middleOf(B), d, max);
   const S = B.R, m = B.shape.data, D = unturn(S, d), local = { shape: A.shape, p: unturn(S, sub(A.p, B.p)), R: [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => S[i] * A.R[j] + S[3 + i] * A.R[3 + j] + S[6 + i] * A.R[6 + j])) };
   const a = middleOf(local), x = boundsOfBody(local), size = [x[3] - local.p[0], x[4] - local.p[1], x[5] - local.p[2]]; let best = null;
@@ -557,7 +569,7 @@ const reachAlong = (b, n) => { const s = b.shape; return s.type === 'box' ? spre
 function passes(world, a, b) {
   if (!a.oneWay === !b.oneWay) return false;
   const [p, o] = a.oneWay ? [a, b] : [b, a], n = turn(p.R, p.oneWay);
-  if (o.shape.type === 'mesh') return false;
+  if (RANK[o.shape.type] > 1) return false;
   if (o.through > world.time) return true;
   const gap = dot(n, sub(o.p, p.p)) - reachAlong(p, n) - reachAlong(o, n);
   return gap < -0.05 || (gap < -1e-3 && dot(n, sub(o.v, p.v)) > 0.5);
@@ -568,7 +580,8 @@ const bodyOf = (world, id) => lookup(world).byId.get(id) || null;
 function massOf(shape, mass) {
   const m = Math.max(mass, 1e-6);
   let i;
-  if (shape.type === 'box') { const [x, y, z] = shape.h; i = [(y * y + z * z) * m / 3, (x * x + z * z) * m / 3, (x * x + y * y) * m / 3]; }
+  if (shape.type === 'parts') i = shape.spread.map((x) => x * m);
+  else if (shape.type === 'box') { const [x, y, z] = shape.h; i = [(y * y + z * z) * m / 3, (x * x + z * z) * m / 3, (x * x + y * y) * m / 3]; }
   else {
     const r = shape.r, L = 2 * (shape.h || 0), tube = L * r * r, balls = 4 / 3 * r ** 3, mt = m * tube / (tube + balls), mb = m - mt;
     const side = mt * (r * r / 4 + L * L / 12) + mb * (0.4 * r * r + L * L / 4 + 0.375 * L * r);
@@ -580,15 +593,19 @@ function massOf(shape, mass) {
 /**
  * Adds a body and returns it. kind: static | dynamic | kinematic | character. `offset` is from the thing's own middle to
  * the shape's, before turning. `hold` is the turn a character is drawn with, as its capsule always stands up straight.
+ * `near` is how far off (in metres) it starts to meet things. Left out, that grows with its speed, so nothing fast is missed. Give a small
+ * number for a kinematic body the game steps about by itself (up a step in one go), which must not ram what it only stepped past.
  */
-function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null }) {
+function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null, damping = null, near = null }) {
   if (bodyOf(world, id)) throw unsure(`There is already a body for ${id}`);
   if (!KINDS.includes(kind)) throw unsure(`A body is ${KINDS.join(', ')}, not ${kind}.`);
-  if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule or mesh.');
+  if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule, mesh or parts.');
   if (kind === 'dynamic' && shape.type === 'mesh') throw unsure('A mesh collider cannot fall. Use a box, sphere or capsule.');
   if (kind === 'character' && shape.type !== 'capsule') throw unsure('A character needs a capsule.');
-  if (oneWay && shape.type === 'mesh') throw unsure('A one-way platform cannot be a mesh. Use a box, sphere or capsule.');
+  if (oneWay && RANK[shape.type] > 1) throw unsure('A one-way platform cannot be a mesh or parts. Use a box, sphere or capsule.');
   if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
+  if (near != null && !(Number.isFinite(near) && near >= 0)) throw unsure('near is a number of metres, 0 or more: how far off a body starts to meet things.');
+  if (damping != null && !(damping.length === 2 && [...damping].every((x) => Number.isFinite(x) && x >= 0))) throw unsure('damping is two numbers, 0 or more: how fast moving and turning slow down.');
   if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
   if (pull) {
     const { r, g = 1, reach = r, c = [0, 0, 0] } = pull;
@@ -600,13 +617,26 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
     ...(pull && { pull }), id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
     v: [0, 0, 0], w: [0, 0, 0], force: [0, 0, 0], ...(kind === 'dynamic' ? massOf(shape, mass) : { invMass: 0, invInertia: [0, 0, 0] }), mass,
     friction, bounce, gravityScale, lockMove: [...lockMove], lockTurn: [...lockTurn], trigger, layer, asleep: false, still: 0, target: null, driven: false,
-    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0
+    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0, damping: damping && [...damping], ...(near != null && { near })
   };
   if (shape.type === 'mesh') world.meshes[id] = shape.data;
   world.bodies.push(body); world.version++;
   if (pull) wakeAround(world, body);
   if (body.kind === 'character') alignCharacter(world, body);
   return body;
+}
+
+/** Changes how a body is moved: a thing that stood still may fall, and one that fell may be carried. A mesh can only stand still or be carried. */
+function setKind(world, id, kind) {
+  const b = bodyOf(world, id);
+  if (!b) return false;
+  if (!KINDS.includes(kind) || kind === 'character' || b.kind === 'character') throw unsure('A body can change between static, dynamic and kinematic.');
+  if (kind === 'dynamic' && b.shape.type === 'mesh') throw unsure('A mesh collider cannot fall. Use a box, sphere or capsule.');
+  if (b.pull && kind !== 'static') throw unsure('A body with a pull of its own has to stay still.');
+  if (kind === b.kind) return true;
+  wakeAround(world, b); b.kind = kind; Object.assign(b, kind === 'dynamic' ? massOf(b.shape, b.mass) : { invMass: 0, invInertia: [0, 0, 0] });
+  b.v = [0, 0, 0]; b.w = [0, 0, 0]; b.force = [0, 0, 0]; b.target = null; b.driven = false; wake(b); world.version++;
+  return true;
 }
 
 function wake(body) { if (body) { body.asleep = false; body.still = 0; } }
@@ -644,12 +674,13 @@ function setTransform(world, id, t) {
   wake(body); wakeAround(world, body); if (body.kind === 'static') world.version++;
   return true;
 }
-/** Carries a kinematic body to a place over the next step, pushing and carrying what it meets. */
-function moveTo(world, id, t) {
+/** Carries a kinematic body to a place over the next step, pushing and carrying what it meets. A move of more than `jump` metres puts it there with no speed, so it flings nothing. */
+function moveTo(world, id, t, { jump = Infinity } = {}) {
   const body = bodyOf(world, id);
   if (!body) return false;
   if (body.kind !== 'kinematic') return setTransform(world, id, t);
   const { p, q } = poseFrom(body, t);
+  if (hypot(p[0] - body.p[0], p[1] - body.p[1], p[2] - body.p[2]) > jump) { setTransform(world, id, t); body.v = [0, 0, 0]; body.w = [0, 0, 0]; body.driven = false; return true; }
   body.target = { p, q };
   return true;
 }
@@ -714,7 +745,7 @@ function raycast(world, from, direction, max = 1000, options = {}) {
 }
 /** A shape standing somewhere, for sweep() and overlaps(). at: [x, y, z] or { t, r }. */
 function stood(shape, at) {
-  if (!shape || !(shape.type in RANK) || shape.type === 'mesh') throw unsure('Only a box, a sphere or a capsule can be tried out.');
+  if (!shape || !(shape.type in RANK) || RANK[shape.type] > 1) throw unsure('Only a box, a sphere or a capsule can be tried out.');
   return { shape, p: Array.isArray(at) ? [...at] : at.t || [0, 0, 0], R: matrixOf(quatNorm((!Array.isArray(at) && at.r) || [0, 0, 0, 1])) };
 }
 /** The first thing a shape would meet if it were slid along, without turning: { id, distance, point, normal } or null. One that it starts inside is ignored. */
@@ -974,9 +1005,9 @@ function tick(world, dt) {
   const movers = [];
   for (const b of world.bodies) {
     if (b.kind === 'static') continue;
-    const s = b.shape, size = s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
+    const s = b.shape, size = s.type === 'parts' ? s.reach : s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
     const speed = hypot(b.v[0], b.v[1], b.v[2]), spin = hypot(b.w[0], b.w[1], b.w[2]);
-    const reach = b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? (sources.length ? hypot(...gravityAt(world, b.p)) : hypot(...g)) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt;
+    const reach = b.near ?? (b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? (sources.length ? hypot(...gravityAt(world, b.p)) : hypot(...g)) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt);
     movers.push({ b, reach, box: boundsOfBody(b, reach), active: b.kind === 'dynamic' ? !b.asleep : speed + spin > 1e-9 });
   }
   movers.sort((x, y) => x.box[0] - y.box[0] || x.b.n - y.b.n);
@@ -1069,7 +1100,7 @@ function tick(world, dt) {
       const b = awake[n], o = SLOTS * (n + 1);
       if (!b.invMass) continue;
       const gravity = sources.length ? gravityAt(world, b.p) : g;
-      const slow = 1 / (1 + 0.01 * h), slower = 1 / (1 + 0.3 * h);
+      const slow = 1 / (1 + (b.damping ? b.damping[0] : 0.01) * h), slower = 1 / (1 + (b.damping ? b.damping[1] : 0.3) * h);
       for (let k = 0; k < 3; k++) { if (!b.lockMove[k]) v[o + k] = (v[o + k] + (gravity[k] * b.gravityScale + b.force[k] * b.invMass) * h) * slow; else v[o + k] = 0; v[o + 3 + k] *= b.lockTurn[k] ? 0 : slower; }
     }
     for (let n = 0; n < count; n++) { const o = n * P, a = ends[n * 2], b = ends[n * 2 + 1]; push(p, v, o, a, b, p[o + 49]); push(p, v, o + 16, a, b, p[o + 50]); push(p, v, o + 32, a, b, p[o + 51]); }
@@ -1094,7 +1125,7 @@ function tick(world, dt) {
     if (b.kind === 'character') { b.p = places.get(b); b.v = b.shown; delete b.shown; continue; }
     if (b.target) { b.p = b.target.p; b.q = b.target.q; b.R = matrixOf(b.q); b.target = null; continue; }
     const w = [v[o + 9], v[o + 10], v[o + 11]], angle = hypot(...w);
-    const by = [v[o + 6], v[o + 7], v[o + 8]], far = hypot(...by), core = b.shape.type === 'box' ? Math.min(...b.shape.h) : b.shape.r || 0;
+    const by = [v[o + 6], v[o + 7], v[o + 8]], far = hypot(...by), core = b.shape.type === 'parts' ? b.shape.core : b.shape.type === 'box' ? Math.min(...b.shape.h) : b.shape.r || 0;
     if (b.invMass && far > core * 0.5) { // a last guard for fast tumbling things: the middle may not cross a still surface
       const d = by.map((x) => x / far); let stop = far;
       for (const y of fixed) { if (y.b.trigger || !meets(world, y.b, b) || passes(world, y.b, b)) continue; const hit = rayBody(y.b, b.p, d, far); if (hit) stop = Math.min(stop, Math.max(0, hit.t - core * 0.5)); }
@@ -1183,12 +1214,20 @@ const shapes = {
     for (let i = 0; i < positions.length; i += 3) points.push([positions[i] * scale[0], positions[i + 1] * scale[1], positions[i + 2] * scale[2]]);
     for (let i = 0; i + 2 < n; i += 3) { const [a, b, c] = indices ? [indices[i], indices[i + 1], indices[i + 2]] : [i, i + 1, i + 2]; tris.push(flip ? [a, c, b] : [a, b, c]); }
     return { type: 'mesh', data: buildMesh(points, tris, precise) };
+  },
+  /** One body of several boxes, balls and capsules, for things that fall: a car, a table. list: { shape, p }, p from the thing's own middle.
+   *  Give the shape's `middle` to addBody as its offset: it is where the weight is. */
+  parts(list) {
+    if (!list.length || list.some((x) => !(RANK[x.shape?.type] < 2))) throw unsure('Parts are boxes, spheres and capsules.');
+    const size = list.map(({ shape: s }) => s.type === 'box' ? 8 * s.h[0] * s.h[1] * s.h[2] : Math.PI * s.r * s.r * (2 * (s.h || 0) + 4 / 3 * s.r)), all = size.reduce((a, b) => a + b, 0), middle = [0, 1, 2].map((k) => list.reduce((a, x, i) => a + x.p[k] * size[i], 0) / all), spread = [0, 0, 0]; let reach = 0;
+    const own = list.map(({ shape, p }, i) => { const q = sub(p, middle), I = massOf(shape, 1).invInertia, d = dot(q, q); for (let k = 0; k < 3; k++) spread[k] += (1 / I[k] + d - q[k] * q[k]) * size[i] / all; reach = Math.max(reach, hypot(...q) + (shape.type === 'box' ? hypot(...shape.h) : shape.r + (shape.h || 0))); return { shape, p: q }; });
+    return { type: 'parts', list: own, middle, spread, reach, core: Math.max(...list.map(({ shape: s }) => s.type === 'box' ? Math.min(...s.h) : s.r)) };
   }
 };
 /** A shape round some geometry: { shape, offset } for addBody. type: box | sphere | capsule | mesh. */
 function fit({ positions, indices = null }, type = 'box', scale = [1, 1, 1]) {
   if (type === 'mesh') return { shape: shapes.mesh(positions, indices, scale), offset: [0, 0, 0] };
-  if (!(type in RANK)) throw unsure(`There is no shape called ${type}. Use box, sphere, capsule or mesh.`);
+  if (!(RANK[type] < 2)) throw unsure(`There is no shape called ${type}. Use box, sphere, capsule or mesh.`);
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < positions.length; i++) { const k = i % 3; if (positions[i] < lo[k]) lo[k] = positions[i]; if (positions[i] > hi[k]) hi[k] = positions[i]; }
   if (!positions.length) { lo.fill(0); hi.fill(0); }
@@ -1238,6 +1277,7 @@ function show(world, engine) {
 }
 /** Lines round a body, six numbers each in the world, for engine.overlay. most: how many edges of a mesh to give. */
 function outline(b, most = 6000) {
+  if (b.shape.type === 'parts') return piecesOf(b).flatMap((x) => outline(x, most));
   const out = [], s = b.shape, at = (p) => V.add(turn(b.R, p), b.p), line = (p, q) => out.push(...at(p), ...at(q));
   const arc = (f, from = 0, to = 1) => { for (let i = 0; i < 32; i++) { const [x, y] = [i, i + 1].map((k) => (from + (to - from) * k / 32) * Math.PI * 2); line(f(Math.cos(x), Math.sin(x)), f(Math.cos(y), Math.sin(y))); } };
   if (s.type === 'box') { const [x, y, z] = s.h; for (const i of [-1, 1]) for (const j of [-1, 1]) { line([-x, y * i, z * j], [x, y * i, z * j]); line([x * i, -y, z * j], [x * i, y, z * j]); line([x * i, y * j, -z], [x * i, y * j, z]); } }
@@ -1310,5 +1350,5 @@ function controller(world, id, { view = 'third', yaw, pitch, distance, speed, sp
   return me;
 }
 
-return { STEP, createWorld, gravityAt, addBody, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
+return { STEP, createWorld, gravityAt, addBody, setKind, addNode, removeBody, bodyOf, step, advance, show, setTransform, moveTo, placeOf, transformOf, face, setVelocity, applyForce, applyImpulse, setCharacterInput, wake, raycast, sweep, overlaps, snapshot, restore, shapes, fit, outline, steer, roomBehind, controller, collide, rayBody, buildMesh, boundsOfBody, eulerOf };
 })();

@@ -18,10 +18,13 @@ function expandRGB(colours, count, out = new Float32Array(count * 4), at = 0) {
 // What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
 function checkMesh(p, d) {
   if (!d || typeof d !== 'object') throw unsure('Say what to change: positions, normals, colours, uvs or indices.'); const now = p.from ? p.given : p.pos.length / 3, r = d.range; let start = 0, count, n = now;
-  if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices) throw unsure('A range is for corners only: send indices without one.'); }
+  if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices || r.indexStart != null) {
+      if (!d.indices || !Number.isInteger(r.indexStart) || r.indexStart < 0 || r.indexStart % 3 || r.indexStart + d.indices.length > p.idx.length) throw unsure('Give an indexStart on a triangle boundary and indices that fit.');
+      if (p.from || p.joints || p.targets.length || p.tan || !d.positions || !d.normals) throw unsure('A triangle range needs an indexed static mesh with positions and normals and no tangents.');
+    } }
   else { if (d.positions) n = numbers(d.positions, 'positions', 3).length / 3; count = n; }
-  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (r && d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count);
-  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.colours && !d.indices && !d.joints && !d.weights) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
+  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (r && d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count); if (d.uvs1) numbers(d.uvs1, 'uvs1', 2, count);
+  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.uvs1 && !d.colours && !d.indices && !d.joints && !d.weights) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
   let idx = d.indices || null; if (idx) { if (!idx.length || idx.length % 3) throw unsure('indices must hold three numbers for each triangle.'); for (let i = 0; i < idx.length; i++) if (!(idx[i] >= 0 && idx[i] < n) || idx[i] % 1) throw unsure(`indices points at a corner that is not there, at ${i}.`); const was = p.from || p.idx; if (n === now && idx.length === was.length) { let i = 0; while (i < idx.length && idx[i] === was[i]) i++; if (i === idx.length) idx = null; } }
   else if (n !== now) { if (n % 3) throw unsure('Send indices when the number of corners changes.'); idx = Uint32Array.from({ length: n }, (_, i) => i); }
   if (r && (d.joints || d.weights)) throw unsure('A range is for corners only: send joints and weights for the whole mesh.'); const bones = bonesOf(d, n); if (n !== now && (p.targets.length || p.joints && !bones)) throw unsure(p.targets.length ? 'The number of corners in a morphing mesh cannot change: open the model again.' : 'Send joints and weights too when the number of corners in a skinned mesh changes.'); return { start, count, n, idx, bones };
@@ -97,27 +100,52 @@ const EDIT = {
   sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; this.bendAgain(); gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
 
   updateMesh(target, data) {
-    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); return checkMesh(p, data); };
+    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); if (data?.range && data.indices && flat.items.some(it => it.prim === p && it.batch)) throw unsure('A triangle range cannot edit copies.'); return checkMesh(p, data); };
     if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange();
     // An immediate edit can use the first check. Earlier queued edits may have changed the mesh by the time this one runs.
     let checked = find();
-    this.edit(() => { const shape = checked || find(); this.reshape(p, data, shape); }, () => { checked = null; data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
+    this.edit(() => { const shape = checked || find(); this.reshape(p, data, shape); }, () => { checked = null; data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'uvs1', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
   },
   reshape(p, d, { start, count, n, idx, bones }) {
     p.rev = (p.rev || 0) + 1; if (bones) Object.assign(p, bones);
     const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals;
-    if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
+    if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'uv1', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
+    if (idx && d.range) {
+      const first = d.range.indexStart;
+      if (!p.ownOrder) { p.idx = Uint32Array.from(p.idx); p.ownOrder = true; }
+      p.idx.set(idx, first); p.tree = p.near = null;
+      // Read back the owned range: the caller may have supplied an overlapping view.
+      const order = p.idx.subarray(first, first + idx.length);
+      for (const it of mine) {
+        it.tree = null;
+        const at = it.i + first, base = it.v;
+        if (it.hidden) flat.idx.fill(base, at, at + order.length);
+        else if (it.flipped) {
+          for (let k = 0; k < order.length; k += 3) {
+            flat.idx[at+k] = base + order[k];
+            flat.idx[at+k+1] = base + order[k+2];
+            flat.idx[at+k+2] = base + order[k+1];
+          }
+        } else if (!base) flat.idx.set(order, at);
+        else for (let k = 0; k < order.length; k++) flat.idx[at+k] = base + order[k];
+        if (this.onCard) this.sendOrder(at, order.length);
+      }
+      idx = null;
+    }
     if (idx) { // another set of triangles: made afresh, as when it was opened
       const same = n === (p.from ? p.given : p.pos.length / 3), was = (a, w) => { if (!a || !same) return null; if (!p.from) return a; const o = new Float32Array(n * w); for (let i = 0; i < p.from.length; i++) for (let k = 0; k < w; k++) o[p.from[i] * w + k] = a[i * w + k]; return o; };
-      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: was(p.uv1, 2), col: d.colours ? (d.colours.length === count * 3 ? expandRGB(d.colours, count) : Float32Array.from(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), from: null, near: null, tree: null };
+      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: d.uvs1 ? Float32Array.from(d.uvs1) : was(p.uv1, 2), col: d.colours ? (d.colours.length === count * 3 ? expandRGB(d.colours, count) : Float32Array.from(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), ownOrder: true, from: null, near: null, tree: null };
       if (!q.nrm) q = p.joints || p.targets.length ? { ...q, nrm: normalsFor(q.pos, q.idx) } : { ...facet(q), from: q.idx, given: n }; if (wants(q)) q.tan = tangentsFor(q); let nv = 0, ni = 0; for (const it of flat.items) { if (it.batch) continue; const x = it.prim === p ? q : it.prim; nv += x.pos.length / 3; ni += x.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'That would make the model too big: the limit is ten million triangles.');
       const fits = q.pos.length === p.pos.length && q.idx.length === p.idx.length; Object.assign(p, q); if (p.faced) outward(p); if (fits) for (const it of mine) { flat.u.fill(0, it.v * STRIDE, (it.v + it.n) * STRIDE); flat.join(it); flat.dress(it); } else flat.relay(p); flat.again(mine); for (const it of mine) it.tree = null;
       if (this.onCard) if (fits) for (const it of mine) { this.sendCorners(it.v, it.v + it.n); this.sendOrder(it.i, it.count); } else this.sendAll(); this.altered('now'); return;
     }
     // the same triangles: only the numbers change
-    const N = p.pos.length / 3, F = p.from; let moved = null; if (!whole) { moved = []; if (F) { for (let i = 0; i < N; i++) if (F[i] >= start && F[i] < start + count) moved.push(i); } else for (let i = start; i < start + count; i++) moved.push(i); }
+    const N = p.pos.length / 3, F = p.from; let moved = null; if (!whole && !F && (!d.positions || d.normals)) {
+      // A contiguous edit with its own normals needs no per-corner lookup.
+      moved = { start, length: count };
+    } else if (!whole) { moved = []; if (F) { for (let i = 0; i < N; i++) if (F[i] >= start && F[i] < start + count) moved.push(i); } else for (let i = start; i < start + count; i++) moved.push(i); }
     if (d.positions && !d.normals && !p.near) p.near = meeting(p); const put = (a, s, w) => { if (!F) { a.set(s, start * w); return; } const go = i => { const j = (F[i] - start) * w; for (let k = 0; k < w; k++) a[i * w + k] = s[j + k]; }; if (moved) moved.forEach(go); else for (let i = 0; i < N; i++) go(i); };
-    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.colours) {
+    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.uvs1) put(p.uv1 ||= new Float32Array(N * 2), d.uvs1, 2); if (d.colours) {
       const rgb = d.colours.length === count * 3;
       p.col ||= new Float32Array(N * 4).fill(1);
       if (rgb && !F && d.colours.buffer !== p.col.buffer) expandRGB(d.colours, count, p.col, start * 4);
@@ -125,7 +153,7 @@ const EDIT = {
     }
     if (d.normals) { put(p.nrm, d.normals, 3); if (p.near) if (p.from) p.near.fresh = false; else p.near = null; } else if (d.positions) moved = shadeAgain(p, moved && moved.length * 2 < N ? moved : null);
     if (whole && (p.tan || wants(p)) && p.uv && (d.positions || d.normals || d.uvs)) p.tan = tangentsFor(p); if (moved && !moved.length) return; // a corner no triangle uses
-    let lo = 0, hi = N; if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.positions ? 'soon' : null);
+    let lo = 0, hi = N; if (moved && moved.start !== undefined) { lo = start; hi = start + count; } else if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.uvs1 || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.range && d.indices ? 'now' : d.positions ? 'soon' : null);
   },
 
   setTransform(target, to) {

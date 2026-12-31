@@ -1,6 +1,37 @@
 // ---- from a model to flat lists the graphics card can use. One corner is 48 bytes: the same bytes are a vertex buffer and a texture.
 // words: 0-2 place, 3 normal, 4-5 uv, 6 tangent, 7 colour, 8-9 second uv, 10 material, 11 object
 const STRIDE = 12;
+function dressCorners(it, p, f, u, start, end, list) {
+  for (let q = start; q < end; q++) {
+    const k = list ? list[q] : q, o = (it.v + k) * STRIDE;
+    if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; }
+    if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; }
+    let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; }
+    u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object;
+  }
+}
+// Keep the common rigid transform hot across full poses and contiguous edits.
+function placeRigid(p, it, f, u, start, end, m, c, lo, hi) {
+  for (let q = start; q < end; q++) {
+    const k = q; const x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
+    const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
+    u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
+  }
+}
+// Keep the scan separate from posing, so the first local edit need not compile the whole pose loop again.
+function measureBlock(f, it, n, blocks, i) {
+  const start = (it.v + i * 1024) * STRIDE, end = (it.v + Math.min(n, (i + 1) * 1024)) * STRIDE;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let j = start; j < end; j += STRIDE) {
+    const x = f[j], y = f[j+1], z = f[j+2];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  const base = i * 6;
+  blocks[base] = x0; blocks[base+1] = y0; blocks[base+2] = z0;
+  blocks[base+3] = x1; blocks[base+4] = y1; blocks[base+5] = z1;
+}
 function normalsFor(pos, idx) { // smooth, weighted by area, joined where corners share a place
   const w = weld(pos, null).idx, acc = new Float32Array(pos.length); for (let i = 0; i < idx.length; i += 3) { const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; for (const k of [a, b, c]) { const j = w[k / 3] * 3; acc[j] += nx; acc[j + 1] += ny; acc[j + 2] += nz; } }
   const out = new Float32Array(pos.length); for (let i = 0; i < pos.length; i += 3) { const j = w[i / 3] * 3, l = Math.hypot(acc[j], acc[j + 1], acc[j + 2]) || 1; out[i] = acc[j] / l; out[i + 1] = acc[j + 1] / l; out[i + 2] = acc[j + 2] / l; } return out;
@@ -46,10 +77,12 @@ class Flat {
   }
   // the corner numbers of one object; a hidden one keeps its room in the list, with every triangle shrunk to nothing, so no mode has to know about it
   join(it) { if (it.batch) { this.layCopies(it); return; } const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
-  // everything about an object's corners that does not move; only: a list of them, or all
+  // everything about an object's corners that does not move; only: a list, a contiguous {start, length}, or all
   dress(it, only) {
     if (it.batch) return; // its shape and its list of places have all that (75)
-    const p = it.prim, { f, u } = this, n = only ? only.length : p.pos.length / 3; for (let q = 0; q < n; q++) { const k = only ? only[q] : q, o = (it.v + k) * STRIDE; if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; } if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; } let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; } u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object; }
+    const p = it.prim, { f, u } = this, start = only?.start ?? 0, end = only ? start + only.length : p.pos.length / 3;
+    const list = only && only.start === undefined ? only : null;
+    dressCorners(it, p, f, u, start, end, list);
   }
   // put every node where it belongs at one moment. Returns each node's own settings.
   stand(anim, time) {
@@ -64,21 +97,60 @@ class Flat {
     if (!this.items.length) { this.bounds = { min: [-1, -1, -1], max: [1, 1, 1], centre: [0, 0, 0], radius: Math.sqrt(3) }; return; } // an empty scene still needs a size, for the lamps and the camera
     const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) if (!it.batch) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } for (const b of this.batches) b.reach(lo, hi); if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
   }
+  // Prepare bounds for a later edit without delaying the initial pose.
+  // An interrupted scan is completed on demand by place().
+  prepareBounds(it, limit = 16) {
+    if (it.batch || it.late || it.n < 32768 || it.blocks) return true;
+    const count = Math.ceil(it.n / 1024);
+    const pending = it.pendingBounds ||= { data: new Float32Array(count * 6), next: 0 };
+    const end = Math.min(count, pending.next + limit);
+    for (; pending.next < end; pending.next++) measureBlock(this.f, it, it.n, pending.data, pending.next);
+    if (pending.next < count) return false;
+    it.blocks = pending.data;
+    it.pendingBounds = null;
+    return true;
+  }
   place(it, W, weights, only) {
     if (it.batch) return this.layCopies(it);
     const p = it.prim, n = p.pos.length / 3, { f, u } = this, sk = this.model.nodes[it.node].skin >= 0 && p.joints && p.weights ? this.model.skins[this.model.nodes[it.node].skin] : null, mw = p.targets.length ? weights || this.model.meshes[this.model.nodes[it.node].mesh].weights || [] : [], lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; let m = W[it.node], J = null;
     const own = sk && this.byNode(this.model.nodes[it.node]) ? m : null, flip = (!sk || !!own) && M.det3(m) < 0; it.skin = this.model.nodes[it.node].skin; if (!only) it.late = false; if (sk) { J = this.jointsOf(it); m = new Array(16).fill(0); } this.turnOver(it, flip);
     // normals go by the cofactors, so uneven scaling stays right
     let c; const cof = () => { c = [m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8], m[2] * m[9] - m[1] * m[10], m[0] * m[10] - m[2] * m[8], m[1] * m[8] - m[0] * m[9], m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4]]; if (flip) c = c.map(x => -x); }; if (!sk) cof(); it.turn = sk ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : c;
-    for (let q = 0, many = only ? only.length : n; q < many; q++) {
-      const k = only ? only[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
+    const start = only?.start ?? 0, end = only ? start + only.length : n;
+    const list = only && only.start === undefined ? only : null;
+    if (!sk && !mw.length && !list && !p.tan) placeRigid(p, it, f, u, start, end, m, c, lo, hi);
+    else for (let q = start; q < end; q++) {
+      const k = list ? list[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
       for (let j = 0; j < mw.length; j++) { const w = mw[j], t = p.targets[j]; if (!w || !t) continue; if (t.pos) { x += w * t.pos[k * 3]; y += w * t.pos[k * 3 + 1]; z += w * t.pos[k * 3 + 2]; } if (t.nrm) { a += w * t.nrm[k * 3]; b += w * t.nrm[k * 3 + 1]; d += w * t.nrm[k * 3 + 2]; } }
       if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = own ? own[r] : r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
       const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
       u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
       if (p.tan) { const e = p.tan[k * 4], g = p.tan[k * 4 + 1], h = p.tan[k * 4 + 2]; u[o + 6] = pack(m[0] * e + m[4] * g + m[8] * h, m[1] * e + m[5] * g + m[9] * h, m[2] * e + m[6] * g + m[10] * h, flip ? -p.tan[k * 4 + 3] : p.tan[k * 4 + 3]); }
     }
-    if (only) for (let k = 0; k < 3; k++) { let a = 1e30, b = -1e30; for (let o = it.v * STRIDE + k, end = o + n * STRIDE; o < end; o += STRIDE) { const v = f[o]; if (v < a) a = v; if (v > b) b = v; } lo[k] = a; hi[k] = b; } it.lo = lo; it.hi = hi;
+    // Recalculate only the blocks touched by a partial edit. A full pose
+    // changes every point and invalidates all of the cached bounds.
+    if (!only) it.blocks = it.pendingBounds = null;
+    else if (n >= 32768) {
+      const size = 1024, count = Math.ceil(n / size), dirty = new Uint8Array(count);
+      if (!it.blocks || it.blocks.length !== count * 6) {
+        const pending = it.pendingBounds;
+        it.pendingBounds = null;
+        it.blocks = pending?.data ?? new Float32Array(count * 6);
+        dirty.fill(1, pending?.next ?? 0);
+      }
+      if (list) { for (const i of list) dirty[i >> 10] = 1; }
+
+      else dirty.fill(1, start >> 10, Math.ceil(end / size));
+      const blocks = it.blocks;
+      for (let i = 0; i < count; i++) {
+        const base = i * 6;
+        if (dirty[i]) measureBlock(f, it, n, blocks, i);
+        for (let k = 0; k < 3; k++) {
+          lo[k] = i ? Math.min(lo[k],blocks[base+k]) : blocks[base+k];
+          hi[k] = i ? Math.max(hi[k],blocks[base+k+3]) : blocks[base+k+3];
+        }
+      }
+    } else for (let k = 0; k < 3; k++) { let a = 1e30, b = -1e30; for (let o = it.v * STRIDE + k, end = o + n * STRIDE; o < end; o += STRIDE) { const v = f[o]; if (v < a) a = v; if (v > b) b = v; } lo[k] = a; hi[k] = b; } it.lo = lo; it.hi = hi;
   }
 }
 function sample(tr, t) {

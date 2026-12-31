@@ -13,6 +13,85 @@ const place = (e, i) => Array.from(e.flat.f.subarray(i * STRIDE, i * STRIDE + 3)
 // two engines hold the same model if every word of every corner agrees
 const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.length === b.flat.u.length && a.flat.idx.every((v, i) => v === b.flat.idx[i]) && a.flat.f.every((v, i) => { const w = i % STRIDE; if (w === 3 || w === 6) { const p = a.flat.u[i], q = b.flat.u[i]; return [0, 16].every(k => { const d = Math.abs((p >>> k & 65535) - (q >>> k & 65535)); return Math.min(d, 65536 - d) <= 4; }); } return a.flat.u[i] === b.flat.u[i] || Math.abs(v - b.flat.f[i]) < 1e-6; });
 {
+  const mesh = cube(), e = await open({ meshes: [cube({name:'Other'}), mesh] });
+  const change = { positions: mesh.positions.slice(12,24), normals: mesh.normals.slice(12,24), indices: [4,5,7,5,6,7], range: {start:4,count:4,indexStart:6} };
+  const original=e.flat.model.meshes[1].prims[0].idx, before=original.slice();
+  e.sent.length=0; e.updateMesh(1,change);
+  ok('the first partial edit protects the original triangle order',near(original,before)&&original!==e.flat.model.meshes[1].prims[0].idx);
+  const expected=cube(); expected.indices.set(change.indices,6);
+  const fresh=await open({ meshes: [cube({name:'Other'}), expected] });
+  ok('partial triangle update matches fresh geometry',alike(e,fresh));
+  ok('partial update sends only the changed order and corners',e.sent.length===2&&e.sent[0][3]===6&&e.sent[1][3]===4*STRIDE,JSON.stringify(e.sent));
+  const replacement=cube(), input=replacement.indices.slice();
+  e.updateMesh(1,{positions:replacement.positions,normals:replacement.normals,indices:replacement.indices});
+  const owned=e.flat.model.meshes[1].prims[0].idx;
+  e.updateMesh(1,change);
+  ok('a partial edit reuses the replacement order and leaves the input alone',owned===e.flat.model.meshes[1].prims[0].idx&&near(input,replacement.indices)&&alike(e,fresh));
+  for(const indexStart of [-3,1,33,undefined]){
+    let refused=false;try{e.updateMesh(1,{...change,range:{...change.range,indexStart}});}catch{refused=true;}
+    ok('partial update rejects invalid index start '+indexStart,refused&&alike(e,fresh));
+  }
+}
+{
+  const mesh = cube(), e = await open({meshes:[mesh],nodes:[{mesh:0},{mesh:0,s:[-1,1,1]},{mesh:0}]});
+  const p = e.flat.model.meshes[0].prims[0];
+  const change = (indices,indexStart) => e.updateMesh(0,{positions:mesh.positions.slice(0,12),normals:mesh.normals.slice(0,12),indices,range:{start:0,count:4,indexStart}});
+  e.setVisible(2,false);
+  change([0,1,3,1,2,3],0);
+  const slots = e.flat.items;
+  const range = (it,start) => Array.from(e.flat.idx.slice(it.i+start,it.i+start+6),v=>v-it.v);
+  ok('the same partial order works for regular, reflected and hidden copies',near(range(slots[0],0),[0,1,3,1,2,3]) && near(range(slots[1],0),[0,3,1,1,3,2]) && near(range(slots[2],0),[0,0,0,0,0,0]));
+  const wanted = p.idx.slice(0,6);
+  change(p.idx.subarray(0,6),3);
+  ok('a triangle range can overlap its own source',near(range(slots[0],3),wanted) && near(range(slots[1],3),[0,3,1,1,3,2]));
+  e.setVisible(2,true);
+  ok('the hidden copy has the new order when shown',near(range(slots[2],3),wanted));
+}
+{
+  const shape=grid(190), e=await open({meshes:[shape]});
+  const set=(start,z)=>e.updateMesh(0,{positions:[0,0,z],normals:[0,0,1],range:{start,count:1}});
+  const item = e.flat.items[0];
+  ok('a small idle batch leaves a partial scan', !e.flat.prepareBounds(item, 1) && !item.blocks);
+  set(1023,20);set(1024,15);set(36000,-8);set(1023,0);
+  ok('partial bounds shrink across block edges',e.flat.bounds.max[2]===15&&e.flat.bounds.min[2]===-8);
+  e.updateMesh(0,{positions:grid(190,()=>3).positions});
+  ok('a full edit invalidates previous bounds',!item.blocks && !item.pendingBounds);
+  ok('idle batches finish without an edit',!e.flat.prepareBounds(item, 2) && e.flat.prepareBounds(item, 100) && !!item.blocks);
+  set(1024,1);set(36000,2);
+  ok('full update clears cached bounds',e.flat.bounds.max[2]===3&&e.flat.bounds.min[2]===1);
+}
+{
+  // Different offsets, a mirrored transform and an incomplete last block.
+  const mesh = grid(184), e = await open({ meshes: [cube(),mesh] }), n = mesh.positions.length / 3;
+  const item = e.flat.items.find(it => it.prim === e.flat.model.meshes[1].prims[0]);
+  const matches = () => {
+    const lo = [Infinity,Infinity,Infinity], hi = [-Infinity,-Infinity,-Infinity];
+    for (let i=0;i<n;i++) for (let k=0;k<3;k++) {
+      const value=e.flat.f[(item.v+i)*STRIDE+k];
+      lo[k]=Math.min(lo[k],value); hi[k]=Math.max(hi[k],value);
+    }
+    return near(item.lo,lo) && near(item.hi,hi);
+  };
+  const move = (start,positions) => e.updateMesh(1,{range:{start,count:positions.length/3},positions,normals:positions.map((_,i)=>+(i%3===2))});
+  move(n-1,[20,-30,40]); move(1023,[-5,60,-70, 4,8,-10]);
+  ok('all axes match a full scan after changing the last and adjacent blocks',item.v>0 && matches());
+  item.blocks = null;
+  e.flat.prepareBounds(item, 3);
+  e.setTransform(item.node,M.trs([7,-2,1],[0,0,0,1],[-2,.25,3]));
+  move(n-1,[0,0,0]); move(1023,[0,0,0, 0,0,0]);
+  ok('a new pose and shrinking edits leave no stale block extrema',matches());
+}
+{
+  const e=await open({meshes:[cube()]}),shape=grid(4);
+  const uv=new Float32Array(50).fill(.125),uv1=new Float32Array(50).fill(.75);
+  e.updateMesh(0,{...shape,uvs:uv,uvs1:uv1,normals:new Float32Array(75).fill(1)});
+  const read=k=>[4,5,8,9].map(j=>e.flat.f[k*STRIDE+j]);
+  ok('both texture sets follow a new topology',near(read(12),[.125,.125,.75,.75]));
+  e.updateMesh(0,{range:{start:12,count:1},uvs1:[.25,.5]});
+  ok('paint UV edit leaves the material and neighbouring vertices alone',near(read(12),[.125,.125,.25,.5])&&near(read(13),[.125,.125,.75,.75]));
+  ok('bad second texture coordinates are refused',says(()=>e.updateMesh(0,{uvs1:[1]})));
+}
+{
   const e=await open({meshes:[cube()]});
   e.layers=new Map(); e.dots=new Map(); e.m.worn=new Set();
   const tex={offset:[0,0],scale:[1,1],rotation:0,wrapS:0,wrapT:0};

@@ -112,21 +112,33 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
     const wetness = ease(.3, .75, damp), arid = ease(.55, .8, heat) * (1 - ease(.25, .5, damp)), steep = ease(.93, .8, level + .04 * n), snow = look.cold ? ease(look.cold * .3 + .02, look.cold * .3 - .06, heat) : ease(.72, .95, t + .1 * n), beach = wet ? ease(.045, .02, t + .008 * n) : 0, deep = wet ? ease(0, -.12, t) : 0, shade = 1 + .1 * n + .08 * noise(x * 23, y * 23 + 7, z * 23);
     for (let k = 0; k < 3; k++) { let c = mixTo(low[k], lush[k], wetness); c = mixTo(c, dry[k], arid); c = mixTo(c, top[k], snow * (1 - steep * .7)); c = mixTo(c, rock[k], steep * (1 - snow * .4)); c = mixTo(c, shore[k], beach * (1 - snow) * (1 - steep)); out[at + k] = clampTo(mixTo(c, bed[k] * .6, deep) * shade, 0, 1); }
   }
+  // The whole surface and its patches use the same winding and grid diagonals.
+  function quad(tri, a, b, c, d) {
+    if (round || sign > 0) tri.push(a,b,c,a,c,d);
+    else tri.push(a,d,c,a,c,b);
+  }
+  function grid(tri, a, b, ids) {
+    for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) {
+      const k = j * (a + 1) + i, r = k + a + 1;
+      if (ids) quad(tri, ids[k], ids[k + 1], ids[r + 1], ids[r]);
+      else quad(tri, k, k + 1, r + 1, r);
+    }
+  }
   /** Points and triangles of the plain shape: a cube blown up into a ball, or a grid. Points on the edges of the cube are shared, so there are no seams. */
   function plain(detail) {
-    const n = Math.max(2, Math.min(400, Math.round(detail))), p = [], tri = [], quad = (a, b, c, d) => tri.push(a, b, c, a, c, d);
+    const n = Math.max(2, Math.min(400, Math.round(detail))), p = [], tri = [];
     if (round) {
       const w = n + 1, ids = new Map(), bend = Float64Array.from({ length: w }, (_, i) => i === 0 ? -1 : i === n ? 1 : 2 * i === n ? 0 : Math.tan((2 * i / n - 1) * Math.PI / 4)), at = [0, 0, 0];
       const point = () => { const key = (at[0] * w + at[1]) * w + at[2]; let id = ids.get(key); if (id === undefined) { ids.set(key, id = p.length / 3); const x = bend[at[0]], y = bend[at[1]], z = bend[at[2]], l = Math.sqrt(x * x + y * y + z * z); p.push(x / l, y / l, z / l); } return id; };
       for (let a = 0; a < 3; a++) for (const s of [0, n]) {
-        const u = (a + (s ? 1 : 2)) % 3, v = (a + (s ? 2 : 1)) % 3, grid = new Uint32Array(w * w); at[a] = s;
-        for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) { at[u] = i; at[v] = j; grid[j * w + i] = point(); }
-        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * w + i; quad(grid[k], grid[k + 1], grid[k + w + 1], grid[k + w]); }
+        const u = (a + (s ? 1 : 2)) % 3, v = (a + (s ? 2 : 1)) % 3, corners = new Uint32Array(w * w); at[a] = s;
+        for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) { at[u] = i; at[v] = j; corners[j * w + i] = point(); }
+        grid(tri, n, n, corners);
       }
     } else {
-      const long = Math.max(...half), a = Math.max(1, Math.round(n * half[0] / long)), b = Math.max(1, Math.round(n * half[1] / long)), q = [0, 0, 0];
-      for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) { q[axis] = 0; q[A] = (2 * i / a - 1) * half[0] / reach; q[B] = (2 * j / b - 1) * half[1] / reach; p.push(...q); }
-      for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) { const k = j * (a + 1) + i; if (sign > 0) quad(k, k + 1, k + a + 2, k + a + 1); else quad(k, k + a + 1, k + a + 2, k + 1); }
+      const long = Math.max(...half), a = Math.max(1, Math.round(n * half[0] / long)), b = Math.max(1, Math.round(n * half[1] / long));
+      for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) p.push(...sample(0,i,j,a,b));
+      grid(tri, a, b);
     }
     return { p, indices: Uint32Array.from(tri), cell: (round ? Math.PI / 2 : 2) / n };
   }
@@ -134,8 +146,12 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
   const put = (p, i, h, out) => { if (round) { const r = radius + h; for (let k = 0; k < 3; k++) out[i + k] = p[i + k] * r + centre[k]; } else for (let k = 0; k < 3; k++) out[i + k] = p[i + k] * reach + centre[k] + (k === axis ? h * sign : 0); };
   /** The land as one mesh. detail: how many squares there are along a side of the ball (it has six), or along the longer side of a flat one. */
   function build({ detail = 64 } = {}) {
-    const { p, indices, cell } = plain(detail), count = p.length / 3, positions = new Float32Array(p.length), normals = new Float32Array(p.length), out = new Float32Array(p.length), heights = new Float32Array(count), sums = new Float64Array(p.length), places = new Float64Array(p.length); let low = Infinity, high = -Infinity;
+    return surface(plain(detail));
+  }
+  function surface({ p, indices, cell }, origin, precise) {
+    const count = p.length / 3, positions = new (precise ? Float64Array : Float32Array)(p.length), normals = new Float32Array(p.length), out = new Float32Array(p.length), heights = new Float32Array(count), sums = new Float64Array(p.length), places = new Float64Array(p.length); let low = Infinity, high = -Infinity;
     for (let i = 0; i < count; i++) { const h = heights[i] = rise(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], cell * 1.5); low = Math.min(low, h); high = Math.max(high, h); put(p, i * 3, h, places); }
+    if (origin) for (let i = 0; i < places.length; i++) places[i] -= origin[i % 3];
     positions.set(places);
     for (let t = 0; t < indices.length; t += 3) {
       const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3, ux = places[b] - places[a], uy = places[b + 1] - places[a + 1], uz = places[b + 2] - places[a + 2], vx = places[c] - places[a], vy = places[c + 1] - places[a + 1], vz = places[c + 2] - places[a + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
@@ -150,13 +166,118 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
   /** The sea as one mesh, or null. It is lighter where it is shallow, and pale where it would be frozen. glows says it is lava. */
   function water({ detail = 64 } = {}) {
     if (!wet) return null;
-    const { p, indices, cell } = plain(detail), count = p.length / 3, positions = new Float32Array(p.length), normals = new Float32Array(p.length), out = new Float32Array(p.length), [, , , , , top, , shallow, deep] = colours;
+    return sea(plain(detail));
+  }
+  function sea({ p, indices, cell }, origin, heights) {
+    const count = p.length / 3, positions = new Float32Array(p.length), normals = new Float32Array(p.length), out = new Float32Array(p.length), [, , , , , top, , shallow, deep] = colours;
+    const q = origin ? [] : positions;
     for (let i = 0; i < p.length; i += 3) {
-      const h = rise(p[i], p[i + 1], p[i + 2], cell * 1.5); put(p, i, 0, positions); if (round) for (let k = 0; k < 3; k++) normals[i + k] = p[i + k]; else normals[i + axis] = sign;
+      const h = heights ? heights[i/3] : rise(p[i], p[i + 1], p[i + 2], cell * 1.5);
+      put(p, i, 0, q);
+      if (origin) for (let k=0;k<3;k++) positions[i+k] = q[i+k] - origin[k]; if (round) for (let k = 0; k < 3; k++) normals[i + k] = p[i + k]; else normals[i + axis] = sign;
       const d = ease(0, .3, -h / (set.relief * reach || 1)), n = noise(p[i] * 6, p[i + 1] * 6, p[i + 2] * 6), ice = look.cold && round ? ease(look.cold * .3 - .1, look.cold * .3 - .2, 1 - p[i + 1] * p[i + 1] + .1 * n) : 0;
       for (let k = 0; k < 3; k++) out[i + k] = mixTo(mixTo(shallow[k], deep[k], look.glow ? clampTo(.5 + n * 1.2, 0, 1) : d), top[k], ice);
     }
     return { positions, normals, colours: out, indices, count, glows: !!look.glow };
   }
-  return { settings: set, round, radius: round ? radius : null, reach, centre: [...centre], half: [...half], up: [axis, sign], relief: set.relief * reach, height, build, water };
+  // Patches use the same axes and angular spacing as plain(). Exact end points keep the six faces together.
+  const side = 32, faces = round ? 6 : 1, span = (round ? Math.PI / 2 : 2) * reach;
+  const depth = Math.max(0, Math.min(20, Math.ceil(Math.log2(span / (side * .5)))));
+  function sample(face, i, j, n, rows = n) {
+    const q = [0, 0, 0];
+    if (!round) { q[A] = (2 * i / n - 1) * half[0] / reach; q[B] = (2 * j / rows - 1) * half[1] / reach; return q; }
+    const a = face >> 1, positive = face & 1;
+    const bend = t => t === 0 ? -1 : t === n ? 1 : Math.tan((2 * t / n - 1) * Math.PI / 4);
+    q[a] = positive ? 1 : -1;
+    q[(a + (positive ? 1 : 2)) % 3] = bend(i);
+    q[(a + (positive ? 2 : 1)) % 3] = bend(j);
+    const l = Math.sqrt(q[0] ** 2 + q[1] ** 2 + q[2] ** 2);
+    return q.map(x => x / l);
+  }
+  // Keep a bounded set of centres. The same tiles are reconsidered as the eye moves.
+  const centres = new Map();
+  function tile(face, level, x, y) {
+    const n = 2 ** level;
+    if (![face, level, x, y].every(Number.isInteger) || face < 0 || face >= faces || level < 0 || level > depth || x < 0 || x >= n || y < 0 || y >= n) throw RangeError('Invalid terrain patch');
+    const key = face + '/' + level + '/' + x + '/' + y;
+    let origin = centres.get(key);
+    if (!origin) {
+      origin = [];
+      put(sample(face, 2 * x + 1, 2 * y + 1, 2 * n), 0, 0, origin);
+      if (centres.size >= 512) centres.clear();
+      centres.set(key, origin);
+    }
+    return { face, level, x, y, key, origin: origin.slice(), cell: span / (side * n) };
+  }
+  /** Select whole groups of four. Keep the parent until the last child arrives. */
+  function patches({ eye, pixels, limit = 128, previous = [], ready = () => true }) {
+    if (eye?.length !== 3 || !Array.from(eye).every(Number.isFinite) || !Number.isFinite(pixels) || pixels <= 0 || !Number.isInteger(limit) || limit < faces || limit > 128) throw RangeError('Invalid terrain view');
+    const split = new Set(), was = new Set(previous), pending = [], leaves = new Map();
+    const add = t => {
+      const d = Math.hypot(t.origin[0] - eye[0], t.origin[1] - eye[1], t.origin[2] - eye[2]);
+      const distance = Math.max(t.cell, d - t.cell * side * .75);
+      const error = pixels * t.cell * (.15 + set.relief) / distance;
+      t.priority = error / (was.has(t.key) ? 1.6 : 2.2);
+      leaves.set(t.key, t);
+    };
+    for (let f = 0; f < faces; f++) add(tile(f, 0, 0, 0));
+    while (leaves.size + 3 <= limit) {
+      let best;
+      for (const t of leaves.values()) if (t.level < depth && t.priority > 1 && (!best || t.priority > best.priority)) best = t;
+      if (!best) break;
+      const { face, level, x, y } = best, children = [];
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) children.push(tile(face, level + 1, x * 2 + i, y * 2 + j));
+      const missing = children.filter(t => !ready(t));
+      if (missing.length) { pending.push(...missing); best.priority = 0; continue; }
+      leaves.delete(best.key); split.add(best.key); children.forEach(add);
+    }
+    return { draw: [...leaves.values()], pending, split: [...split] };
+  }
+  /** Local coordinates for drawing and for collision. The optional skirt is for drawing only. */
+  function patch({ face, level, x, y }, { skirt = true, water = false } = {}) {
+    const info = tile(face, level, x, y), n = side * 2 ** level, w = side + 1, p = [], tri = [], edge = [];
+    for (let j = 0; j <= side; j++) for (let i = 0; i <= side; i++) p.push(...sample(face, side * x + i, side * y + j, n));
+    grid(tri, side, side);
+    const mesh = surface({ p, indices: Uint32Array.from(tri), cell: 0 }, info.origin, !skirt);
+    // Use the same slope on both sides of an edge, even across faces or levels.
+    for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
+      if (i && i < side && j && j < side) continue;
+      const k = (j * w + i) * 3, r = p.slice(k, k + 3), up = round ? r : [0,0,0], e = .25 / reach;
+      if (!round) up[axis] = sign;
+      const gradient = r.map((_, c) => {
+        const at = d => {
+          const b = r.slice(); b[c] += d;
+          const l = round ? Math.hypot(...b) : 1;
+          return rise(b[0]/l, b[1]/l, b[2]/l, 0);
+        };
+        return (at(e) - at(-e)) / (.5 * (round ? 1 + mesh.heights[k/3] / reach : 1));
+      });
+      const normal = up.map((v,c) => !round && c === axis ? v : v - gradient[c]);
+      const l = Math.hypot(...normal) || 1;
+      let slope = 0;
+      for (let c = 0; c < 3; c++) { mesh.normals[k+c] = normal[c]/l; slope += up[c]*mesh.normals[k+c]; }
+      colour(...r, mesh.heights[k/3], slope, mesh.colours, k);
+    }
+    if (!skirt) return { ...info, ...mesh };
+    if (water && wet && mesh.low < 0) mesh.water = sea({p, indices:mesh.indices},info.origin,mesh.heights);
+    for (let i = 0; i < side; i++) edge.push(i);
+    for (let i = 0; i < side; i++) edge.push(i * w + side);
+    for (let i = 0; i < side; i++) edge.push(w * w - 1 - i);
+    for (let i = 0; i < side; i++) edge.push((side - i) * w);
+    const count = w * w, drop = info.cell * 2;
+    for (const name of ['positions', 'normals', 'colours', 'heights']) {
+      const src = mesh[name], stride = name === 'heights' ? 1 : 3, dst = new Float32Array((count + edge.length) * stride);
+      dst.set(src);
+      edge.forEach((k, i) => {
+        for (let c = 0; c < stride; c++) {
+          const down = name === 'positions' ? (round ? p[k * 3 + c] : c === axis ? sign : 0) : name === 'heights' ? 1 : 0;
+          dst[(count + i) * stride + c] = src[k * stride + c] - down * drop;
+        }
+      });
+      mesh[name] = dst;
+    }
+    edge.forEach((k, i) => { const j = (i + 1) % edge.length; quad(tri, edge[j], k, count + i, count + j); });
+    return { ...info, ...mesh, indices: Uint32Array.from(tri) };
+  }
+  return { heightBound: 32 * scale, patches, patch, settings: set, round, radius: round ? radius : null, reach, centre: [...centre], half: [...half], up: [axis, sign], relief: set.relief * reach, height, build, water };
 }

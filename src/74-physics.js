@@ -20,10 +20,10 @@ const unturn = (R, v) => [R[0] * v[0] + R[3] * v[1] + R[6] * v[2], R[1] * v[0] +
 // ---- meshes: triangles, which edges stick out, and a tree of boxes to search them
 
 /** Prepares a mesh for collision. `points` are already scaled; `tris` are index triples. Nothing here changes afterwards. */
-function buildMesh(points, tris) {
+function buildMesh(points, tris, precise = false) {
   const seen = new Map(), v = [], ids = points.map((p) => {
     const key = p.map((n) => Math.round(n * 1e5)).join();
-    if (!seen.has(key)) { seen.set(key, v.length / 3); v.push(Math.fround(p[0]), Math.fround(p[1]), Math.fround(p[2])); }
+    if (!seen.has(key)) { seen.set(key, v.length / 3); if (precise) v.push(...p); else v.push(Math.fround(p[0]), Math.fround(p[1]), Math.fround(p[2])); }
     return seen.get(key);
   });
   const at = (i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]];
@@ -43,8 +43,8 @@ function buildMesh(points, tris) {
   }
   const corner = new Array(v.length / 3).fill(false); // corners that at least one sharp edge runs into
   for (let i = 0; i < sharp.length; i++) if (sharp[i]) corner[tri[i]] = corner[i % 3 === 2 ? tri[i - 2] : tri[i + 1]] = true;
-  // The boxes are worked out from the same 32-bit places as the corners, so none is ever a hair too small.
-  const { nodes, order } = buildTree(v, 3, tri, STACK), lo = [0, 0, 0], hi = [0, 0, 0];
+  // The boxes are worked out from the same places as the corners, so none is ever a hair too small.
+  const { nodes, order } = buildTree(v, 3, tri, STACK, precise ? Float64Array : Float32Array), lo = [0, 0, 0], hi = [0, 0, 0];
   if (count) for (let k = 0; k < 3; k++) { lo[k] = Infinity; hi[k] = -Infinity; for (const i of tri) { lo[k] = Math.min(lo[k], v[i * 3 + k]); hi[k] = Math.max(hi[k], v[i * 3 + k]); } }
   return { v, tri, n, sharp, corner, order, nodes, lo, hi };
 }
@@ -1178,11 +1178,11 @@ const shapes = {
   /** height is the whole of it, round ends and all. */
   capsule: (r, height) => ({ type: 'capsule', r, h: Math.max(height / 2 - r, 0) }),
   /** positions: three numbers a corner. indices: three a triangle, or left out when the corners are already in threes. */
-  mesh(positions, indices = null, scale = [1, 1, 1]) {
+  mesh(positions, indices = null, scale = [1, 1, 1], { precise = false } = {}) {
     const points = [], tris = [], flip = scale[0] * scale[1] * scale[2] < 0, n = indices ? indices.length : positions.length / 3;
     for (let i = 0; i < positions.length; i += 3) points.push([positions[i] * scale[0], positions[i + 1] * scale[1], positions[i + 2] * scale[2]]);
     for (let i = 0; i + 2 < n; i += 3) { const [a, b, c] = indices ? [indices[i], indices[i + 1], indices[i + 2]] : [i, i + 1, i + 2]; tris.push(flip ? [a, c, b] : [a, b, c]); }
-    return { type: 'mesh', data: buildMesh(points, tris) };
+    return { type: 'mesh', data: buildMesh(points, tris, precise) };
   }
 };
 /** A shape round some geometry: { shape, offset } for addBody. type: box | sphere | capsule | mesh. */

@@ -651,6 +651,37 @@ async function loadBlockbench(d, opt) {
 // ---- from a model to flat lists the graphics card can use. One corner is 48 bytes: the same bytes are a vertex buffer and a texture.
 // words: 0-2 place, 3 normal, 4-5 uv, 6 tangent, 7 colour, 8-9 second uv, 10 material, 11 object
 const STRIDE = 12;
+function dressCorners(it, p, f, u, start, end, list) {
+  for (let q = start; q < end; q++) {
+    const k = list ? list[q] : q, o = (it.v + k) * STRIDE;
+    if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; }
+    if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; }
+    let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; }
+    u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object;
+  }
+}
+// Keep the common rigid transform hot across full poses and contiguous edits.
+function placeRigid(p, it, f, u, start, end, m, c, lo, hi) {
+  for (let q = start; q < end; q++) {
+    const k = q; const x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
+    const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
+    u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
+  }
+}
+// Keep the scan separate from posing, so the first local edit need not compile the whole pose loop again.
+function measureBlock(f, it, n, blocks, i) {
+  const start = (it.v + i * 1024) * STRIDE, end = (it.v + Math.min(n, (i + 1) * 1024)) * STRIDE;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let j = start; j < end; j += STRIDE) {
+    const x = f[j], y = f[j+1], z = f[j+2];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  const base = i * 6;
+  blocks[base] = x0; blocks[base+1] = y0; blocks[base+2] = z0;
+  blocks[base+3] = x1; blocks[base+4] = y1; blocks[base+5] = z1;
+}
 function normalsFor(pos, idx) { // smooth, weighted by area, joined where corners share a place
   const w = weld(pos, null).idx, acc = new Float32Array(pos.length); for (let i = 0; i < idx.length; i += 3) { const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; for (const k of [a, b, c]) { const j = w[k / 3] * 3; acc[j] += nx; acc[j + 1] += ny; acc[j + 2] += nz; } }
   const out = new Float32Array(pos.length); for (let i = 0; i < pos.length; i += 3) { const j = w[i / 3] * 3, l = Math.hypot(acc[j], acc[j + 1], acc[j + 2]) || 1; out[i] = acc[j] / l; out[i + 1] = acc[j + 1] / l; out[i + 2] = acc[j + 2] / l; } return out;
@@ -696,10 +727,12 @@ class Flat {
   }
   // the corner numbers of one object; a hidden one keeps its room in the list, with every triangle shrunk to nothing, so no mode has to know about it
   join(it) { if (it.batch) { this.layCopies(it); return; } const { idx } = this, { i, v, count } = it, I = it.prim.idx; if (it.hidden) { idx.fill(v, i, i + count); return; } for (let k = 0; k < count; k++) idx[i + k] = I[k] + v; if (it.flipped) for (let k = i; k < i + count; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } }
-  // everything about an object's corners that does not move; only: a list of them, or all
+  // everything about an object's corners that does not move; only: a list, a contiguous {start, length}, or all
   dress(it, only) {
     if (it.batch) return; // its shape and its list of places have all that (75)
-    const p = it.prim, { f, u } = this, n = only ? only.length : p.pos.length / 3; for (let q = 0; q < n; q++) { const k = only ? only[q] : q, o = (it.v + k) * STRIDE; if (p.uv) { f[o + 4] = p.uv[k * 2]; f[o + 5] = p.uv[k * 2 + 1]; } if (p.uv1) { f[o + 8] = p.uv1[k * 2]; f[o + 9] = p.uv1[k * 2 + 1]; } let c = 0xffffffff; if (p.col) { c = 0; for (let j = 0; j < 4; j++) c |= Math.round(clamp(p.col[k * 4 + j], 0, 1) * 255) << j * 8; } u[o + 7] = c; u[o + 10] = it.material; u[o + 11] = it.object; }
+    const p = it.prim, { f, u } = this, start = only?.start ?? 0, end = only ? start + only.length : p.pos.length / 3;
+    const list = only && only.start === undefined ? only : null;
+    dressCorners(it, p, f, u, start, end, list);
   }
   // put every node where it belongs at one moment. Returns each node's own settings.
   stand(anim, time) {
@@ -714,21 +747,60 @@ class Flat {
     if (!this.items.length) { this.bounds = { min: [-1, -1, -1], max: [1, 1, 1], centre: [0, 0, 0], radius: Math.sqrt(3) }; return; } // an empty scene still needs a size, for the lamps and the camera
     const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (const it of this.items) if (!it.batch) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], it.lo[k]); hi[k] = Math.max(hi[k], it.hi[k]); } for (const b of this.batches) b.reach(lo, hi); if (!lo.concat(hi).every(Number.isFinite)) throw bad('This file is damaged: some of its corners are not numbers.'); this.bounds = { min: lo, max: hi, centre: V.mul(V.add(lo, hi), .5), radius: Math.max(1e-6, V.len(V.sub(hi, lo)) / 2) };
   }
+  // Prepare bounds for a later edit without delaying the initial pose.
+  // An interrupted scan is completed on demand by place().
+  prepareBounds(it, limit = 16) {
+    if (it.batch || it.late || it.n < 32768 || it.blocks) return true;
+    const count = Math.ceil(it.n / 1024);
+    const pending = it.pendingBounds ||= { data: new Float32Array(count * 6), next: 0 };
+    const end = Math.min(count, pending.next + limit);
+    for (; pending.next < end; pending.next++) measureBlock(this.f, it, it.n, pending.data, pending.next);
+    if (pending.next < count) return false;
+    it.blocks = pending.data;
+    it.pendingBounds = null;
+    return true;
+  }
   place(it, W, weights, only) {
     if (it.batch) return this.layCopies(it);
     const p = it.prim, n = p.pos.length / 3, { f, u } = this, sk = this.model.nodes[it.node].skin >= 0 && p.joints && p.weights ? this.model.skins[this.model.nodes[it.node].skin] : null, mw = p.targets.length ? weights || this.model.meshes[this.model.nodes[it.node].mesh].weights || [] : [], lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; let m = W[it.node], J = null;
     const own = sk && this.byNode(this.model.nodes[it.node]) ? m : null, flip = (!sk || !!own) && M.det3(m) < 0; it.skin = this.model.nodes[it.node].skin; if (!only) it.late = false; if (sk) { J = this.jointsOf(it); m = new Array(16).fill(0); } this.turnOver(it, flip);
     // normals go by the cofactors, so uneven scaling stays right
     let c; const cof = () => { c = [m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8], m[2] * m[9] - m[1] * m[10], m[0] * m[10] - m[2] * m[8], m[1] * m[8] - m[0] * m[9], m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4]]; if (flip) c = c.map(x => -x); }; if (!sk) cof(); it.turn = sk ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : c;
-    for (let q = 0, many = only ? only.length : n; q < many; q++) {
-      const k = only ? only[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
+    const start = only?.start ?? 0, end = only ? start + only.length : n;
+    const list = only && only.start === undefined ? only : null;
+    if (!sk && !mw.length && !list && !p.tan) placeRigid(p, it, f, u, start, end, m, c, lo, hi);
+    else for (let q = start; q < end; q++) {
+      const k = list ? list[q] : q; let x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
       for (let j = 0; j < mw.length; j++) { const w = mw[j], t = p.targets[j]; if (!w || !t) continue; if (t.pos) { x += w * t.pos[k * 3]; y += w * t.pos[k * 3 + 1]; z += w * t.pos[k * 3 + 2]; } if (t.nrm) { a += w * t.nrm[k * 3]; b += w * t.nrm[k * 3 + 1]; d += w * t.nrm[k * 3 + 2]; } }
       if (sk) { m.fill(0); let s = 0; for (let j = 0; j < 4; j++) { const w = p.weights[k * 4 + j], q = J[p.joints[k * 4 + j]]; if (!w || !q) continue; s += w; for (let r = 0; r < 16; r++) m[r] += w * q[r]; } if (!s) for (let r = 0; r < 16; r++) m[r] = own ? own[r] : r % 5 ? 0 : 1; else if (Math.abs(s - 1) > .001) for (let r = 0; r < 16; r++) m[r] /= s; cof(); }
       const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
       u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
       if (p.tan) { const e = p.tan[k * 4], g = p.tan[k * 4 + 1], h = p.tan[k * 4 + 2]; u[o + 6] = pack(m[0] * e + m[4] * g + m[8] * h, m[1] * e + m[5] * g + m[9] * h, m[2] * e + m[6] * g + m[10] * h, flip ? -p.tan[k * 4 + 3] : p.tan[k * 4 + 3]); }
     }
-    if (only) for (let k = 0; k < 3; k++) { let a = 1e30, b = -1e30; for (let o = it.v * STRIDE + k, end = o + n * STRIDE; o < end; o += STRIDE) { const v = f[o]; if (v < a) a = v; if (v > b) b = v; } lo[k] = a; hi[k] = b; } it.lo = lo; it.hi = hi;
+    // Recalculate only the blocks touched by a partial edit. A full pose
+    // changes every point and invalidates all of the cached bounds.
+    if (!only) it.blocks = it.pendingBounds = null;
+    else if (n >= 32768) {
+      const size = 1024, count = Math.ceil(n / size), dirty = new Uint8Array(count);
+      if (!it.blocks || it.blocks.length !== count * 6) {
+        const pending = it.pendingBounds;
+        it.pendingBounds = null;
+        it.blocks = pending?.data ?? new Float32Array(count * 6);
+        dirty.fill(1, pending?.next ?? 0);
+      }
+      if (list) { for (const i of list) dirty[i >> 10] = 1; }
+
+      else dirty.fill(1, start >> 10, Math.ceil(end / size));
+      const blocks = it.blocks;
+      for (let i = 0; i < count; i++) {
+        const base = i * 6;
+        if (dirty[i]) measureBlock(f, it, n, blocks, i);
+        for (let k = 0; k < 3; k++) {
+          lo[k] = i ? Math.min(lo[k],blocks[base+k]) : blocks[base+k];
+          hi[k] = i ? Math.max(hi[k],blocks[base+k+3]) : blocks[base+k+3];
+        }
+      }
+    } else for (let k = 0; k < 3; k++) { let a = 1e30, b = -1e30; for (let o = it.v * STRIDE + k, end = o + n * STRIDE; o < end; o += STRIDE) { const v = f[o]; if (v < a) a = v; if (v > b) b = v; } lo[k] = a; hi[k] = b; } it.lo = lo; it.hi = hi;
   }
 }
 function sample(tr, t) {
@@ -741,10 +813,10 @@ function sample(tr, t) {
 // ---- the search tree the path tracer walks: boxes inside boxes, split where it saves most work (binned surface-area rule).
 // Self-contained on purpose: its own source text is what runs in the worker. A node is 16 numbers holding both children's boxes.
 // Child reference: 0 or more = another node; below 0 = a leaf that starts at triangle -(ref + 1), with its count alongside.
-function buildTree(pos, stride, idx, STACK) {
-  const n = idx.length / 3, B = 16, LEAF = 4, box = new Float32Array(n * 6), mid = new Float32Array(n * 3), order = new Uint32Array(n);
+function buildTree(pos, stride, idx, STACK, Bounds = Float32Array) {
+  const n = idx.length / 3, B = 16, LEAF = 4, box = new Bounds(n * 6), mid = new Float32Array(n * 3), order = new Uint32Array(n);
   for (let i = 0; i < n; i++) { order[i] = i; const a = idx[i * 3] * stride, b = idx[i * 3 + 1] * stride, c = idx[i * 3 + 2] * stride; for (let k = 0; k < 3; k++) { const x = pos[a + k], y = pos[b + k], z = pos[c + k], lo = x < y ? x < z ? x : z : y < z ? y : z, hi = x > y ? x > z ? x : z : y > z ? y : z; box[i * 6 + k] = lo; box[i * 6 + 3 + k] = hi; mid[i * 3 + k] = (lo + hi) / 2; } }
-  const nodes = new Float32Array(Math.max(1, n) * 16), cnt = new Uint32Array(B), bb = new Float64Array(B * 6), right = new Float64Array(B), area = (a, b, c) => a < 0 ? 0 : a * b + b * c + c * a;
+  const nodes = new Bounds(Math.max(1, n) * 16), cnt = new Uint32Array(B), bb = new Float64Array(B * 6), right = new Float64Array(B), area = (a, b, c) => a < 0 ? 0 : a * b + b * c + c * a;
   const bounds = (s, e) => { const r = [1e30, 1e30, 1e30, -1e30, -1e30, -1e30]; for (let i = s; i < e; i++) { const o = order[i] * 6; for (let k = 0; k < 3; k++) { if (box[o + k] < r[k]) r[k] = box[o + k]; if (box[o + 3 + k] > r[3 + k]) r[3 + k] = box[o + 3 + k]; } } return r; };
   let used = 1, deep = 0; const todo = []; // node, side, start, end, depth
   function split(s, e, depth) { // returns the middle, or -1 for a leaf
@@ -1659,7 +1731,7 @@ class Engine {
     const m = c.matrix ? [...c.matrix] : M.look(c.position || [0, 0, 5], c.target || [0, 0, 0], c.up), a = w / h; for (let k = 0; k < 3; k++) { const l = Math.hypot(m[k * 4], m[k * 4 + 1], m[k * 4 + 2]) || 1; for (let j = 0; j < 3; j++) m[k * 4 + j] /= l; m[k * 4 + 3] = 0; } m[15] = 1; let hw, hh, ox, oy, flat, near = c.near; const P = c.projectionMatrix, round = traced ? { equirect: 2, fisheye: 3 }[c.projection] || 0 : 0;
     if (P) { flat = Math.abs(P[11]) < 1e-9; hw = 1 / P[0]; hh = 1 / P[5]; ox = flat ? -P[12] / P[0] : P[8] / P[0]; oy = flat ? -P[13] / P[5] : P[9] / P[5]; if (near == null) near = flat ? (P[14] + 1) / P[10] : P[14] / (P[10] - 1); }
     else { flat = c.projection === 'orthographic'; if (round) { const f = c.fov || Math.PI, lo = c.longitude || [-Math.PI, Math.PI], la = c.latitude || [-Math.PI / 2, Math.PI / 2]; if (round === 2) { hw = (lo[1] - lo[0]) / 2; hh = (la[1] - la[0]) / 2; } else { hw = hh = f / 2; } } else if (flat) { hh = (c.orthoHeight || 2) / 2; hw = hh * a; } else if (c.lens) { const t = (c.sensor || 36) / 2 / c.lens, fit = c.sensorFit && c.sensorFit !== 'auto' ? c.sensorFit : a >= 1 ? 'horizontal' : 'vertical'; if (fit === 'horizontal') { hw = t; hh = t / a; } else { hh = t; hw = t * a; } } else { hh = Math.tan((c.fovY || .69) / 2); hw = hh * a; } const big = 2 * Math.max(hw, hh); ox = (c.shiftX || 0) * big; oy = (c.shiftY || 0) * big; if (round) { const lo = c.longitude || [-Math.PI, Math.PI], la = c.latitude || [-Math.PI / 2, Math.PI / 2]; ox = round === 2 ? (lo[0] + lo[1]) / 2 : 0; oy = round === 2 ? (la[0] + la[1]) / 2 : 0; } }
-    const V0 = M.inv(m), b = this.flat ? this.flat.bounds : { centre: [0, 0, 0], radius: 1 }, d = -M.point(V0, b.centre)[2], r = b.radius * 7.2; let n = Math.max(d - b.radius * 1.05, (d + r) * 5e-4, 1e-6), f = Math.max(d + r, n * 2); if (flat) n = d - r; else if (low != null) n = Math.max(Math.min(n, Math.abs(m[13] - low) * .5), (d + r) * 2e-4); if (near != null) n = flat ? Math.max(n, near) : Math.max(n, near); if (c.far) f = Math.max(n * 1.001 + 1e-6, Math.min(f, c.far)); if (f <= n) f = n + r; let ap = c.aperture || 0; if (c.fStop && c.lens) ap = c.lens / 1000 / c.fStop / 2;
+    const V0 = M.inv(m), b = this.flat ? this.flat.bounds : { centre: [0, 0, 0], radius: 1 }, d = -M.point(V0, b.centre)[2], r = b.radius * 7.2; let n = Math.max(d - b.radius * 1.05, (d + r) * 5e-4, 1e-6), f = Math.max(d + r, n * 2); if (flat) n = d - r; else if (low != null) n = Math.max(Math.min(n, Math.abs(m[13] - low) * .5), (d + r) * 2e-4); if (!flat && !P && !traced && Number.isFinite(c.maxAutoNear) && c.maxAutoNear > 0) n = Math.min(n, Math.max(1e-6, c.maxAutoNear)); if (near != null) n = Math.max(n, near); if (c.far) f = Math.max(n * 1.001 + 1e-6, Math.min(f, c.far)); if (f <= n) f = n + r; let ap = c.aperture || 0; if (c.fStop && c.lens) ap = c.lens / 1000 / c.fStop / 2;
     return { m, V: V0, hw, hh, ox, oy, flat, kind: round || (flat ? 1 : 0), near: n, far: f, clip: near ?? (flat ? n : 0), eye: [m[12], m[13], m[14]], fwd: [-m[8], -m[9], -m[10]], dof: [ap, c.focus || d], P: (jx = 0, jy = 0) => M.proj(hw, hh, ox + jx * hw, oy + jy * hh, n, f, flat) };
   }
 
@@ -2023,10 +2095,13 @@ function expandRGB(colours, count, out = new Float32Array(count * 4), at = 0) {
 // What an edit asks for, checked before anything is touched. Numbering is the caller's own: `from` leads back to it where corners were split on opening.
 function checkMesh(p, d) {
   if (!d || typeof d !== 'object') throw unsure('Say what to change: positions, normals, colours, uvs or indices.'); const now = p.from ? p.given : p.pos.length / 3, r = d.range; let start = 0, count, n = now;
-  if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices) throw unsure('A range is for corners only: send indices without one.'); }
+  if (r) { start = r.start; count = r.count; if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > now) throw unsure(`That range is outside the mesh, which has ${now} corners.`); if (d.indices || r.indexStart != null) {
+      if (!d.indices || !Number.isInteger(r.indexStart) || r.indexStart < 0 || r.indexStart % 3 || r.indexStart + d.indices.length > p.idx.length) throw unsure('Give an indexStart on a triangle boundary and indices that fit.');
+      if (p.from || p.joints || p.targets.length || p.tan || !d.positions || !d.normals) throw unsure('A triangle range needs an indexed static mesh with positions and normals and no tangents.');
+    } }
   else { if (d.positions) n = numbers(d.positions, 'positions', 3).length / 3; count = n; }
-  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (r && d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count);
-  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.colours && !d.indices && !d.joints && !d.weights) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
+  if (!n) throw unsure('A mesh cannot be emptied: hide its node with setVisible() instead.'); if (r && d.positions) numbers(d.positions, 'positions', 3, count); if (d.normals) numbers(d.normals, 'normals', 3, count); if (d.uvs) numbers(d.uvs, 'uvs', 2, count); if (d.uvs1) numbers(d.uvs1, 'uvs1', 2, count);
+  if (d.colours) numbers(d.colours, 'colours', d.colours.length === count * 3 ? 3 : 4, count); if (!d.positions && !d.normals && !d.uvs && !d.uvs1 && !d.colours && !d.indices && !d.joints && !d.weights) throw unsure('Say what to change: positions, normals, colours, uvs or indices.');
   let idx = d.indices || null; if (idx) { if (!idx.length || idx.length % 3) throw unsure('indices must hold three numbers for each triangle.'); for (let i = 0; i < idx.length; i++) if (!(idx[i] >= 0 && idx[i] < n) || idx[i] % 1) throw unsure(`indices points at a corner that is not there, at ${i}.`); const was = p.from || p.idx; if (n === now && idx.length === was.length) { let i = 0; while (i < idx.length && idx[i] === was[i]) i++; if (i === idx.length) idx = null; } }
   else if (n !== now) { if (n % 3) throw unsure('Send indices when the number of corners changes.'); idx = Uint32Array.from({ length: n }, (_, i) => i); }
   if (r && (d.joints || d.weights)) throw unsure('A range is for corners only: send joints and weights for the whole mesh.'); const bones = bonesOf(d, n); if (n !== now && (p.targets.length || p.joints && !bones)) throw unsure(p.targets.length ? 'The number of corners in a morphing mesh cannot change: open the model again.' : 'Send joints and weights too when the number of corners in a skinned mesh changes.'); return { start, count, n, idx, bones };
@@ -2102,27 +2177,52 @@ const EDIT = {
   sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; this.bendAgain(); gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
 
   updateMesh(target, data) {
-    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); return checkMesh(p, data); };
+    let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); if (data?.range && data.indices && flat.items.some(it => it.prim === p && it.batch)) throw unsure('A triangle range cannot edit copies.'); return checkMesh(p, data); };
     if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange();
     // An immediate edit can use the first check. Earlier queued edits may have changed the mesh by the time this one runs.
     let checked = find();
-    this.edit(() => { const shape = checked || find(); this.reshape(p, data, shape); }, () => { checked = null; data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
+    this.edit(() => { const shape = checked || find(); this.reshape(p, data, shape); }, () => { checked = null; data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'uvs1', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
   },
   reshape(p, d, { start, count, n, idx, bones }) {
     p.rev = (p.rev || 0) + 1; if (bones) Object.assign(p, bones);
     const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals;
-    if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
+    if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'uv1', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
+    if (idx && d.range) {
+      const first = d.range.indexStart;
+      if (!p.ownOrder) { p.idx = Uint32Array.from(p.idx); p.ownOrder = true; }
+      p.idx.set(idx, first); p.tree = p.near = null;
+      // Read back the owned range: the caller may have supplied an overlapping view.
+      const order = p.idx.subarray(first, first + idx.length);
+      for (const it of mine) {
+        it.tree = null;
+        const at = it.i + first, base = it.v;
+        if (it.hidden) flat.idx.fill(base, at, at + order.length);
+        else if (it.flipped) {
+          for (let k = 0; k < order.length; k += 3) {
+            flat.idx[at+k] = base + order[k];
+            flat.idx[at+k+1] = base + order[k+2];
+            flat.idx[at+k+2] = base + order[k+1];
+          }
+        } else if (!base) flat.idx.set(order, at);
+        else for (let k = 0; k < order.length; k++) flat.idx[at+k] = base + order[k];
+        if (this.onCard) this.sendOrder(at, order.length);
+      }
+      idx = null;
+    }
     if (idx) { // another set of triangles: made afresh, as when it was opened
       const same = n === (p.from ? p.given : p.pos.length / 3), was = (a, w) => { if (!a || !same) return null; if (!p.from) return a; const o = new Float32Array(n * w); for (let i = 0; i < p.from.length; i++) for (let k = 0; k < w; k++) o[p.from[i] * w + k] = a[i * w + k]; return o; };
-      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: was(p.uv1, 2), col: d.colours ? (d.colours.length === count * 3 ? expandRGB(d.colours, count) : Float32Array.from(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), from: null, near: null, tree: null };
+      let q = { ...p, pos: d.positions ? Float32Array.from(d.positions) : was(p.pos, 3), nrm: d.normals ? Float32Array.from(d.normals) : null, uv: d.uvs ? Float32Array.from(d.uvs) : was(p.uv, 2), uv1: d.uvs1 ? Float32Array.from(d.uvs1) : was(p.uv1, 2), col: d.colours ? (d.colours.length === count * 3 ? expandRGB(d.colours, count) : Float32Array.from(d.colours)) : was(p.col, 4), tan: null, idx: Uint32Array.from(idx), ownOrder: true, from: null, near: null, tree: null };
       if (!q.nrm) q = p.joints || p.targets.length ? { ...q, nrm: normalsFor(q.pos, q.idx) } : { ...facet(q), from: q.idx, given: n }; if (wants(q)) q.tan = tangentsFor(q); let nv = 0, ni = 0; for (const it of flat.items) { if (it.batch) continue; const x = it.prim === p ? q : it.prim; nv += x.pos.length / 3; ni += x.idx.length; } if (nv > 2e7 || ni > 3e7) throw new FuseError('too-big', 'That would make the model too big: the limit is ten million triangles.');
       const fits = q.pos.length === p.pos.length && q.idx.length === p.idx.length; Object.assign(p, q); if (p.faced) outward(p); if (fits) for (const it of mine) { flat.u.fill(0, it.v * STRIDE, (it.v + it.n) * STRIDE); flat.join(it); flat.dress(it); } else flat.relay(p); flat.again(mine); for (const it of mine) it.tree = null;
       if (this.onCard) if (fits) for (const it of mine) { this.sendCorners(it.v, it.v + it.n); this.sendOrder(it.i, it.count); } else this.sendAll(); this.altered('now'); return;
     }
     // the same triangles: only the numbers change
-    const N = p.pos.length / 3, F = p.from; let moved = null; if (!whole) { moved = []; if (F) { for (let i = 0; i < N; i++) if (F[i] >= start && F[i] < start + count) moved.push(i); } else for (let i = start; i < start + count; i++) moved.push(i); }
+    const N = p.pos.length / 3, F = p.from; let moved = null; if (!whole && !F && (!d.positions || d.normals)) {
+      // A contiguous edit with its own normals needs no per-corner lookup.
+      moved = { start, length: count };
+    } else if (!whole) { moved = []; if (F) { for (let i = 0; i < N; i++) if (F[i] >= start && F[i] < start + count) moved.push(i); } else for (let i = start; i < start + count; i++) moved.push(i); }
     if (d.positions && !d.normals && !p.near) p.near = meeting(p); const put = (a, s, w) => { if (!F) { a.set(s, start * w); return; } const go = i => { const j = (F[i] - start) * w; for (let k = 0; k < w; k++) a[i * w + k] = s[j + k]; }; if (moved) moved.forEach(go); else for (let i = 0; i < N; i++) go(i); };
-    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.colours) {
+    if (d.positions) { put(p.pos, d.positions, 3); if (p.tree) p.tree.old = true; } if (d.uvs) put(p.uv ||= new Float32Array(N * 2), d.uvs, 2); if (d.uvs1) put(p.uv1 ||= new Float32Array(N * 2), d.uvs1, 2); if (d.colours) {
       const rgb = d.colours.length === count * 3;
       p.col ||= new Float32Array(N * 4).fill(1);
       if (rgb && !F && d.colours.buffer !== p.col.buffer) expandRGB(d.colours, count, p.col, start * 4);
@@ -2130,7 +2230,7 @@ const EDIT = {
     }
     if (d.normals) { put(p.nrm, d.normals, 3); if (p.near) if (p.from) p.near.fresh = false; else p.near = null; } else if (d.positions) moved = shadeAgain(p, moved && moved.length * 2 < N ? moved : null);
     if (whole && (p.tan || wants(p)) && p.uv && (d.positions || d.normals || d.uvs)) p.tan = tangentsFor(p); if (moved && !moved.length) return; // a corner no triangle uses
-    let lo = 0, hi = N; if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.positions ? 'soon' : null);
+    let lo = 0, hi = N; if (moved && moved.start !== undefined) { lo = start; hi = start + count; } else if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.uvs1 || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.range && d.indices ? 'now' : d.positions ? 'soon' : null);
   },
 
   setTransform(target, to) {
@@ -2414,10 +2514,10 @@ const unturn = (R, v) => [R[0] * v[0] + R[3] * v[1] + R[6] * v[2], R[1] * v[0] +
 // ---- meshes: triangles, which edges stick out, and a tree of boxes to search them
 
 /** Prepares a mesh for collision. `points` are already scaled; `tris` are index triples. Nothing here changes afterwards. */
-function buildMesh(points, tris) {
+function buildMesh(points, tris, precise = false) {
   const seen = new Map(), v = [], ids = points.map((p) => {
     const key = p.map((n) => Math.round(n * 1e5)).join();
-    if (!seen.has(key)) { seen.set(key, v.length / 3); v.push(Math.fround(p[0]), Math.fround(p[1]), Math.fround(p[2])); }
+    if (!seen.has(key)) { seen.set(key, v.length / 3); if (precise) v.push(...p); else v.push(Math.fround(p[0]), Math.fround(p[1]), Math.fround(p[2])); }
     return seen.get(key);
   });
   const at = (i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]];
@@ -2437,8 +2537,8 @@ function buildMesh(points, tris) {
   }
   const corner = new Array(v.length / 3).fill(false); // corners that at least one sharp edge runs into
   for (let i = 0; i < sharp.length; i++) if (sharp[i]) corner[tri[i]] = corner[i % 3 === 2 ? tri[i - 2] : tri[i + 1]] = true;
-  // The boxes are worked out from the same 32-bit places as the corners, so none is ever a hair too small.
-  const { nodes, order } = buildTree(v, 3, tri, STACK), lo = [0, 0, 0], hi = [0, 0, 0];
+  // The boxes are worked out from the same places as the corners, so none is ever a hair too small.
+  const { nodes, order } = buildTree(v, 3, tri, STACK, precise ? Float64Array : Float32Array), lo = [0, 0, 0], hi = [0, 0, 0];
   if (count) for (let k = 0; k < 3; k++) { lo[k] = Infinity; hi[k] = -Infinity; for (const i of tri) { lo[k] = Math.min(lo[k], v[i * 3 + k]); hi[k] = Math.max(hi[k], v[i * 3 + k]); } }
   return { v, tri, n, sharp, corner, order, nodes, lo, hi };
 }
@@ -3572,11 +3672,11 @@ const shapes = {
   /** height is the whole of it, round ends and all. */
   capsule: (r, height) => ({ type: 'capsule', r, h: Math.max(height / 2 - r, 0) }),
   /** positions: three numbers a corner. indices: three a triangle, or left out when the corners are already in threes. */
-  mesh(positions, indices = null, scale = [1, 1, 1]) {
+  mesh(positions, indices = null, scale = [1, 1, 1], { precise = false } = {}) {
     const points = [], tris = [], flip = scale[0] * scale[1] * scale[2] < 0, n = indices ? indices.length : positions.length / 3;
     for (let i = 0; i < positions.length; i += 3) points.push([positions[i] * scale[0], positions[i + 1] * scale[1], positions[i + 2] * scale[2]]);
     for (let i = 0; i + 2 < n; i += 3) { const [a, b, c] = indices ? [indices[i], indices[i + 1], indices[i + 2]] : [i, i + 1, i + 2]; tris.push(flip ? [a, c, b] : [a, b, c]); }
-    return { type: 'mesh', data: buildMesh(points, tris) };
+    return { type: 'mesh', data: buildMesh(points, tris, precise) };
   }
 };
 /** A shape round some geometry: { shape, offset } for addBody. type: box | sphere | capsule | mesh. */

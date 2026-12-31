@@ -94,6 +94,7 @@ of its main object when the scene is much wider; `pictures: [{ bitmap }]` with `
 Give either `matrix` (camera to world, 16) or `position`, `target` and `up`. Also:
 `projection: 'perspective' | 'orthographic' | 'equirect' | 'fisheye'`, `fovY`, or `lens` + `sensor` (both mm) + `sensorFit: 'auto' | 'horizontal' | 'vertical'` as in Blender, `orthoHeight` (metres
 seen from bottom to top), `shiftX`, `shiftY` (parts of the longer side, as Blender), `near`, `far`, `focus` (metres), `aperture` (lens radius in metres; or `fStop` with `lens`).
+`maxAutoNear` (positive metres) caps the automatic near distance for perspective previews in very large scenes. An explicit near distance still sets a minimum. Smaller values reduce depth precision. Orthographic views, custom projection matrices and traced renders stay unchanged.
 `projectionMatrix` (16 numbers, column-major, OpenGL clip space) replaces `fovY`, `lens`, the shifts, `orthoHeight`, `near` and `far`. It may be off-centre, and may be
 perspective or orthographic; the path tracer builds its rays from the same numbers, so every mode lines up.
 
@@ -236,9 +237,9 @@ The same as `warm`, then each mode is drawn once at 16 dots across, out of sight
 For an editor built on the engine: change the model where it lies, without `load()`. New in 0.8.0. All of it is taken at once and the live view draws again by itself. An edit made while `render()` is drawing waits until that picture is finished; if it then fails, `error` is fired.
 A mesh or a node is named by its number in the file, from 0, or by its name (the first one with it). In a scene description without `nodes`, mesh `i` is on node `i`. A mistake throws a `FuseError` that says what is wrong, and leaves the model as it was.
 
-**`engine.updateMesh(target, { positions, normals?, colours?, uvs?, indices?, range?, part? })`** changes the corners of a mesh, for every node that shows it. Give any one or more of the lists; they are copied.
-- `positions` and `normals` have three numbers for each corner, `uvs` two, `colours` three or four (linear, 0 to 1). They are in the mesh's own space, numbered as in the file, even where the engine split corners to keep edges sharp.
-- `range: { start, count }` says the lists hold only that run of corners. This is the one for sculpting: only what changed, and what it shades, is worked out and sent. It cannot go with `indices`.
+**`engine.updateMesh(target, { positions, normals?, colours?, uvs?, uvs1?, indices?, range?, part? })`** changes the corners of a mesh, for every node that shows it. Give any one or more of the lists; they are copied.
+- `positions` and `normals` have three numbers for each corner, `uvs` and `uvs1` two each, `colours` three or four (linear, 0 to 1). They are in the mesh's own space, numbered as in the file, even where the engine split corners to keep edges sharp.
+- `range: { start, count }` says the lists hold only that run of corners. This is the one for sculpting: only what changed, and what it shades, is worked out and sent. To replace triangles as well, supply `range.indexStart` (a multiple of three) and `indices` using absolute mesh vertex numbers. This requires positions and normals on a static indexed mesh without copies or tangents. The new triangles must fit the existing index buffer.
 - Without `normals` they are worked out again. A file that came with normals keeps its hard edges hard and its smooth ones smooth; one without is split by angle, as when it was opened. Sending your own is quicker.
 - When the number of corners or triangles changes, the buffers are made again. Send `indices`, or the corners are taken in threes. Send `uvs` and `colours` too, as the old ones no longer fit.
 - `part` is needed when a mesh has more than one, which in a glTF means more than one material.
@@ -875,6 +876,19 @@ A file of its own (`import FuseTerrain from 'fuse-engine/terrain'`), with no pag
 - **`height(x, y, z, fine)`** is metres above the sea at the place under a point, or above the middling ground of a dry world. `fine` leaves out what is smaller than that many metres.
 - **`build({ detail })`** gives `{ positions, normals, colours, indices, heights, low, high }`, one joined mesh. `detail` is the squares along each of the six sides of a ball, or along the longer side of flat land. More detail sharpens the land and does not move it. Colours are light, not screen colours.
 - **`water({ detail })`** gives the sea in the same way, or null when it is dry. `glows` says it is lava. The sea lies exactly on the radius or on the plane.
+
+For collision on a large surface, the fourth argument to `shapes.mesh(positions, indices, scale, { precise: true })` keeps double precision for the points and the boxes used for hit tests. This costs more memory. Keep the points close to their patch origin and put the body at that origin.
+
+For a large world, choose patches in the same coordinate system as the recipe. With a perspective camera, use the height of the viewport in pixels divided by twice the tangent of half the vertical field of view in radians.
+
+    const pixels = height / (2 * Math.tan(fovY / 2));
+    const selection = world.patches({ eye, pixels, limit: 64 });
+    const meshes = selection.draw.map(tile => world.patch(tile, { water: true }));
+
+- Pass the last selection’s `split` array as `previous` to reduce changes close to a boundary. The limit counts land patches, from one for a plane or six for a sphere up to 128. Allow room for water separately.
+- For asynchronous loading, supply `ready(tile)`. Missing children go in `pending`. The parent stays in `draw` until the four children are ready. Load the root patches first.
+- Each patch has 33 by 33 ground points. Add `origin` to its positions or place the mesh at that offset. Use the same offset for its optional `water` mesh. The extra triangles at the rim hide joins between levels of detail. Use `skirt: false` for collision geometry without the rim or sea.
+- In a source checkout, `terrain/stream.mjs` provides `patchPool()` for sharing two module workers and `patchStream(world, changed, failed, pool)` for a single world. Call `view({ eye, pixels, limit })` when the camera moves or `changed` runs. Keep the last surface if `draw` is empty. For a gradual change, call `advance(previousDraw, draw, limit)` each frame, keeping its result as the next `previousDraw` until it returns the target array itself. Call `close()` on each stream when leaving the scene.
 
 The same recipe is the same land in every browser and every version, so a game can keep the recipe and not the mesh. A ball of 24,578 points takes about 0.1 s on a Raspberry Pi 5.
 

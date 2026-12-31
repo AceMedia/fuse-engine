@@ -368,7 +368,17 @@ export async function editing({ page, ok }) {
     // sizes, places and hiding, with two meshes
     const two = { ...cube(), name: 'Two', material: 1, matrix: [.5, 0, 0, 0, 0, .5, 0, 0, 0, 0, .5, 0, 2, 0, 0, 1] }, ball = (() => { const S = 12, B = [], I = []; for (let y = 0; y <= S; y++) for (let x = 0; x <= S; x++) { const p = x / S * 2 * Math.PI, t = y / S * Math.PI; B.push(Math.sin(t) * Math.cos(p), Math.cos(t), -Math.sin(t) * Math.sin(p)); } for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = y * (S + 1) + x; I.push(q, q + S + 1, q + 1, q + 1, q + S + 1, q + S + 2); } return { positions: new Float32Array(B), normals: new Float32Array(B), indices: new Uint32Array(I) }; })(); await e.load(scene(cube(), two), { frame: false }); e.updateMesh('Cube', ball); await same('more corners', scene({ ...ball, material: 0 }, two)); const M = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, -1, 0, -2, .5, 0, 1]; e.setTransform('Two', M); await same('moved and mirrored', scene({ ...ball, material: 0 }, { ...two, matrix: M })); e.setVisible(0, false); const only = await pic(e, 'solid'); e.setVisible(0, true); await same('hidden and shown', scene({ ...ball, material: 0 }, { ...two, matrix: M })); out.hides = gap(only, await pic(e, 'solid'));
     // Rendered: a still picture after an edit is the new shape alone, with nothing left of the old
-    e.setOptions({ samples: 8, denoise: false }); d = done(); e.setMode('rendered'); await d; const before = look(); e.updateMesh('Cube', cube()); await rest(300); while (!(e.treeAt === e.geometry && !e.waitingTrace && e.traced && e.live.T.n >= 8)) await rest(20); const now = look(); await fresh.load(scene(cube(), { ...two, matrix: M }), { frame: false }); const want = (await fresh.render({ width: 320, height: 200, mode: 'rendered', samples: 8, camera: e.getCamera(), denoise: false })).data; out.trace = [gap(before, now), gap(now, want)]; no(); e.stop();
+    e.setOptions({ samples: 8, denoise: false }); d = done(); e.setMode('rendered'); await d; const before = look(), was = e.geometry;
+    // The sample count reaches eight before the GPU presents the picture.
+    // Wait for the new geometry's completed frame, including on slower cards.
+    const presented = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { off(); reject(Error('The edited picture did not finish')); }, 30000);
+      const off = e.on('progress', p => {
+        if (p.state !== 'done' || e.geometry === was || e.treeAt !== e.geometry || e.waitingTrace || !e.traced || e.live.T.n < 8) return;
+        clearTimeout(timer); off(); resolve();
+      });
+    });
+    e.updateMesh('Cube', cube()); await presented; const now = look(); await fresh.load(scene(cube(), { ...two, matrix: M }), { frame: false }); const want = (await fresh.render({ width: 320, height: 200, mode: 'rendered', samples: 8, camera: e.getCamera(), denoise: false })).data; out.trace = [gap(before, now), gap(now, want)]; no(); e.stop();
     // the cost, against opening the model again
     const g = 316, W = z => { const p = new Float32Array((g + 1) ** 2 * 3), n = p.slice(), I = new Uint32Array(g * g * 6); let k = 0, i = 0; for (let y = 0; y <= g; y++) for (let x = 0; x <= g; x++, i += 3) { p[i] = x / g * 2 - 1; p[i + 1] = y / g * 2 - 1; p[i + 2] = Math.sin(p[i] * 9) * z; n[i + 2] = 1; } for (let y = 0; y < g; y++) for (let x = 0; x < g; x++) { const q = y * (g + 1) + x; I.set([q, q + 1, q + g + 1, q + 1, q + g + 2, q + g + 1], k); k += 6; } return { positions: p, normals: n, indices: I, material: 0 }; }, big = W(.1), next = W(.2); const quiet = await FuseEngine.create({ warm: false }), glb = m => { const n = m.positions.length / 3, J = JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 }] }], buffers: [{ byteLength: n * 24 + m.indices.byteLength }], bufferViews: [[0, n * 12], [n * 12, n * 12], [n * 24, m.indices.byteLength]].map(([byteOffset, byteLength]) => ({ buffer: 0, byteOffset, byteLength })), accessors: [{ bufferView: 0, componentType: 5126, count: n, type: 'VEC3' }, { bufferView: 1, componentType: 5126, count: n, type: 'VEC3' }, { bufferView: 2, componentType: 5125, count: m.indices.length, type: 'SCALAR' }] }), t = new TextEncoder().encode(J.padEnd(Math.ceil(J.length / 4) * 4)), o = new Uint8Array(28 + t.length + n * 24 + m.indices.byteLength), v = new DataView(o.buffer), at = 28 + t.length; [0x46546c67, 2, o.length, t.length, 0x4e4f534a].forEach((x, i) => v.setUint32(i * 4, x, true)); o.set(t, 20); v.setUint32(at - 8, o.length - at, true); v.setUint32(at - 4, 0x4e4942, true); [m.positions, m.normals, m.indices].reduce((a, x) => (o.set(new Uint8Array(x.buffer), a), a + x.byteLength), at); return o; };
     e.dispose(); fresh.dispose(); await quiet.load(scene(big)); quiet.setCamera({ position: [0, 0, 3], target: [0, 0, 0], fovY: .8 }); const mid = async (f, n = 11) => { const t = []; for (let i = 0; i < n; i++) { const s = performance.now(); await f(i); quiet.gl.finish(); t.push(performance.now() - s); } return +t.sort((x, y) => x - y)[n >> 1].toFixed(2); }, u = d => quiet.updateMesh(0, d);
@@ -919,4 +929,50 @@ export async function planet({ page, ok }) {
     } finally { engine.dispose(); canvas.remove(); }
   });
   ok('round a planet, head above feet', r.count === 180 && r.low < -10.8 && r.min > 1 && r.max < .1 && r.ground === 'planet', r);
+}
+
+// A streamed tile shares a mesh with another tile. Replacing the second
+// tile, including its triangle order, must match loading both from scratch.
+export async function terrainPatches({ page, ok }) {
+  const result = await page.evaluate(async () => {
+    const { create } = await import('/dist/fuse-terrain.mjs');
+    const engine = await FuseEngine.create({ warm: false });
+    const fresh = await FuseEngine.create({ warm: false });
+    const errors = [];
+    for (const e of [engine, fresh]) e.on('error', x => errors.push(String(x)));
+    const shape = { half: [5000, 5000], up: [1, 1] };
+    function tile(seed, x) {
+      const mesh = create({ seed, sea: 0, relief: .05 }, shape).patch({ face: 0, level: 1, x, y: 0 });
+      const { positions, normals, colours, indices, origin } = mesh;
+      for (let i = 0; i < positions.length; i++) positions[i] += origin[i % 3];
+      return { positions, normals, colours, indices };
+    }
+    const first = tile(1, 0), old = tile(1, 1), next = tile(19, 1);
+    const count = first.positions.length / 3;
+    for (const part of [old, next]) for (let i = 0; i < part.indices.length; i++) part.indices[i] += count;
+    for (const attr of ['positions', 'normals', 'colours']) {
+      const data = next[attr];
+      next[attr] = data.map((_, i) => data[3 * (count - 1 - Math.floor(i / 3)) + i % 3]);
+    }
+    next.indices = next.indices.map(k => 3 * count - 1 - k);
+    const scene = part => {
+      const mesh = { material: 0 };
+      for (const k of Object.keys(first)) mesh[k] = new first[k].constructor([...first[k], ...part[k]]);
+      return { materials: [{ colour: [1, 1, 1, 1] }], meshes: [mesh] };
+    };
+    const camera = { position: [-2500, 8200, 3500], target: [-2500, 0, 0], fovY: .85 };
+    const draw = e => e.render({ width: 256, height: 160, camera, mode: 'preview', samples: 2 }).then(p => p.data);
+    try {
+      await engine.load(scene(old));
+      const before = await draw(engine);
+      engine.updateMesh(0, { ...next, range: { start: count, count, indexStart: first.indices.length } });
+      const after = await draw(engine);
+      await fresh.load(scene(next));
+      const expected = await draw(fresh);
+      return { card: engine.g.card, changed: after.filter((v, i) => before[i] !== v).length,
+        different: after.filter((v, i) => expected[i] !== v).length, gl: [engine.gl.getError(), fresh.gl.getError()], errors };
+    } finally { engine.dispose(); fresh.dispose(); }
+  });
+  ok('the second terrain patch changed the picture', result.changed > 100, result);
+  ok('the edited surface matches a fresh one', !result.different && !result.errors.length && !result.gl.some(Boolean), result);
 }

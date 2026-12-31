@@ -1,10 +1,10 @@
 // ---- the search tree the path tracer walks: boxes inside boxes, split where it saves most work (binned surface-area rule).
 // Self-contained on purpose: its own source text is what runs in the worker. A node is 16 numbers holding both children's boxes.
 // Child reference: 0 or more = another node; below 0 = a leaf that starts at triangle -(ref + 1), with its count alongside.
-function buildTree(pos, stride, idx, STACK) {
-  const n = idx.length / 3, B = 16, LEAF = 4, box = new Float32Array(n * 6), mid = new Float32Array(n * 3), order = new Uint32Array(n);
+function buildTree(pos, stride, idx, STACK, Bounds = Float32Array) {
+  const n = idx.length / 3, B = 16, LEAF = 4, box = new Bounds(n * 6), mid = new Float32Array(n * 3), order = new Uint32Array(n);
   for (let i = 0; i < n; i++) { order[i] = i; const a = idx[i * 3] * stride, b = idx[i * 3 + 1] * stride, c = idx[i * 3 + 2] * stride; for (let k = 0; k < 3; k++) { const x = pos[a + k], y = pos[b + k], z = pos[c + k], lo = x < y ? x < z ? x : z : y < z ? y : z, hi = x > y ? x > z ? x : z : y > z ? y : z; box[i * 6 + k] = lo; box[i * 6 + 3 + k] = hi; mid[i * 3 + k] = (lo + hi) / 2; } }
-  const nodes = new Float32Array(Math.max(1, n) * 16), cnt = new Uint32Array(B), bb = new Float64Array(B * 6), right = new Float64Array(B), area = (a, b, c) => a < 0 ? 0 : a * b + b * c + c * a;
+  const nodes = new Bounds(Math.max(1, n) * 16), cnt = new Uint32Array(B), bb = new Float64Array(B * 6), right = new Float64Array(B), area = (a, b, c) => a < 0 ? 0 : a * b + b * c + c * a;
   const bounds = (s, e) => { const r = [1e30, 1e30, 1e30, -1e30, -1e30, -1e30]; for (let i = s; i < e; i++) { const o = order[i] * 6; for (let k = 0; k < 3; k++) { if (box[o + k] < r[k]) r[k] = box[o + k]; if (box[o + 3 + k] > r[3 + k]) r[3 + k] = box[o + 3 + k]; } } return r; };
   let used = 1, deep = 0; const todo = []; // node, side, start, end, depth
   function split(s, e, depth) { // returns the middle, or -1 for a leaf

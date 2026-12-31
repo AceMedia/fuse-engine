@@ -17,6 +17,10 @@ Not released yet
 
 * A body can have damping of its own, and setKind changes whether it stands still, falls or is carried.
 
+* I fixed props that rocked for ever when they lay on one side. They settle and sleep.
+
+* A carried body can say how near it starts to meet things, with near, and moveTo can take a long move as a jump, so it does not fling what is there.
+
 * I added an aces view, for games that were lit for that film curve.
 
 * I made Rendered up to several times faster on a busy page. The wait for the graphics card was counted as work, so a page doing other things got a row at a time. The wait is now measured by itself, once a second, and what is asked for at a time stays as short as it was.

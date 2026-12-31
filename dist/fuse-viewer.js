@@ -2824,7 +2824,7 @@ function boxMesh(A, mesh, margin, out) {
   });
 }
 
-/** Keeps at most four contacts for each direction: the deepest, then the ones that spread the load widest. */
+/** Keeps four contacts for each direction: the deepest, then the ones that spread the load widest. Up to four more that have gone in stay too, or it rocks from one to the next and never rests. */
 function thin(list) {
   if (list.length <= 4) return list;
   const groups = [];
@@ -2836,7 +2836,7 @@ function thin(list) {
     const far = (a, b) => (a.p[0] - b.p[0]) ** 2 + (a.p[1] - b.p[1]) ** 2 + (a.p[2] - b.p[2]) ** 2;
     const a = take((c) => -c.s), b = take((c) => far(c, a)), area = (c) => dot(cross(sub(b.p, a.p), sub(c.p, a.p)), a.n);
     const c = take((x) => Math.abs(area(x))), sign = Math.sign(area(c)) || 1, e = take((x) => -sign * area(x));
-    out.push(a, b, c, e);
+    out.push(a, b, c, e, ...g.filter((x) => x.s < 0).slice(0, 4));
   }
   return out;
 }
@@ -3104,8 +3104,10 @@ function massOf(shape, mass) {
 /**
  * Adds a body and returns it. kind: static | dynamic | kinematic | character. `offset` is from the thing's own middle to
  * the shape's, before turning. `hold` is the turn a character is drawn with, as its capsule always stands up straight.
+ * `near` is how far off (in metres) it starts to meet things. Left out, that grows with its speed, so nothing fast is missed. Give a small
+ * number for a kinematic body the game steps about by itself (up a step in one go), which must not ram what it only stepped past.
  */
-function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null, damping = null }) {
+function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 0, 1], scale = [1, 1, 1], offset = [0, 0, 0], mass = 1, friction = 0.6, bounce = 0, gravityScale = 1, lockMove = [false, false, false], lockTurn = [false, false, false], trigger = false, layer = 'default', character = null, hold = null, node = null, oneWay = null, pull = null, damping = null, near = null }) {
   if (bodyOf(world, id)) throw unsure(`There is already a body for ${id}`);
   if (!KINDS.includes(kind)) throw unsure(`A body is ${KINDS.join(', ')}, not ${kind}.`);
   if (!shape || !(shape.type in RANK)) throw unsure('A body needs a shape: box, sphere, capsule, mesh or parts.');
@@ -3113,6 +3115,7 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
   if (kind === 'character' && shape.type !== 'capsule') throw unsure('A character needs a capsule.');
   if (oneWay && RANK[shape.type] > 1) throw unsure('A one-way platform cannot be a mesh or parts. Use a box, sphere or capsule.');
   if (trigger && shape.type === 'mesh') throw unsure('A trigger cannot be a mesh. Use a box, sphere or capsule.');
+  if (near != null && !(Number.isFinite(near) && near >= 0)) throw unsure('near is a number of metres, 0 or more: how far off a body starts to meet things.');
   if (damping != null && !(damping.length === 2 && [...damping].every((x) => Number.isFinite(x) && x >= 0))) throw unsure('damping is two numbers, 0 or more: how fast moving and turning slow down.');
   if (kind === 'character') { hold = hold || { q: quatNorm(q) }; q = [0, 0, 0, 1]; character = character || {}; }
   if (pull) {
@@ -3125,7 +3128,7 @@ function addBody(world, { id, kind = 'static', shape, p = [0, 0, 0], q = [0, 0, 
     ...(pull && { pull }), id, n: world.next++, kind, shape, p: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], q: [...q], R, offset: [...offset], scale: [...scale],
     v: [0, 0, 0], w: [0, 0, 0], force: [0, 0, 0], ...(kind === 'dynamic' ? massOf(shape, mass) : { invMass: 0, invInertia: [0, 0, 0] }), mass,
     friction, bounce, gravityScale, lockMove: [...lockMove], lockTurn: [...lockTurn], trigger, layer, asleep: false, still: 0, target: null, driven: false,
-    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0, damping: damping && [...damping]
+    character: character && { speed: 5, jump: 1.2, stepHeight: 0.3, maxSlope: 50, move: [0, 0, 0], wantsJump: false, grounded: false, ground: null, normal: [0, 1, 0], ...character }, hold, node, oneWay: oneWay && [...oneWay], through: 0, damping: damping && [...damping], ...(near != null && { near })
   };
   if (shape.type === 'mesh') world.meshes[id] = shape.data;
   world.bodies.push(body); world.version++;
@@ -3182,12 +3185,13 @@ function setTransform(world, id, t) {
   wake(body); wakeAround(world, body); if (body.kind === 'static') world.version++;
   return true;
 }
-/** Carries a kinematic body to a place over the next step, pushing and carrying what it meets. */
-function moveTo(world, id, t) {
+/** Carries a kinematic body to a place over the next step, pushing and carrying what it meets. A move of more than `jump` metres puts it there with no speed, so it flings nothing. */
+function moveTo(world, id, t, { jump = Infinity } = {}) {
   const body = bodyOf(world, id);
   if (!body) return false;
   if (body.kind !== 'kinematic') return setTransform(world, id, t);
   const { p, q } = poseFrom(body, t);
+  if (hypot(p[0] - body.p[0], p[1] - body.p[1], p[2] - body.p[2]) > jump) { setTransform(world, id, t); body.v = [0, 0, 0]; body.w = [0, 0, 0]; body.driven = false; return true; }
   body.target = { p, q };
   return true;
 }
@@ -3514,7 +3518,7 @@ function tick(world, dt) {
     if (b.kind === 'static') continue;
     const s = b.shape, size = s.type === 'parts' ? s.reach : s.type === 'box' ? hypot(...s.h) : s.type === 'mesh' ? hypot(...s.data.hi) + hypot(...s.data.lo) : s.r + (s.h || 0);
     const speed = hypot(b.v[0], b.v[1], b.v[2]), spin = hypot(b.w[0], b.w[1], b.w[2]);
-    const reach = b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? (sources.length ? hypot(...gravityAt(world, b.p)) : hypot(...g)) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt;
+    const reach = b.near ?? (b.asleep ? 0.01 : 0.01 + (speed + (b.invMass ? (sources.length ? hypot(...gravityAt(world, b.p)) : hypot(...g)) * Math.abs(b.gravityScale) * dt + hypot(...b.force) * b.invMass * dt : 0) + spin * size) * dt);
     movers.push({ b, reach, box: boundsOfBody(b, reach), active: b.kind === 'dynamic' ? !b.asleep : speed + spin > 1e-9 });
   }
   movers.sort((x, y) => x.box[0] - y.box[0] || x.b.n - y.b.n);

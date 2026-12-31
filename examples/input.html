@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fuse Engine | Input course</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10161e;color:#f0f6ff;font:16px/1.5 system-ui,sans-serif}
+main{width:min(92%,800px);margin:6vh auto}h1{font-size:clamp(24px,5vw,40px);margin:0}
+small{color:#7be7d2;letter-spacing:.14em}p{color:#bdccdf}canvas{display:block;width:100%;border-radius:14px;background:#19293c}
+nav{display:flex;gap:10px;margin-top:14px}button{flex:1;padding:14px 0;font:inherit;font-weight:600;border:1px solid #4b647e;border-radius:10px;background:#23364a;color:inherit;touch-action:none;user-select:none}
+button:last-child{background:#7be7d2;color:#10201f}button:active{transform:translateY(2px)}button:focus-visible{outline:3px solid #ffcc74}
+output{display:block;margin-top:12px;font-weight:600}
+</style>
+<main>
+<small>FUSE ENGINE / INPUT</small>
+<h1>Clear the gate</h1>
+<p>Jump over the amber barrier and reach the beacon. Use the keys, the buttons below or a standard gamepad.</p>
+<canvas width="800" height="280" aria-label="A small robot on a track with one barrier and a finish beacon"></canvas>
+<nav aria-label="Course controls"><button aria-label="Move left">←</button><button aria-label="Move right">→</button><button>Jump</button></nav>
+<output></output>
+<p id="status" role="status">Reach the beacon on the right.</p>
+</main>
+<script src="../dist/fuse-input.js"></script>
+<script>
+const reader = FuseInput.create(), keys = new Set(), pointers = new Map();
+const ctx = document.querySelector('canvas').getContext('2d'), promptLine = document.querySelector('output'), goal = document.querySelector('#status');
+let x = 50, height = 0, speed = 0, previous = 0, held = false, finished = false;
+function jump() {
+  if (finished) { x = 50; finished = false; goal.textContent = 'Reach the beacon on the right.'; }
+  else if (height === 0) speed = 490;
+}
+addEventListener('keydown', e => {
+  if (!['ArrowLeft','ArrowRight','Space'].includes(e.code)) return;
+  e.preventDefault(); if (e.repeat) return;
+  reader.use('key'); keys.add(e.code); if (e.code === 'Space') jump();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); pointers.clear(); });
+document.querySelectorAll('button').forEach((button, i) => {
+  button.onpointerdown = e => {
+    reader.use(e.pointerType === 'mouse' ? 'mouse' : 'touch', e);
+    button.setPointerCapture(e.pointerId); pointers.set(e.pointerId, i);
+    if (i === 2) jump();
+  };
+  button.onlostpointercapture = e => pointers.delete(e.pointerId);
+  button.onclick = e => { if (!e.detail && i === 2) jump(); };
+});
+function rect(colour, ...box) { ctx.fillStyle = colour; ctx.fillRect(...box); }
+function frame(t) {
+  const dt = Math.min(.04, (t - previous) / 1000); previous = t;
+  let pad;
+  try { pad = Array.from(navigator.getGamepads?.() || []).find(p => p?.connected && p.mapping === 'standard'); } catch {}
+  const state = reader.update(pad), down = state?.buttons[0] > .5;
+  if (down && !held) jump(); held = down;
+  const pressed = [...pointers.values()];
+  const direction = (state?.left[0] || 0) + Number(keys.has('ArrowRight') || pressed.includes(1)) - Number(keys.has('ArrowLeft') || pressed.includes(0));
+  speed -= dt * 1200; height = Math.max(0, height + dt * speed); if (!height) speed = 0;
+  const next = Math.max(20, Math.min(780, x + Math.max(-1, Math.min(1, direction)) * dt * 300));
+  if (height < 42 && next > 349 && next < 411) {
+    if (x <= 349) x = 349; else if (x >= 411) x = 411;
+    else { height = 42; speed = 0; x = next; }
+  } else x = next;
+  if (!finished && x > 720) { finished = true; goal.textContent = 'Course complete. Jump to start again.'; }
+  const hint = reader.prompt({key:'← → to move · Space to jump',pad:'Left stick to move · Right stick to aim · Bottom button to jump',touch:'Hold an arrow · Tap Jump',mouse:'Hold an arrow · Click Jump'});
+  if (hint.text !== promptLine.textContent) promptLine.textContent = hint.text;
+  ctx.clearRect(0,0,800,280);
+  for (let i=0;i<800;i+=40) rect('#293e54',i,0,1,220);
+  for (let i=20;i<220;i+=40) rect('#293e54',0,i,800,1);
+  rect('#0c1621',0,220,800,60);rect('#678299',0,220,800,3);
+  rect('#ffc36a',365,178,30,42);rect('#995925',370,188,20,5);rect('#995925',370,202,20,5);
+  rect('#7be7d2',734,110,4,110);rect(finished?'#fff':'#7be7d2',738,110,38,24);
+  const y = 220-height;
+  if (state && Math.hypot(...state.right) > 0) { const a = x + 70*state.right[0], b = y-25-70*state.right[1]; rect('#ffc36a',a-8,b,17,2); rect('#ffc36a',a,b-8,2,17); }
+  rect('#7be7d2',x-16,y-34,32,30);rect('#102437',x-12,y-27,24,10);
+  for(const offset of [-9,5]) {rect('#fff',x+offset,y-25,4,5);rect('#b2bcdb',x+offset-2,y-5,8,5);}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</html>

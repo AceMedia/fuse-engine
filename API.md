@@ -380,6 +380,27 @@ New in 0.10.0. One world seen through several displays of any size, wherever the
 - `on('lost')` comes when the leader closes or is not heard for `lostAfter` (1000), and `on('found')` when it is back. `say(data)` sends a word to the leader, such as a key pressed in another window, which hears it with `on('message')`. `time()` is the leader's clock. `close()` ends it.
 - `channel` is a name, for windows of one browser and one site, or anything with `postMessage` and `message` events.
 
+### Fuse Input (unreleased)
+
+The optional `dist/fuse-input.js` exposes `FuseInput` as a plain script. Import `create` and `sample` from `dist/fuse-input.mjs` in a browser or use `fuse-engine/input` from a local build. See [the input course](examples/input.html).
+
+```js
+const controls = FuseInput.create({ dead: 0.15 })
+addEventListener('keydown', () => controls.use('key'))
+addEventListener('pointerdown', e => controls.use(e.pointerType === 'mouse' ? 'mouse' : 'touch', e))
+function frame(pad) {
+  const state = controls.update(pad)
+  const hint = controls.prompt({ key: 'Space', pad: 'Bottom button', touch: 'Jump' })
+  return { horizontal: state?.left[0] ?? 0, jump: state?.buttons[0] > 0.5, hint }
+}
+```
+
+- Create one reader per local player. The host polls once per frame, assigns pads to seats and passes null on disconnect or denied access. The reader installs no event handlers and stores no controller IDs.
+- `sample(pad, layout, dead)` returns null for missing, disconnected or unrecognised pads. Standard pads need no layout. To opt into a known raw layout, pass e.g. `{ buttons: [1, 0], axes: [2, 3, 0, 1], invert: [false, true] }`. Each entry is the physical index for that standard position. Omitted arrays retain standard order. Unassigned positions in a supplied array are neutral. Inversion applies to the mapped axes.
+- A sample contains 17 button values from 0 to 1, and `left` and `right` pairs with positive right and up. The radial dead zone is a fraction from 0 inclusive to 1 exclusive, default 0.15. The remaining travel is rescaled to a unit disc. Apply it once.
+- `update(pad, layout)` returns the sample and updates `source` when a button crosses 0.5 or a stick crosses 0.2 after rescaling. Held input leaves newer prompts alone. Call `use` on deliberate key, touch and mouse events. Pass the event to ignore mouse events marked as coming from a touch.
+- `prompt(labels)` returns `{ source, text }` for the most recently used device with a label, falling back to another binding, or null when none is available. Supply labels from the current bindings. The reader starts on keyboard and drops the pad label when disconnected.
+
 ### Fuse Kit: setting displays up
 `dist/fuse-kit.js` (`FuseKit`, or `fuse-engine/kit`) is a file of its own with parts of a page that games and tools share. `examples/roles.html` uses all of it.
 

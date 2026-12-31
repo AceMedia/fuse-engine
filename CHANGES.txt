@@ -3,6 +3,8 @@
 = 0.10.0 =
 Not released yet
 
+* I added Fuse Input, an optional file for gamepad layouts, stick dead zones and prompts that follow the controls each player uses. Try examples/input.html.
+
 * I added optional controls for two to four players. The host assigns each character, drops stale input and accepts one action per turn in a board game.
 
 * I added an optional brush module for sculpting and painting worlds. The workers use the edited land for patches and scenery.

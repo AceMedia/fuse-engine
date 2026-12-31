@@ -1,4 +1,4 @@
-// Fuse Input, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Input, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // Fuse Input. A layout maps standard button and axis positions to physical indices.

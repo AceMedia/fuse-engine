@@ -1,6 +1,6 @@
 {
   "name": "fuse-engine",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A small WebGL2 engine and embeddable viewer for 3D models: wireframe, solid, preview, path traced and stylised looks.",
   "license": "MIT",
   "author": "AceMedia (https://acemedia.ninja)",

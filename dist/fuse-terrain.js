@@ -1,4 +1,4 @@
-// Fuse Terrain, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Terrain, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 

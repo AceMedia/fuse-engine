@@ -1,4 +1,4 @@
-// Fuse Upscale, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Upscale, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // ---- Fuse Upscale: for a live view drawn at fewer dots than the screen has. It enlarges the finished 3D picture along its edges, then makes it crisp. Lines, labels and pages over it are not touched.
 // Use it as engine.setUpscaler(FuseUpscale.create()) with engine.setOptions({ renderScale: 0.75 }).
 // How it works, written for this engine from well known methods: which way an edge runs comes from the structure tensor of the brightness round a dot, and the dots are then weighed with Keys' cubic (1981), stretched along the edge.

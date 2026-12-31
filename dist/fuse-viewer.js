@@ -1,4 +1,4 @@
-// Fuse Engine 0.9.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Engine 0.10.0. Draws 3D models in a browser with WebGL2. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // One tag for a page: the library and the <fuse-viewer> element.
 (function (root) {
 'use strict';
@@ -1927,7 +1927,7 @@ const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof doc
 let known = null; // only a yes is kept: a no may have been a busy moment
 const tryOut = () => { const g = new GL(blankCanvas(), {}), got = { card: g.card, software: g.slow, notice: g.slow ? SLOW : '' }; g.freeAll(); const x = g.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); return got; };
 const FuseEngine = {
-  VERSION: '0.9.0', MODES, PRESETS, WORLDS, VIEWS,
+  VERSION: '0.10.0', MODES, PRESETS, WORLDS, VIEWS,
   supported() { if (known) return known; try { known = { ok: true, reason: '', ...tryOut() }; } catch (e) { return { ok: false, reason: e.message, card: '', software: false, notice: '' }; } return known; },
   // the same question with an answer for code: a fixed word, the browser's own text, and whether it offers WebGPU too. Asked afresh each time.
   canDraw() { const webgpu = typeof navigator !== 'undefined' && 'gpu' in navigator; known = null; try { const { software, notice } = tryOut(); return { ok: true, reason: '', detail: '', webgpu, software, notice }; } catch (e) { return { ok: false, reason: e.reason || 'unknown', detail: e.detail || '', webgpu, software: false, notice: e.message }; } },

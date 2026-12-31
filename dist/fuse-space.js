@@ -1,4 +1,4 @@
-// Fuse Space, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Space, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // ---- Fuse Space: sound in a space. Which way it comes from, walls that muffle it, rooms that ring, and the pitch of things going by.

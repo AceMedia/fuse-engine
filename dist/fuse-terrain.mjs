@@ -1,4 +1,4 @@
-// Fuse Terrain, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Terrain, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 
 const clampTo = (x, a, b) => x < a ? a : x > b ? b : x, mixTo = (a, b, t) => a + (b - a) * t, ease = (a, b, x) => { const t = clampTo((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 

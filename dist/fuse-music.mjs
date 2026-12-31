@@ -1,4 +1,4 @@
-// Fuse Music, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Music, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // ---- Fuse Music: music that follows a game. Sections with an intro, a loop and an ending; layers that keep together; changes and stingers that wait for the beat.
 //   const music = FuseMusic.create({ sound }), piece = await music.open({ tempo: 120, sections: { calm: { layers: { pads: 'pads.ogg', drums: 'drums.ogg' }, loop: true } } });
 //   piece.play('calm'); piece.go('fight', { at: 'bar' });

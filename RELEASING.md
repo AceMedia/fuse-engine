@@ -13,4 +13,4 @@ An entry with no `Release Date:` line has not been released. It can stay at the 
 
 A change to `README.md` or `API.md` shows on GitHub at once, but on npm only with the next version.
 
-Posts and docs read for: 0.9.0
+Posts and docs read for: 0.10.0

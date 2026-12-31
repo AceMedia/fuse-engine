@@ -1,4 +1,4 @@
-// Fuse Character, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Character, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // ---- Fuse Character: how a character in the game physics moves about. Walk, run, step up, jump, vault, mantle, roll, slide, roll out of a fall and swim, and
 // jump again in the air, run along a wall, hang from a ledge and go along it.
 //   const { physics } = FuseEngine, world = physics.createWorld();

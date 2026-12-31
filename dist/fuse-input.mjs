@@ -1,4 +1,4 @@
-// Fuse Input, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Input, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // Fuse Input. A layout maps standard button and axis positions to physical indices.
 // No global listeners or stored controller identifiers. Give each local seat its own reader.
 const unit = n => Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0;

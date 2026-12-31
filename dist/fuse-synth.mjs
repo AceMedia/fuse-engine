@@ -1,4 +1,4 @@
-// Fuse Synth, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Synth, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // ---- Fuse Synth: MIDI files and tiny tunes, played by a small synth or by a set of old handheld voices. A file of its own, so a page that has no use for it never loads it.
 //   const synth = FuseSynth.create({ sound });                    // sound: from FuseEngine.sound()
 //   synth.play(FuseSynth.readMidi(bytes), { loop: true });        // or readTune({ fuseTune: 1, ... })

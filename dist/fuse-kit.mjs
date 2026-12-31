@@ -1,4 +1,4 @@
-// Fuse Kit, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Kit, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 // The arithmetic of a room that is looked round and has handles in it. Nothing here draws or touches the page.
 // Metres and degrees, x to the right, y up, z towards the person, as in FuseEngine.displays. A "thing" that handles go on is
 // { at: [x, y, z], yaw, pitch, roll, width, height }, or only { at } for a point, which can be moved and nothing else.

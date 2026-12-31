@@ -1,4 +1,4 @@
-# Fuse Engine API, version 0.9.0
+# Fuse Engine API, version 0.10.0
 
 Status: this is the contract the Blender add-on can build against. Names here will not change; new optional fields may be added.
 The library is one plain script, `dist/fuse-engine.js` (global `FuseEngine`), or a module, `dist/fuse-engine.mjs`

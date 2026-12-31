@@ -1,4 +1,4 @@
-// Fuse Music, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Music, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // ---- Fuse Music: music that follows a game. Sections with an intro, a loop and an ending; layers that keep together; changes and stingers that wait for the beat.

@@ -1,4 +1,4 @@
-// Fuse Kit, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Kit, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // The arithmetic of a room that is looked round and has handles in it. Nothing here draws or touches the page.

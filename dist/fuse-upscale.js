@@ -1,4 +1,4 @@
-// Fuse Upscale, part of Fuse Engine 0.9.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
+// Fuse Upscale, part of Fuse Engine 0.10.0. MIT licence, (c) AceMedia. https://fuse.acemedia.ninja
 (function (root) {
 'use strict';
 // ---- Fuse Upscale: for a live view drawn at fewer dots than the screen has. It enlarges the finished 3D picture along its edges, then makes it crisp. Lines, labels and pages over it are not touched.

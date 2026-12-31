@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
+import {create as editedWorld,dab} from '../terrain/edits.mjs';
 import { create } from '../dist/fuse-terrain.mjs';
 import { scatterPool,scatterStream } from '../terrain/stream.mjs';
 const real=globalThis.Worker;
@@ -35,6 +36,15 @@ try {
  one.close();two.close();again.view(a);again.view(b);again.view(a);
  assert.deepEqual(await third.promise,scatterStream(world)(a));
  assert.equal(started.length,2);
+ const shape={round:true,radius:5000},stroke={point:a[0],height:6,radius:160};
+ const edited=editedWorld({...world.settings,edits:dab({},shape,stroke)},shape);
+ const expected=scatterStream(edited)(a);
+ assert.notDeepEqual(expected,scatterStream(world)(a));
+ const ready=Promise.withResolvers();
+ const altered=pool.register(edited,1,ready.resolve,ready.reject);
+ altered.view(a);
+ assert.deepEqual(await ready.promise,expected);
+ altered.close();
  again.close();assert.equal(stops,1);
  assert.throws(()=>again.view(c));assert.throws(()=>pool.register(world,1,()=>{},()=>{}));
  console.log('shared scatter worker, coalesced camera changes, stale replies and cleanup passed');

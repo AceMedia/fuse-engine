@@ -1,5 +1,5 @@
 // Keep generation away from the page and from the geometry workers.
-import { create } from '../dist/fuse-terrain.mjs';
+import { create } from './edits.mjs';
 import { scatterStream } from './stream.mjs';
 
 const streams = new Map();

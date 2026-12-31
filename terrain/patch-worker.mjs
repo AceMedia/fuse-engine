@@ -1,4 +1,4 @@
-import { create } from '../dist/fuse-terrain.mjs';
+import { create } from './edits.mjs';
 const worlds = new Map();
 let transform;
 export function transformPatch(fn) { transform = fn; }

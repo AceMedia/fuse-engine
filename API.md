@@ -885,6 +885,18 @@ A file of its own (`import FuseTerrain from 'fuse-engine/terrain'`), with no pag
 - **`build({ detail })`** gives `{ positions, normals, colours, indices, heights, low, high }`, one joined mesh. `detail` is the squares along each of the six sides of a ball, or along the longer side of flat land. More detail sharpens the land and does not move it. Colours are light, not screen colours.
 - **`water({ detail })`** gives the sea in the same way, or null when it is dry. `glows` says it is lava. The sea lies exactly on the radius or on the plane.
 
+The optional source module `terrain/edits.mjs` adds height and paint strokes. Import its `create` when loading an edited recipe. Use the same module in workers, as the supplied patch and scatter workers do.
+
+    import { create, applyDabs } from './terrain/edits.mjs';
+    const shape = { round: true, radius: 100 };
+    const edits = applyDabs({}, shape, [
+      { point: [0, 100, 0], radius: 10, height: 2 },
+      { point: [0, 100, 0], radius: 8, colour: [.1, .6, .2], opacity: .8 }
+    ]);
+    const hill = create({ seed: 4, edits }, shape);
+
+Pass the previous edit map to keep earlier strokes. A dab uses local metres, including the shape centre. Use negative height to lower ground or three linear RGB values from 0 to 1 to paint. Opacity defaults to 1. With `erase: true`, the height or colour field selects the channel to erase. Each dab may reach half a radius or a quarter of the longer side. A face has 512 cells across, grouped in tiles of eight. Small marks need enough mesh detail to appear. Edits stay fixed when the seed changes. Keep maps immutable and save them with the recipe. The decoder accepts at most 2 MiB of tile keys and encoded samples per world.
+
 For collision on a large surface, the fourth argument to `shapes.mesh(positions, indices, scale, { precise: true })` keeps double precision for the points and the boxes used for hit tests. This costs more memory. Keep the points close to their patch origin and put the body at that origin.
 
 For a large world, choose patches in the same coordinate system as the recipe. With a perspective camera, use the height of the viewport in pixels divided by twice the tangent of half the vertical field of view in radians.

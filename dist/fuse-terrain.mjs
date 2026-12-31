@@ -34,7 +34,7 @@ function noiseFrom(seed) {
 }
 
 function shaper(preset, seed) {
-  const noise = noiseFrom(seed), cos = .8, sin = .6, CREST = .5; // CREST: what a layer of crests comes to on the whole. Those too fine to work out count as that, so the land does not sink or rise as it sharpens
+  const noise = noiseFrom(seed), cos = .8, sin = .6, CREST = .5;
   const layers = (x, y, z, size, most, gain, ridged, fine) => { let sum = 0, a = 1, s = size, o = 0; for (; o < most && (o < 2 || s > fine); o++) { const n = noise(x / s + o * 7.31, y / s - o * 3.17, z / s + o * 11.7); sum += a * (ridged ? 1 - 2 * Math.sqrt(n * n + 1e-4) : n); a *= gain; s /= 2.03; const t = x * cos - z * sin; z = x * sin + z * cos; x = t; const q = x * cos - y * sin; y = x * sin + y * cos; x = q; } if (ridged) for (; o < most; o++, a *= gain) sum += a * CREST; return sum * (1 - gain) / (1 - gain ** most); };
   const craters = (x, y, z, size, salt) => {
     x /= size; y /= size; z /= size; const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z); let sum = 0;
@@ -67,21 +67,21 @@ const linear = (hex) => [1, 3, 5].map(i => { const c = parseInt(hex.slice(i, i +
  * A world from a recipe and the shape it goes on: { round: true, radius, centre } or { half: [across, along], centre, up: [axis, sign] }.
  * up is the way a flat one faces: axis 0, 1 or 2 and 1 or -1. across and along are the next two axes round from it: for one facing up (axis 1), z and then x.
  */
-function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0, 0, 0], up = [1, 1] } = {}) {
+function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0, 0, 0], up = [1, 1] } = {}, edits) {
   const set = settings(recipe), { land, noise } = shaper(set.preset, set.seed), reach = round ? radius : Math.max(half[0], half[1]), look = PRESETS[set.preset], [axis, sign] = up, A = (axis + 1) % 3, B = (axis + 2) % 3;
   if (!(reach > 0) || !Number.isFinite(reach)) throw RangeError('A world needs a size');
-  const { feature } = set, colours = set.colours.map(linear), far = 13.7; // far: flat worlds are a cut through the noise away from its middle, where all seeds are alike
+  const { feature } = set, colours = set.colours.map(linear), far = 13.7;
   const raw = (x, y, z, fine) => {
     const h = land(x / feature + far, y / feature + far, z / feature + far, fine / feature); if (round || !set.island) return h;
     const p = [x, y, z], a = p[A] * reach / half[0], b = p[B] * reach / half[1], e = Math.min(1, Math.sqrt((a * a + b * b) * .6 + .4 * Math.max(a * a, b * b))), wild = noise(x * 1.7 + 3, y * 1.7, z * 1.7 + 8) + .45 * noise(x * 4.3 + 3, y * 4.3, z * 4.3 + 8);
-    return mixTo(h, -1.4, ease(.3, .95, e + .75 * wild * (1 - e))); // the coast wanders inland, and never as far as the edge
+    return mixTo(h, -1.4, ease(.3, .95, e + .75 * wild * (1 - e)));
   };
   const some = [], N = 4096;
   if (round) for (let i = 0; i < N; i++) { const y = 1 - (2 * i + 1) / N, r = Math.sqrt(1 - y * y), t = i * 2.399963229728653; some.push(raw(r * Math.cos(t), y, r * Math.sin(t), .06)); }
   else for (let i = 0; i < N; i++) { const p = [0, 0, 0]; p[A] = ((i % 64 + .5) / 32 - 1) * half[0] / reach; p[B] = ((Math.floor(i / 64) + .5) / 32 - 1) * half[1] / reach; some.push(raw(p[0], p[1], p[2], .06)); }
   some.sort((a, b) => a - b);
   const wet = set.sea > 0, level = some[Math.floor((wet ? set.sea : .5) * (N - 1))], scale = set.relief * reach / Math.max(some[N - 1] - level, 1e-6);
-  const rise = (x, y, z, fine) => (raw(x, y, z, fine) - level) * scale;
+  const rise = (x, y, z, fine) => { const h=(raw(x, y, z, fine) - level) * scale, delta=edits&&edits.rise(x,y,z); return delta?h+delta*reach:h; };
   function height(x, y, z, fine = 0) {
     x -= centre[0]; y -= centre[1]; z -= centre[2]; let l = reach;
     if (round) { l = Math.sqrt(x * x + y * y + z * z); if (!l) return 0; } else { const p = [x, y, z]; p[axis] = 0; [x, y, z] = p; }
@@ -93,6 +93,7 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
     if (!out) return { wetness, arid, steep, snow, beach };
     const [shore, low, lush, dry, rock, top, bed] = colours;
     for (let k = 0; k < 3; k++) { let c = mixTo(low[k], lush[k], wetness); c = mixTo(c, dry[k], arid); c = mixTo(c, top[k], snow * (1 - steep * .7)); c = mixTo(c, rock[k], steep * (1 - snow * .4)); c = mixTo(c, shore[k], beach * (1 - snow) * (1 - steep)); out[at + k] = clampTo(mixTo(c, bed[k] * .6, deep) * shade, 0, 1); }
+    if(edits)edits.paint(x,y,z,out,at);
   }
   function quad(tri, a, b, c, d) {
     if (round || sign > 0) tri.push(a,b,c,a,c,d);
@@ -281,7 +282,7 @@ function create(recipe, { round = false, radius = 1, half = [1, 1], centre = [0,
     }
     return places;
   }
-  return { scatterLevel, scatter, heightBound: 32 * scale, patches, patch, settings: set, round, radius: round ? radius : null, reach, centre: [...centre], half: [...half], up: [axis, sign], relief: set.relief * reach, height, build, water };
+  return { scatterLevel, scatter, heightBound: 32 * scale + (edits ? edits.bound*reach : 0), patches, patch, settings: set, round, radius: round ? radius : null, reach, centre: [...centre], half: [...half], up: [axis, sign], relief: set.relief * reach, height, build, water };
 }
 
 export { PRESETS, LIMITS, NAMES, settings, create };

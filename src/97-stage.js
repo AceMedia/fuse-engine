@@ -99,12 +99,12 @@ ${pass === 'depth' || pass === 'geo' || pass === 'ink' ? `
  if(diffuseColor.a<uCutoff)discard;
 #endif
  ${k.cut || ''}
- ${pass === 'geo' ? 'vec3 N=normalize(vN); if(dot(N,uEye-vW)<0.)N=-N; outColour=vec4(mat3(uV)*N*(uFolk>.5?.5:1.),vDeep);' : pass === 'ink' ? 'float f=uFog.w>0.?smoothstep(uFogFar.x,uFogFar.y,vDeep):0.; outColour=vec4(mix(uPaintC*uPaintC,uFog.rgb,f),1.);' : 'outColour=vec4(1.);'}
+ ${pass === 'geo' ? 'vec3 N=normalize(vN); if(dot(N,uEye-vW)<0.)N=-N; outColour=vec4(mat3(uV)*N*(uFolk>.5&&uPaint.z>0.?.5:1.),vDeep);' : pass === 'ink' ? 'float f=uFog.w>0.?smoothstep(uFogFar.x,uFogFar.y,vDeep):0.; outColour=vec4(mix(uPaintC*uPaintC,uFog.rgb,f),1.);' : 'outColour=vec4(1.);'}
 }` : `
  float roughnessFactor=uRough,metalnessFactor=uMetal,face=gl_FrontFacing?1.:-1.;
  ${k.colour || ''}
  ${k.alpha || ''}
- if(uPaint.x>0.)diffuseColor.rgb=painted(diffuseColor.rgb,uFolk>.5?2.4:1.5,uFolk>.5?0.:.62); // pictures as if painted by hand
+ if(uPaint.x>0.||uPaint.y>0.)diffuseColor.rgb=painted(diffuseColor.rgb,uFolk>.5?2.4:1.5,uFolk>.5?0.:.62); // pictures as if painted by hand
 #ifdef USE_ALPHATEST
 #ifdef USE_A2C
  diffuseColor.a=smoothstep(uCutoff,uCutoff+max(fwidth(diffuseColor.a),1e-4),diffuseColor.a); if(diffuseColor.a<=0.)discard;
@@ -155,7 +155,7 @@ ${pass === 'depth' || pass === 'geo' || pass === 'ink' ? `
    else { // places: light keeps its shape and loses its fuss. Shadows are crisp and lean to blue
     float a=lum(lit)/max(lum(dif),1e-4),q=.37*uToon.x,z=log2(max(a,1e-5))*q,w=clamp(max(fwidth(z)*1.5,max(.12,uToon.y)),.02,1.),b=exp2((floor(z)+smoothstep(.5-w,.5+w,fract(z))+.05)/q),s=mix(a,b,.42),dark=1.-smoothstep(.10,.55,a); vec3 hue=lit/max(dif,vec3(1e-3))/max(a,1e-4);
     lit=dif*mix(vec3(1.),hue,.7)*pow(s,.86)*1.06*mix(vec3(1.),uPaintS*(1.3-.545*uToon.z),dark*.75)*marks(dark*.85); shine*=smoothstep(.12,.3,lum(shine)); } }
-  else if(uToon.x>0.){ float a=lum(lit)/max(lum(dif),1e-4),z=log2(max(a,1e-5))*uToon.x*.36,w=clamp(max(fwidth(z),uToon.y),.02,1.),s=exp2((floor(z)+smoothstep(1.-w,1.,fract(z))+.4)/(uToon.x*.36)); lit=dif*mix(vec3(1.),lit/max(dif,vec3(1e-3))/max(a,1e-4),.75)*s; shine*=smoothstep(.12,.3,lum(shine)); }
+  else if(uToon.x>0.){ float a=lum(lit)/max(lum(dif),1e-4),z=log2(max(a,1e-5))*uToon.x*.36,w=clamp(max(fwidth(z),uToon.y),.02,1.),s=exp2((floor(z)+smoothstep(1.-w,1.,fract(z))+.4)/(uToon.x*.36)); lit=dif*mix(vec3(1.),lit/max(dif,vec3(1e-3))/max(a,1e-4),.75)*s*marks((1.-smoothstep(.10,.55,a))*.85); shine*=smoothstep(.12,.3,lum(shine)); }
  vec3 c=lit+shine+emit;
 #endif
  ${k.last || ''}
@@ -376,7 +376,7 @@ class Stage {
     g.free(faces, d, fb, env, ef, sf, this.around?.spec); this.around = { spec }; hide.forEach((o, i) => o.visible = vis[i]); this.scene = was;
   }
   // build every program a scene needs with the page left free
-  async prepare(root, told) { const all = []; root.traverse(o => { if (!o.material || !o.geometry || !(o.isMesh || o.isPoints || o.isLine)) return; for (const m of [].concat(o.material)) { all.push(this.program(o, m, 'shade')); if (!m.transparent) all.push(this.program(o, m, 'geo')); all.push(this.program(o, m, 'depth')); } }); const list = [...new Set(all)]; let left = list, was = -1; for (let i = 0; i < 2400; i++) { left = left.filter(p => !this.done(p)); if (left.length !== was) told?.(1 - (was = left.length) / Math.max(1, list.length)); if (!left.length) break; await new Promise(r => setTimeout(r, 25)); } } // told: how far along it is, 0 to 1
+  async prepare(root, told) { const all = [], k = this.e.options?.stylised, hull = k?.style === 'cel' && k.cel.hull > 0; root.traverse(o => { if (!o.material || !o.geometry || !(o.isMesh || o.isPoints || o.isLine)) return; for (const m of [].concat(o.material)) { all.push(this.program(o, m, 'shade')); if (!m.transparent) all.push(this.program(o, m, 'geo')); all.push(this.program(o, m, 'depth')); if (hull && isFolk(o) && !m.transparent) all.push(this.program(o, m, 'ink')); } }); const list = [...new Set(all)]; let left = list, was = -1; for (let i = 0; i < 2400; i++) { left = left.filter(p => !this.done(p)); if (left.length !== was) told?.(1 - (was = left.length) / Math.max(1, list.length)); if (!left.length) break; await new Promise(r => setTimeout(r, 25)); } } // told: how far along it is, 0 to 1
 }
 const isFolk = o => o.userData?.ink ?? !!o.isSkinnedMesh;
 const V3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

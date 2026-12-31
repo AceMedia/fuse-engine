@@ -18,7 +18,7 @@ const CELS = Object.fromEntries(Object.entries({
   racer: { bands: 2, shadow: .42, line: 1.1, lineColour: [.10, .08, .14], creases: .25, rim: .35, fade: 18, hull: 1.6, flat: 1, pop: .5, shadowColour: [.55, .62, 1] }, // thin line, strong flat colour
   hero: { bands: 2, shadow: .8, line: 2.6, lineColour: [.02, .01, .04], creases: .35, rim: .5, fade: 24, hull: 4.6, flat: .95, pop: .45, dots: .8, shadowColour: [.72, .55, 1] }, // thick ink, dark shade, printed dots
   storybook: { bands: 4, soft: .7, shadow: .32, line: 1, lineColour: [.22, .15, .14], creases: 0, rim: .1, fade: 14, hull: 1.4, flat: .6, pop: .08, shadowColour: [.8, .74, 1] } // soft and light, hardly any line
-}).map(([k, v]) => [k, Object.freeze({ ...CEL0, ...v })]));
+}).map(([k, v]) => { const c = { ...CEL0, ...v }; for (const n of ['lineColour', 'shadowColour']) c[n] = Object.freeze([...c[n]]); return [k, Object.freeze(c)]; }));
 // a few flat tones in place of a picture's own, and what a pen or a printer leaves in the shade. Both are fixed to the screen
 const PAINT = `uniform vec4 uMark; uniform vec3 uPaintS;
 vec3 painted(vec3 c0,float q,float w0){ float v=max(lum(c0),1e-3),z=log2(v)*q,f=fwidth(z),w=w0>0.?w0:clamp(f*1.2,.12,1.),t=exp2((floor(z)+smoothstep(.5-w*.5,.5+w*.5,fract(z)))/q); vec3 c=c0*mix(1.,t/v,uPaint.x*(1.-smoothstep(.6,1.6,f))); return max(mix(vec3(lum(c)),c,1.+uPaint.y),vec3(0.)); }

@@ -27,6 +27,10 @@ Not released yet
 
 * I fixed pictures that never showed when they were added in a batch with a later material that had none.
 
+* I added six ready-made cartoons, in FuseEngine.CELS: classic, street, comic, racer, hero and storybook.
+
+* The cel style can put pen strokes or printed dots in the shade, with hatch and dots, and shadowColour is what the shade leans to.
+
 * The cel style can fade its ink with distance, give people one clean outline, and paint pictures in flat tones, with fade, hull, flat and pop.
 
 * Ink in the cel style now goes out of focus with a lens. It used to stay sharp on top of the blur.

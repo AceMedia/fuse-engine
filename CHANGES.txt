@@ -2,6 +2,8 @@
 
 = Unreleased =
 
+* I added moving mist for perspective views over flat ground and globes.
+
 * I added optional rigid nodes for large opaque scenery. The graphics card keeps their vertices when they move.
 
 * I joined adjacent vertex updates when moving several objects together. Gaps between moving objects stay untouched.

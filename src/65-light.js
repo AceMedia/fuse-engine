@@ -106,6 +106,13 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.mist != null) {
+    const { height, radius, density, seconds = 0, colour } = w.mist;
+    const within = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
+    if (!within(height, 200) || !within(radius, 2000) || !within(density, .5) || !Number.isFinite(seconds) ||
+        !Array.isArray(colour) || colour.length !== 3 || ![0, 1, 2].every(i => within(colour[i], 1e6)))
+      throw new FuseError('unsupported', 'Mist needs height, radius, density, a linear RGB colour and a finite clock.');
+  }
   if (w.skyDip != null && !(Number.isFinite(w.skyDip) && w.skyDip >= 0 && w.skyDip <= 45)) throw new FuseError('unsupported', 'Cloud horizon dip goes from 0 to 45 degrees.');
   if (w.shafts != null && !(Number.isFinite(w.shafts) && w.shafts >= 0 && w.shafts <= 1)) throw new FuseError('unsupported', 'Sun shafts go from 0 to 1.');
   if (w.shadowRadius != null && !(Number.isFinite(w.shadowRadius) && w.shadowRadius >= 0 && w.shadowRadius <= 200)) throw new FuseError('unsupported', 'Shadow radius goes from 0 to 200 metres.');

@@ -1127,6 +1127,24 @@ const JOIN_FS = FULLFRAG(WORLD + 'uniform vec4 uSky;' + BEHIND + VIEW + GRID + `
 // the palette dither to decide whether the light can get through a gap.
 uniform sampler2DArrayShadow uShaftMap;
 uniform mat4 uShaftMatrix;
+// Beer attenuation at the first visible surface. Use the depth already
+// read for the ink pass. Two wind directions lift the cool bank above
+// the water. Correct for the dip of the sphere under a moving tangent.
+uniform vec4 uMistAir,uMistBank;
+float mistOnRay(vec3 eye,vec3 ray,float depth){
+ if(depth<=19.)return 0.;
+ float span=depth-19.;
+ vec3 p=eye+ray*depth;
+ float height=p.y+dot(ray.xz,ray.xz)*depth*depth*uMistBank.y;
+ float wave=sin(dot(p.xz,vec2(.066,.031))+uMistBank.w*6.);
+ wave+=.42*sin(dot(p.xz,vec2(-.043,.136))-uMistBank.w*11.);
+ float top=uMistBank.x*(1.+.33*wave+.44*uMistBank.z);
+ float low=1.-smoothstep(.09*top,1.45*top,height);
+ float wisps=1.-smoothstep(.06,.33,abs(height/top-.78));
+ float thickness=.74+low*(1.52+.35*wave)+.58*wisps;
+ float cloud=1.-exp(-span*uMistAir.w*thickness*(1.+.76*uMistBank.z));
+ return cloud*.81*smoothstep(0.,17.,span);
+}
 uniform vec4 uShaftSun,uShaftTint;
 vec3 sunScatter(vec3 origin,vec3 ray,float limit){
  float reach=uShaftSun.w;
@@ -1153,6 +1171,11 @@ void main(){
  if(g.w>0.&&uFx.x>0.){ vec3 P=at(vUv,g.w),N=normalize(g.xyz); float R=uRad*uFx.y,occ=0.,a=hash(gl_FragCoord.xy)*6.2832,pr=min((uFlat>.5?R/uLens.y:R/(g.w*uLens.y))*.5,.2); for(int i=0;i<14;i++){ float r=(float(i)+.6)/14.,t=a+float(i)*2.39996; vec2 uv=vUv+vec2(cos(t)*uRes.y/uRes.x,sin(t))*r*pr; float d=abs(texture(uG,uv).w); if(d<=0.)continue; vec3 v=at(uv,d)-P; float l=length(v)+1e-6; occ+=max(0.,dot(v/l,N)-.08)*(1.-smoothstep(R*.4,R*1.2,l)); } float dim=1.-uFx.x*min(1.,occ/14.*2.2); if(base&&uGrid[7].w>0.)c.a=1.-(1.-c.a)*dim; c.rgb*=dim; }
  if(uFx.z>0.&&g.w>0.&&!base){ vec4 l=texture(uG,vUv-vec2(e.x,0)),r=texture(uG,vUv+vec2(e.x,0)),d=texture(uG,vUv-vec2(0,e.y)),u=texture(uG,vUv+vec2(0,e.y)); float k=(r.x-l.x)+(u.y-d.y),far=max(max(abs(l.w-g.w),abs(r.w-g.w)),max(abs(d.w-g.w),abs(u.w-g.w))); if(far<uRad*.02)c.rgb*=1.+clamp(k,-.5,.5)*uFx.z*(k<0.?.9:.5); }
  float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012){ if(g.w<=0.||dot(at(vUv+j,sw)-at(vUv,w),normalize(g.xyz))>uRad*.02+w*.006)ed=1.; } else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
+ if(uMistAir.w>0.&&g.w>0.){
+  float veil=mistOnRay(ro,rd,g.w*(uFlat>.5?1.:length(q)));
+  c.rgb=mix(c.rgb,c.a*uMistAir.rgb,veil);
+  ed*=1.-.88*veil;
+ }
  if(uShaftSun.w>0.){
   float depth=g.w>0.?g.w*(uFlat>.5?1.:length(q)):uShaftSun.w;
   c.rgb+=sunScatter(ro,rd,depth)*((uDrop[0].w>0.||uBack.a>.25)?1.:c.a);
@@ -1573,6 +1596,13 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.mist != null) {
+    const { height, radius, density, seconds = 0, colour } = w.mist;
+    const within = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
+    if (!within(height, 200) || !within(radius, 2000) || !within(density, .5) || !Number.isFinite(seconds) ||
+        !Array.isArray(colour) || colour.length !== 3 || ![0, 1, 2].every(i => within(colour[i], 1e6)))
+      throw new FuseError('unsupported', 'Mist needs height, radius, density, a linear RGB colour and a finite clock.');
+  }
   if (w.skyDip != null && !(Number.isFinite(w.skyDip) && w.skyDip >= 0 && w.skyDip <= 45)) throw new FuseError('unsupported', 'Cloud horizon dip goes from 0 to 45 degrees.');
   if (w.shafts != null && !(Number.isFinite(w.shafts) && w.shafts >= 0 && w.shafts <= 1)) throw new FuseError('unsupported', 'Sun shafts go from 0 to 1.');
   if (w.shadowRadius != null && !(Number.isFinite(w.shadowRadius) && w.shadowRadius >= 0 && w.shadowRadius <= 200)) throw new FuseError('unsupported', 'Shadow radius goes from 0 to 200 metres.');
@@ -1944,7 +1974,16 @@ class Engine {
     // The first shadow-casting sun owns the shafts. An explicit shadows
     // box takes priority over the camera-following area.
     const slot = !wire && !solid && s.world.shafts > 0 ? this.slots.findIndex(q => this.lamps[q.i].type === 0) : -1;
-    const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0] };
+    const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0], uMistAir: [0,0,0,0], uMistBank: [0,0,0,0] };
+    const bank = s.world.mist;
+    if (bank && s.world.fog && !wire && !solid && !cam.flat && bank.height > 0 && bank.density > 0) {
+      // Leave the full globe clear during a flight or a map view.
+      const rise = bank.radius>0 ? Math.max(0,Math.min(1,(cam.eye[1]-68)/95)) : 0;
+      const storm = Math.max(0,Math.min(1,+s.world.storm || 0));
+      const light = 1 - .41*storm;
+      scatter.uMistAir = [...bank.colour.map(c => c*light),bank.density*(1-rise*rise*(3-2*rise))];
+      scatter.uMistBank = [bank.height,bank.radius>0 ? .5/bank.radius : 0,storm,(bank.seconds||0)*Math.PI/600];
+    }
     if (slot >= 0) {
       const q = this.slots[slot], sun = this.lamps[q.i];
       scatter.uShaftMap = this.shadowTex;

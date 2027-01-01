@@ -257,7 +257,16 @@ class Engine {
     // The first shadow-casting sun owns the shafts. An explicit shadows
     // box takes priority over the camera-following area.
     const slot = !wire && !solid && s.world.shafts > 0 ? this.slots.findIndex(q => this.lamps[q.i].type === 0) : -1;
-    const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0] };
+    const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0], uMistAir: [0,0,0,0], uMistBank: [0,0,0,0] };
+    const bank = s.world.mist;
+    if (bank && s.world.fog && !wire && !solid && !cam.flat && bank.height > 0 && bank.density > 0) {
+      // Leave the full globe clear during a flight or a map view.
+      const rise = bank.radius>0 ? Math.max(0,Math.min(1,(cam.eye[1]-68)/95)) : 0;
+      const storm = Math.max(0,Math.min(1,+s.world.storm || 0));
+      const light = 1 - .41*storm;
+      scatter.uMistAir = [...bank.colour.map(c => c*light),bank.density*(1-rise*rise*(3-2*rise))];
+      scatter.uMistBank = [bank.height,bank.radius>0 ? .5/bank.radius : 0,storm,(bank.seconds||0)*Math.PI/600];
+    }
     if (slot >= 0) {
       const q = this.slots[slot], sun = this.lamps[q.i];
       scatter.uShaftMap = this.shadowTex;

@@ -2,6 +2,8 @@
 
 = Unreleased =
 
+* I added updateMeshRuns to update separated patches of a rigid mesh in a single pose.
+
 * I added celInk: false to omit outlines on fine materials, including instanced copies.
 
 * I kept the near and far planes of supplied camera matrices so close objects stay visible in large scenes.

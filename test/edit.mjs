@@ -176,4 +176,24 @@ const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.leng
   box.x1 = 395; const full = eye(); ok('both passes must fit or the whole layer stays', !crop.call(view, full, []) && full.w === 1200 && full.h === 600);
   ok('no visible nodes', !crop.call({ outlineArea: () => [] }, eye(), []));
 }
+{
+  const mesh = cube(), e = await open({ meshes: [mesh] }), ref = await open({ meshes: [cube()] });
+  const runs = [1, 19].map(start => ({ range: { start, count: 2 }, positions: [start, 2, 3, 4, 5, 6], normals: [0, 1, 0, 0, 0, 1], colours: [1, 0, 0, 0, 1, 0] }));
+  for (const last of [runs[0], { ...runs[1], positions: [NaN] }, { ...runs[1], range: { start: 23, count: 2 } }]) {
+    let rejected = false;
+    try { e.updateMeshRuns(0, [runs[0], last]); } catch { rejected = true; }
+    ok('a bad later patch leaves the first untouched', rejected && alike(e, ref));
+  }
+  let poses = 0;
+  const again = e.flat.again.bind(e.flat);
+  e.flat.again = (...args) => { poses++; return again(...args); };
+  for (const run of runs) ref.updateMesh(0, run);
+  e.busy = true;
+  e.updateMeshRuns(0, runs);
+  runs[0].positions.fill(0); runs[1].range.start = 0;
+  e.busy = false;
+  e.later.shift()();
+  ok('separated patches share one pose and retain queued data', poses === 1 && alike(e, ref));
+  ok('separated patches match the bounds of individual edits', near(e.flat.bounds.min, ref.flat.bounds.min) && near(e.flat.bounds.max, ref.flat.bounds.max));
+}
 process.exit(bad ? 1 : 0);

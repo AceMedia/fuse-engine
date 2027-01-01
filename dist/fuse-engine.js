@@ -2359,6 +2359,45 @@ const EDIT = {
   sendOrder(from, count) { const { gl, m, flat } = this; flat.indexChanged = false; if (!count) return; gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, from * 4, flat.idx, from, count); },
   sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; this.bendAgain(); gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
 
+  // Several separate patches of the same rigid mesh. Validate the full set
+  // before touching any corners, then pose and measure the scene just once.
+  updateMeshRuns(target, runs) {
+    if (this.dead || !this.flat) return this.edit(() => {});
+    if (!Array.isArray(runs)) throw unsure('Give a list of corner ranges.');
+    if (!runs.length) return;
+    if (!this.busy) this.arrange();
+    const check = () => {
+      const all = this.flat.model.meshes, { prims } = all[findIn(all, target, 'mesh')], p = prims[0];
+      if (prims.length !== 1 || p.from || p.tan || p.joints || p.targets.length) throw unsure('Corner runs need a rigid mesh with one part and no tangents.');
+      const mine = this.flat.items.filter(it => it.prim === p);
+      if (!mine.length || mine.some(it => it.batch)) throw unsure('Corner runs need a mesh in the scene without instancing.');
+      let end = 0, size = 0;
+      const shapes = [];
+      for (const d of runs) {
+        if (!d?.range || !d.positions || !d.normals || d.indices || d.uvs || d.uvs1 || d.part != null && d.part !== 0 || d.range.start < end) throw unsure('Supply separate ranges in order with positions, normals and optional colours.');
+        const shape = checkMesh(p, d);
+        size += shape.count; end = shape.start + shape.count;
+        shapes.push(shape);
+      }
+      return { p, mine, size, shapes };
+    };
+    let checked = check();
+    this.edit(() => {
+      const { p, mine, size, shapes } = checked || check(), moved = new Uint32Array(size);
+      let j = 0;
+      for (const [i, shape] of shapes.entries()) {
+        this.reshape(p, runs[i], shape, mine);
+        for (let v = shape.start; v < shape.start + shape.count; v++) moved[j++] = v;
+      }
+      this.flat.again(mine, moved);
+      if (this.onCard) for (const it of mine) for (const { start, count } of shapes) this.sendCorners(it.v + start, it.v + start + count);
+      this.altered('soon');
+    }, () => {
+      checked = null;
+      runs = runs.map(d => ({ range: { ...d.range }, positions: Array.from(d.positions), normals: Array.from(d.normals), colours: d.colours && Array.from(d.colours) }));
+    });
+  },
+
   updateMesh(target, data) {
     let mesh, p; const find = () => { const flat = this.flat, all = flat.model.meshes; mesh = findIn(all, target, 'mesh'); const prims = all[mesh].prims, k = data && data.part != null ? data.part : prims.length > 1 ? -1 : 0; p = prims[k]; if (!p) throw unsure(prims.length > 1 ? `${all[mesh].name} has ${prims.length} parts, one for each material: say which with part, from 0.` : `${all[mesh].name} has no part ${k}.`); if (!this.later.length && !flat.items.some(it => it.prim === p)) throw unsure(`${all[mesh].name} is not used in this scene.`); if (data?.range && data.indices && flat.items.some(it => it.prim === p && it.batch)) throw unsure('A triangle range cannot edit copies.'); return checkMesh(p, data); };
     if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange();
@@ -2366,9 +2405,9 @@ const EDIT = {
     let checked = find();
     this.edit(() => { const shape = checked || find(); this.reshape(p, data, shape); }, () => { checked = null; data = { ...data, range: data.range && { ...data.range } }; for (const k of ['positions', 'normals', 'colours', 'uvs', 'uvs1', 'indices', 'joints', 'weights']) if (data[k]) data[k] = data[k].slice(); });
   },
-  reshape(p, d, { start, count, n, idx, bones }) {
+  reshape(p, d, { start, count, n, idx, bones }, batch) {
     p.rev = (p.rev || 0) + 1; if (bones) Object.assign(p, bones);
-    const flat = this.flat, mine = flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals;
+    const flat = this.flat, mine = batch || flat.items.filter(it => it.prim === p), whole = count === n, mt = flat.materials[p.material] || MATERIAL(), wants = q => q.uv && mt.tex.normal && !mt.objectNormals;
     if (!p.own) { for (const k of ['pos', 'nrm', 'uv', 'uv1', 'col', 'tan']) if (p[k]) p[k] = Float32Array.from(p[k]); p.own = true; } // the first edit takes a copy: the lists may be shared with another mesh
     if (idx && d.range) {
       const first = d.range.indexStart;
@@ -2413,7 +2452,9 @@ const EDIT = {
     }
     if (d.normals) { put(p.nrm, d.normals, 3); if (p.near) if (p.from) p.near.fresh = false; else p.near = null; } else if (d.positions) moved = shadeAgain(p, moved && moved.length * 2 < N ? moved : null);
     if (whole && (p.tan || wants(p)) && p.uv && (d.positions || d.normals || d.uvs)) p.tan = tangentsFor(p); if (moved && !moved.length) return; // a corner no triangle uses
-    let lo = 0, hi = N; if (moved && moved.start !== undefined) { lo = start; hi = start + count; } else if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.uvs1 || d.colours) flat.dress(it, moved); flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.range && d.indices ? 'now' : d.positions ? 'soon' : null);
+    let lo = 0, hi = N; if (moved && moved.start !== undefined) { lo = start; hi = start + count; } else if (moved) { lo = N; hi = 0; for (const v of moved) { if (v < lo) lo = v; if (v >= hi) hi = v + 1; } } for (const it of mine) if (d.uvs || d.uvs1 || d.colours) flat.dress(it, moved);
+    if (batch) return;
+    flat.again(mine, moved); if (this.onCard) for (const it of mine) this.sendCorners(it.v + lo, it.v + hi); this.altered(d.range && d.indices ? 'now' : d.positions ? 'soon' : null);
   },
 
   setTransform(target, to) {

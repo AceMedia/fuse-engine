@@ -9,6 +9,21 @@ async function open(scene) {
 }
 const cube = (extra = {}) => { const P = [], N = [], I = []; for (let f = 0; f < 6; f++) { const a = f >> 1, g = f & 1 ? 1 : -1, b = (a + 1) % 3, d = (a + 2) % 3, at = P.length / 3; for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const p = [0, 0, 0], n = [0, 0, 0]; p[a] = g; n[a] = g; p[b] = u * g; p[d] = v; P.push(...p); N.push(...n); } I.push(at, at + 1, at + 2, at, at + 2, at + 3); } return { name: 'Cube', positions: new Float32Array(P), normals: new Float32Array(N), indices: new Uint32Array(I), ...extra }; };
 const grid = (n, h = () => 0) => { const P = new Float32Array((n + 1) ** 2 * 3), I = new Uint32Array(n * n * 6); let k = 0; for (let j = 0, i = 0; j <= n; j++) for (let x = 0; x <= n; x++, i += 3) { P[i] = x / n * 2 - 1; P[i + 1] = 1 - j / n * 2; P[i + 2] = h(P[i], P[i + 1]); } for (let j = 0; j < n; j++) for (let x = 0; x < n; x++) { const a = j * (n + 1) + x; I.set([a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2], k); k += 6; } return { name: 'Grid', positions: P, normals: new Float32Array(P.length).map((_, i) => i % 3 === 2 ? 1 : 0), indices: I }; };
+{
+  const e = await open({ meshes: [cube(), cube(), cube(), cube()] });
+  const uploads = ids => {
+    e.sent.length = 0;
+    e.movedNodes(ids, true);
+    return e.sent.filter(row => row[1] === 'ARRAY_BUFFER').map(row => [row[2] / (4 * STRIDE), row[3] / STRIDE]);
+  };
+  const check = (name, ids, expected) => {
+    const got = uploads(ids);
+    ok(name, JSON.stringify(got) === JSON.stringify(expected), JSON.stringify(got));
+  };
+  check('adjacent poses share an upload', [1, 2, 3], [[24, 72]]);
+  check('pose uploads skip untouched vertices', [3, 0, 1], [[0, 48], [72, 24]]);
+  check('one pose still sends its own vertices', [2], [[48, 24]]);
+}
 const place = (e, i) => Array.from(e.flat.f.subarray(i * STRIDE, i * STRIDE + 3));
 // two engines hold the same model if every word of every corner agrees
 const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.length === b.flat.u.length && a.flat.idx.every((v, i) => v === b.flat.idx[i]) && a.flat.f.every((v, i) => { const w = i % STRIDE; if (w === 3 || w === 6) { const p = a.flat.u[i], q = b.flat.u[i]; return [0, 16].every(k => { const d = Math.abs((p >>> k & 65535) - (q >>> k & 65535)); return Math.min(d, 65536 - d) <= 4; }); } return a.flat.u[i] === b.flat.u[i] || Math.abs(v - b.flat.f[i]) < 1e-6; });

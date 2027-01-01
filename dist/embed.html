@@ -2730,7 +2730,21 @@ Object.assign(Engine.prototype, {
   // Objects whose places or bones have changed. quick: skinned ones may go to the card from now on
   reposed(mine, quick) {
     const flat = this.flat, { m } = this; let first = false; if (quick && this.onCard && flat.card) for (const it of mine) if (!it.byCard && flat.canFold(it)) it.byCard = first = true; flat.pose(...flat.last, new Set(mine));
-    if (this.onCard) { const turned = flat.indexChanged; for (const it of mine) { if (turned) this.sendOrder(it.i, it.count); if (!it.late) this.sendCorners(it.v, it.v + it.n); } const O = this.turns(); if (O.length) { const { gl } = this; gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } }
+    if (this.onCard) {
+      const turned = flat.indexChanged;
+      // Adjacent moving parts share one upload. Never cross a gap or a card-owned pose.
+      let from = 0, to = 0;
+      for (const it of mine) {
+        if (turned) this.sendOrder(it.i, it.count);
+        if (it.late || !it.n) continue;
+        if (it.v !== to) {
+          if (to > from) this.sendCorners(from, to);
+          from = it.v;
+        }
+        to = it.v + it.n;
+      }
+      if (to > from) this.sendCorners(from, to);
+      const O = this.turns(); if (O.length) { const { gl } = this; gl.bindTexture(gl.TEXTURE_2D, m.mat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, m.turnAt, 1024, O.length / 4096, gl.RGBA, gl.FLOAT, O); } }
     const keep = m && !first && mine.every(it => it.byCard || it.batch) ? m.parts : null; this.altered(null); if (keep) m.parts = keep; // things that move are never left out of the list of parts, so it still holds
   },
   // a mesh at rest with its bones, as the card reads it. Shared by every node that shows it

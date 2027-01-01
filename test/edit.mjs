@@ -196,4 +196,27 @@ const alike = (a, b) => a.flat.idx.length === b.flat.idx.length && a.flat.u.leng
   ok('separated patches share one pose and retain queued data', poses === 1 && alike(e, ref));
   ok('separated patches match the bounds of individual edits', near(e.flat.bounds.min, ref.flat.bounds.min) && near(e.flat.bounds.max, ref.flat.bounds.max));
 }
+{
+  const e = await open({ materials: [{}], meshes: [{ ...cube(), material: 0 }] });
+  const info = [1, 2, 0, 1/24], pixels = new Uint8Array(256 * 256 * 4);
+  for (const args of [[[1, 2, -1, 1], pixels], [[1, 2, 0, 0], pixels], [info, pixels.subarray(1)], [info, pixels, Infinity]]) {
+    let rejected = false;
+    try { e.updateSurfaceRelief(...args); } catch { rejected = true; }
+    ok('bad surface relief is refused', rejected && !e.m.contactInfo);
+  }
+  let first;
+  e.g.tex2 = (...args) => { first = args[5][0]; return {}; };
+  e.busy = true;
+  pixels[0] = 42;
+  e.updateSurfaceRelief(info, pixels, 1);
+  pixels[0] = 0; info[0] = 7;
+  e.busy = false;
+  e.later.shift()();
+  const tex = e.m.contactTex;
+  ok('queued relief owns its map and centre', first === 42 && e.m.contactInfo[0] === 1);
+  e.updateSurfaceRelief(info, pixels, 2);
+  ok('contact updates reuse the texture', tex && tex === e.m.contactTex && e.m.groundGrain === 2);
+  e.updateSurfaceRelief(null);
+  ok('clearing relief also disables grain', !e.m.contactInfo && !e.m.groundGrain);
+}
 process.exit(bad ? 1 : 0);

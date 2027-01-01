@@ -1045,8 +1045,46 @@ vec3 shIrr(vec3 n){ return max(vec3(0.),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+
 vec3 envSpec(vec3 d,float r){ vec2 u=envUv(envTurn(d)); float l=sqrt(r)*(uSpecN-1.),f=floor(l); return mix(textureLod(uSpec,vec3(u,f),0.).rgb,textureLod(uSpec,vec3(u,min(f+1.,uSpecN-1.)),0.).rgb,l-f)*uEnvK; }
 float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*vec4(p+n*b*(1.5+2.*(1.-nl)),1.); vec3 c=q.xyz/q.w*.5+.5; if(any(lessThan(c,vec3(0.)))||any(greaterThan(c,vec3(1.))))return 1.; float k=uSlot[s].w>0.?smoothstep(0.,.08,min(min(min(c.x,1.-c.x),min(c.y,1.-c.y)),1.-c.z)):1.; float a=noise1(gl_FragCoord.xy)*6.2832,sum=0.; for(int i=0;i<12;i++){ float r=sqrt((float(i)+.5)/12.),t=a+float(i)*2.39996; sum+=texture(uShadow,vec4(c.xy+vec2(cos(t),sin(t))*r*uSlot[s].y,float(s),c.z)); } return mix(1.,sum/12.,k); } // the fade goes before the loop: after it, a Raspberry Pi drew speckles in cel
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
+uniform sampler2D uContact;
+uniform vec4 uContactInfo;
+uniform float uGroundGrain;
+void pressSurface(inout Mat m){
+ if(uContactInfo.w<=0.||vM!=int(uContactInfo.z))return;
+ // Both frequencies wrap an integer number of times at the meridian.
+ // The repeated half tile leaves a bilinear border on every side.
+ if(uGroundGrain>0.){
+  vec2 q=vUv.xy*vec2(96.,48.);
+  vec2 span=fwidth(q)*128.;
+  float footprint=max(span.x,span.y);
+  float farBand=1.-smoothstep(.7,3.2,footprint*.25);
+  if(farBand>0.){
+   float rock=smoothstep(.06,.29,1.-abs(m.ns.y));
+   vec2 coarse=textureLod(uContact,.25+.5*fract(q*.25),0.).ba;
+   float g=(mix(coarse.x,coarse.y,rock)-.502)*farBand*.96;
+   float fineBand=1.-smoothstep(.75,3.,footprint);
+   if(fineBand>0.){
+    vec2 fine=textureLod(uContact,.25+.5*fract(q),0.).ba;
+    g+=(mix(fine.x,fine.y,rock)-.502)*fineBand*1.26;
+   }
+   m.base.rgb*=clamp(1.+g*uGroundGrain,.33,1.7);
+   m.rough=clamp(m.rough+g*uGroundGrain*.18,.1,1.);
+  }
+ }
+ vec2 uv=.5+(vP.xz-uContactInfo.xy)*uContactInfo.w;
+ if(any(greaterThan(abs(uv-.5),vec2(.499))))return;
+ vec2 field=textureLod(uContact,uv,0.).rg;
+ if(field.x<.002)return;
+ vec2 d=1./vec2(textureSize(uContact,0));
+ vec2 slope=vec2(textureLod(uContact,uv+vec2(d.x,0),0.).r-textureLod(uContact,uv-vec2(d.x,0),0.).r,
+                 textureLod(uContact,uv+vec2(0,d.y),0.).r-textureLod(uContact,uv-vec2(0,d.y),0.).r);
+ float a=field.x, rim=smoothstep(.01,.19,a)*(1.-smoothstep(.19,.46,a)), core=smoothstep(.18,.9,a);
+ m.ns=normalize(m.ns+vec3(slope.x,0.,slope.y)*mix(-.55,1.4,smoothstep(.06,.35,a)));
+ m.base.rgb=mix(m.base.rgb,m.base.rgb*mix(vec3(.34,.23,.16),vec3(.33,.49,.69),field.y),core);
+ m.base.rgb+=rim*mix(vec3(.067,.046,.019),vec3(.25,.30,.36),field.y);
+ m.rough=mix(m.rough,.32,core*(1.-field.y));
+}
 void main(){
- vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
+ vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); pressSurface(m); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
  if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>1.5?.35+.5*fract(vec3(.618,.755,.569)*float(vO*7+3)):uSolidC.a>.5?mt(vM,0).rgb*vCol.rgb*(mt(vM,7).x>=0.?textureLod(uTexC,vec3(uvFix(mt(vM,7),uvAt(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy,uTexN.x),uTexN.x),mt(vM,7).x),mt(vM,7).y>15.?0.:log2(uTexN.x)-5.).rgb:vec3(1.)):uSolidC.rgb; c=min(c,vec3(.9)); // three fixed lamps that follow the camera
   float k=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 h=normalize(normalize(vec3(-.45,.75,.6))+vec3(0,0,1)); float s=pow(max(dot(n,h),0.),uSolid==3?60.:26.);
   vec3 L=vec3(1.,.97,.93)*k*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); if(uSolid==3)c=mix(c,vec3(.8),.5)*.6;
@@ -1715,7 +1753,7 @@ class Engine {
     const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); if (opt.empty) model.empty = true; say('Preparing the model'); await soon(true); const flat = new Flat(model, !!this.together);
     return this.lock(async () => { stale(); this.check(); if (flat.pictures.some(Boolean)) await this.g.until(['resize'], () => { stale(); this.check(); }); this.drop(); this.flat = flat; flat.card = !this.noBend; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
-  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
+  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.contactTex, m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
   upload() {
     const { g, gl, flat } = this, m = this.m = {}; m.vbo = g.hold('Buffer', gl.createBuffer(), flat.buf.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferData(gl.ARRAY_BUFFER, flat.buf, flat.model.animations.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     m.vao = this.layout(m.vbo); m.ibo = g.hold('Buffer', gl.createBuffer(), flat.idx.byteLength); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, flat.idx, gl.STATIC_DRAW); gl.bindVertexArray(null); flat.indexChanged = false;
@@ -1891,7 +1929,7 @@ class Engine {
   drawTriangles(F, s, i) {
     this.simple = !!this.live && F === this.live.F && this.farSet !== false && this.flat.batches.length > 0; if (this.simple) this.farReady(); this.bend(); const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', style = styleFor(mode, o), st = STYLES[style] || STYLES.pixel, own = style && style !== 'pixel' ? styleNumbers(style, o, w, h) : null, styl = !!style && style !== 'cel', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps(s, !!this.live && F === this.live.F);
     const cam = this.view(s.camera, w, h, o.floor && !wire ? this.floorAt(o)[0] : null), jit = i ? [(halton(i, 2) - .5) * 2 / w, (halton(i, 3) - .5) * 2 / h] : [0, 0], P = cam.P(...jit), VP = M.mul(P, cam.V), fl = this.floorAt(o), floor = o.floor && !wire && !(solid && o.floor.shadow) && cam.eye[1] > fl[0], seed = styl ? 0 : i;
-    const base = { uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h, ...(own && own.draw) };
+    const base = { uContact: m.contactTex || g.none, uContactInfo: m.contactInfo || [0, 0, 0, 0], uGroundGrain: m.groundGrain || 0, uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h, ...(own && own.draw) };
     const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, seen = o.cull === false ? null : this.inParts(VP), many = this.copiesFor(cam, styl ? h : this.canvas.height), sees = many.length && o.cull !== false ? edgesOf(VP) : null, tally = { triangles: 0, of: 0, ...(many.length ? { copies: 0, draws: 0 } : {}) }, all = (from, n) => { gl.bindVertexArray(m.vao); tally.of += n / 3; if (!seen) { tally.triangles += n / 3; gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); return; } for (let i = 0; i < seen.length; i += 2) { const a = Math.max(from, seen[i]), b = Math.min(from + n, seen[i] + seen[i + 1]); if (b > a) { tally.triangles += (b - a) / 3; gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); } } }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const N = flat.idx.length, clear = solid || wire ? N : flat.solidCount; if (floor) this.putFloor(fl);
     if (!wire || o.grid) { target(F.geo); if (many.length) { g.set(g.use(st.geo + 'I'), base); this.drawCopies(many, sees, tally); } const q = g.use(st.geo); g.set(q, base); all(0, N); if (floor) ground(); if (this.stage && this.stage.lists) this.stage.geo(this.stageSet(s, own, w, h), w, h); }
@@ -2358,6 +2396,29 @@ const EDIT = {
   sendCorners(from, to) { if (!(to > from)) return; const { gl, m, flat } = this; gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, from * STRIDE * 4, flat.u, from * STRIDE, (to - from) * STRIDE); },
   sendOrder(from, count) { const { gl, m, flat } = this; flat.indexChanged = false; if (!count) return; gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, from * 4, flat.idx, from, count); },
   sendAll() { const { g, gl, m, flat } = this; flat.indexChanged = false; this.bendAgain(); gl.bindVertexArray(null); for (const [kind, b, d] of [[gl.ARRAY_BUFFER, m.vbo, flat.buf], [gl.ELEMENT_ARRAY_BUFFER, m.ibo, flat.idx]]) { gl.bindBuffer(kind, b); gl.bufferData(kind, d, gl.DYNAMIC_DRAW); const h = g.held.get(b); if (h) { g.bytes += d.byteLength - h.bytes; h.bytes = d.byteLength; } } },
+
+  // Transient material relief in the raster passes. Keep one texture per
+  // opened scene and use the same map for each camera drawing that scene.
+  updateSurfaceRelief(info, pixels, grain = 0) {
+    if (this.dead || !this.flat) return this.edit(() => {});
+    if (info != null) {
+      if (info.length !== 4 || !Array.from(info).every(Number.isFinite) || !(info[3] > 0) || !Number.isInteger(info[2]) || info[2] < 0 || info[2] >= this.flat.materials.length) throw unsure('Give the centre X and Z, material index and positive inverse width.');
+      if (!(pixels instanceof Uint8Array) || pixels.length !== 256 * 256 * 4) throw unsure('Surface relief takes a 256 by 256 RGBA byte map.');
+      if (!Number.isFinite(grain) || grain < 0 || grain > 2) throw unsure('Ground grain must be between 0 and 2.');
+    }
+    this.edit(() => {
+      const { m, g, gl } = this;
+      if (!m || !this.onCard) return;
+      if (info == null) { m.contactInfo = null; m.groundGrain = 0; return; }
+      this.plainDots();
+      if (!m.contactTex) m.contactTex = g.tex2(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels, gl.LINEAR);
+      else {
+        gl.bindTexture(gl.TEXTURE_2D, m.contactTex);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      }
+      m.contactInfo = Array.from(info); m.groundGrain = grain;
+    }, () => { if (info != null) { info = Array.from(info); pixels = new Uint8Array(pixels); } });
+  },
 
   // Several separate patches of the same rigid mesh. Validate the full set
   // before touching any corners, then pose and measure the scene just once.

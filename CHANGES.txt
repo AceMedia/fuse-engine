@@ -2,6 +2,8 @@
 
 = Unreleased =
 
+* I added a temporary surface relief map for tracks, snow and fine ground grain.
+
 * I added updateMeshRuns to update separated patches of a rigid mesh in a single pose.
 
 * I added celInk: false to omit outlines on fine materials, including instanced copies.

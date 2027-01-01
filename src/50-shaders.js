@@ -105,8 +105,46 @@ vec3 shIrr(vec3 n){ return max(vec3(0.),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+
 vec3 envSpec(vec3 d,float r){ vec2 u=envUv(envTurn(d)); float l=sqrt(r)*(uSpecN-1.),f=floor(l); return mix(textureLod(uSpec,vec3(u,f),0.).rgb,textureLod(uSpec,vec3(u,min(f+1.,uSpecN-1.)),0.).rgb,l-f)*uEnvK; }
 float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*vec4(p+n*b*(1.5+2.*(1.-nl)),1.); vec3 c=q.xyz/q.w*.5+.5; if(any(lessThan(c,vec3(0.)))||any(greaterThan(c,vec3(1.))))return 1.; float k=uSlot[s].w>0.?smoothstep(0.,.08,min(min(min(c.x,1.-c.x),min(c.y,1.-c.y)),1.-c.z)):1.; float a=noise1(gl_FragCoord.xy)*6.2832,sum=0.; for(int i=0;i<12;i++){ float r=sqrt((float(i)+.5)/12.),t=a+float(i)*2.39996; sum+=texture(uShadow,vec4(c.xy+vec2(cos(t),sin(t))*r*uSlot[s].y,float(s),c.z)); } return mix(1.,sum/12.,k); } // the fade goes before the loop: after it, a Raspberry Pi drew speckles in cel
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
+uniform sampler2D uContact;
+uniform vec4 uContactInfo;
+uniform float uGroundGrain;
+void pressSurface(inout Mat m){
+ if(uContactInfo.w<=0.||vM!=int(uContactInfo.z))return;
+ // Both frequencies wrap an integer number of times at the meridian.
+ // The repeated half tile leaves a bilinear border on every side.
+ if(uGroundGrain>0.){
+  vec2 q=vUv.xy*vec2(96.,48.);
+  vec2 span=fwidth(q)*128.;
+  float footprint=max(span.x,span.y);
+  float farBand=1.-smoothstep(.7,3.2,footprint*.25);
+  if(farBand>0.){
+   float rock=smoothstep(.06,.29,1.-abs(m.ns.y));
+   vec2 coarse=textureLod(uContact,.25+.5*fract(q*.25),0.).ba;
+   float g=(mix(coarse.x,coarse.y,rock)-.502)*farBand*.96;
+   float fineBand=1.-smoothstep(.75,3.,footprint);
+   if(fineBand>0.){
+    vec2 fine=textureLod(uContact,.25+.5*fract(q),0.).ba;
+    g+=(mix(fine.x,fine.y,rock)-.502)*fineBand*1.26;
+   }
+   m.base.rgb*=clamp(1.+g*uGroundGrain,.33,1.7);
+   m.rough=clamp(m.rough+g*uGroundGrain*.18,.1,1.);
+  }
+ }
+ vec2 uv=.5+(vP.xz-uContactInfo.xy)*uContactInfo.w;
+ if(any(greaterThan(abs(uv-.5),vec2(.499))))return;
+ vec2 field=textureLod(uContact,uv,0.).rg;
+ if(field.x<.002)return;
+ vec2 d=1./vec2(textureSize(uContact,0));
+ vec2 slope=vec2(textureLod(uContact,uv+vec2(d.x,0),0.).r-textureLod(uContact,uv-vec2(d.x,0),0.).r,
+                 textureLod(uContact,uv+vec2(0,d.y),0.).r-textureLod(uContact,uv-vec2(0,d.y),0.).r);
+ float a=field.x, rim=smoothstep(.01,.19,a)*(1.-smoothstep(.19,.46,a)), core=smoothstep(.18,.9,a);
+ m.ns=normalize(m.ns+vec3(slope.x,0.,slope.y)*mix(-.55,1.4,smoothstep(.06,.35,a)));
+ m.base.rgb=mix(m.base.rgb,m.base.rgb*mix(vec3(.34,.23,.16),vec3(.33,.49,.69),field.y),core);
+ m.base.rgb+=rim*mix(vec3(.067,.046,.019),vec3(.25,.30,.36),field.y);
+ m.rough=mix(m.rough,.32,core*(1.-field.y));
+}
 void main(){
- vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
+ vec3 V,Ng,N=facing(V,Ng); Mat m=getMat(vM,vUv.xy,vUv.zw,vCol,N,vT,vS,vO); pressSurface(m); float fade=1.; if(m.mode==4)discard; if(m.mode==3)fade=floorFade(vP); bool only=m.mode==3&&uFloor.z>1.5; vec2 sun=vec2(0.); if(m.mode==1&&m.base.a<m.cut)discard;
  if(uSolid>0){ vec3 n=normalize(mat3(uV)*N),c=uSolidC.a>1.5?.35+.5*fract(vec3(.618,.755,.569)*float(vO*7+3)):uSolidC.a>.5?mt(vM,0).rgb*vCol.rgb*(mt(vM,7).x>=0.?textureLod(uTexC,vec3(uvFix(mt(vM,7),uvAt(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy,uTexN.x),uTexN.x),mt(vM,7).x),mt(vM,7).y>15.?0.:log2(uTexN.x)-5.).rgb:vec3(1.)):uSolidC.rgb; c=min(c,vec3(.9)); // three fixed lamps that follow the camera
   float k=max(dot(n,normalize(vec3(-.45,.75,.6))),0.),f=max(dot(n,normalize(vec3(.8,.1,.35))),0.),r=max(dot(n,normalize(vec3(.1,-.5,-.75))),0.); vec3 h=normalize(normalize(vec3(-.45,.75,.6))+vec3(0,0,1)); float s=pow(max(dot(n,h),0.),uSolid==3?60.:26.);
   vec3 L=vec3(1.,.97,.93)*k*.78+vec3(.80,.89,1.)*f*.30+vec3(.55,.6,.7)*r*.3+.17+.08*n.y; if(uSolid==2)L=mix(vec3(.30,.20,.17),vec3(1.05,.95,.88),smoothstep(-.4,1.,dot(n,normalize(vec3(-.4,.7,.6))))); if(uSolid==3)c=mix(c,vec3(.8),.5)*.6;

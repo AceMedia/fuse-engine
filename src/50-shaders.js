@@ -142,6 +142,29 @@ vec3 look(vec3 c){ if(uView==4)return c; c=max(c,vec3(0.))*uExp; if(uView==3)ret
 `;
 // joins the triangle picture to its corners, outlines, grid and backdrop
 const JOIN_FS = FULLFRAG(WORLD + 'uniform vec4 uSky;' + BEHIND + VIEW + GRID + `
+// Integrate the light reaching dust along the camera ray. The directional
+// projection is affine, so each step costs one filtered shadow lookup.
+// Decay and warm scatter follow Quest. Never snap to a screen grid or use
+// the palette dither to decide whether the light can get through a gap.
+uniform sampler2DArrayShadow uShaftMap;
+uniform mat4 uShaftMatrix;
+uniform vec4 uShaftSun,uShaftTint;
+vec3 sunScatter(vec3 origin,vec3 ray,float limit){
+ float reach=uShaftSun.w;
+ float travel=min(reach,limit);
+ vec3 p=(uShaftMatrix*vec4(origin,1.)).xyz*.5+.5;
+ vec3 stepUV=(uShaftMatrix*vec4(ray*travel,0.)).xyz*(.5/32.);
+ float scatter=0.,fall=1.,decay=exp(-1.7*travel/(reach*32.));
+ p+=stepUV*.5;
+ for(int i=0;i<32;i++){
+  vec3 edge=min(p,1.-p);
+  float inside=smoothstep(.0,.045,min(edge.x,min(edge.y,edge.z)));
+  scatter+=inside*fall*texture(uShaftMap,vec4(p.xy,uShaftTint.w,p.z));
+  p+=stepUV; fall*=decay;
+ }
+ float mu=max(dot(ray,uShaftSun.xyz),0.);
+ return uShaftTint.rgb*(scatter*travel/(32.*reach))*(.55+1.65*mu*mu*mu);
+}
 uniform sampler2D uC,uG; uniform vec2 uRes; uniform vec4 uLens; uniform float uFlat,uRad,uSeed; uniform mat4 uCam; uniform vec4 uBack,uFx,uCrush;
 vec3 at(vec2 uv,float d){ vec2 q=uLens.zw+(uv*2.-1.)*uLens.xy; return uFlat>.5?vec3(q,-d):vec3(q*d,-d); }
 float hash(vec2 p){ return fract(52.9829189*fract(dot(p+5.588238*uSeed,vec2(.06711056,.00583715)))); }
@@ -151,6 +174,10 @@ void main(){
  if(g.w>0.&&uFx.x>0.){ vec3 P=at(vUv,g.w),N=normalize(g.xyz); float R=uRad*uFx.y,occ=0.,a=hash(gl_FragCoord.xy)*6.2832,pr=min((uFlat>.5?R/uLens.y:R/(g.w*uLens.y))*.5,.2); for(int i=0;i<14;i++){ float r=(float(i)+.6)/14.,t=a+float(i)*2.39996; vec2 uv=vUv+vec2(cos(t)*uRes.y/uRes.x,sin(t))*r*pr; float d=abs(texture(uG,uv).w); if(d<=0.)continue; vec3 v=at(uv,d)-P; float l=length(v)+1e-6; occ+=max(0.,dot(v/l,N)-.08)*(1.-smoothstep(R*.4,R*1.2,l)); } float dim=1.-uFx.x*min(1.,occ/14.*2.2); if(base&&uGrid[7].w>0.)c.a=1.-(1.-c.a)*dim; c.rgb*=dim; }
  if(uFx.z>0.&&g.w>0.&&!base){ vec4 l=texture(uG,vUv-vec2(e.x,0)),r=texture(uG,vUv+vec2(e.x,0)),d=texture(uG,vUv-vec2(0,e.y)),u=texture(uG,vUv+vec2(0,e.y)); float k=(r.x-l.x)+(u.y-d.y),far=max(max(abs(l.w-g.w),abs(r.w-g.w)),max(abs(d.w-g.w),abs(u.w-g.w))); if(far<uRad*.02)c.rgb*=1.+clamp(k,-.5,.5)*uFx.z*(k<0.?.9:.5); }
  float ed=0.; if(uFx.w>0.){ float w=g.w>0.?g.w:1e4; for(int i=0;i<4;i++){ vec2 j=i==0?vec2(e.x,0):i==1?vec2(-e.x,0):i==2?vec2(0,e.y):vec2(0,-e.y); vec4 s=texture(uG,vUv+j); if(base&&s.w<=0.||s.w<0.&&g.w<=0.)continue; s.w=abs(s.w); float sw=s.w>0.?s.w:1e4; if(w-sw>uRad*.05+w*.012){ if(g.w<=0.||dot(at(vUv+j,sw)-at(vUv,w),normalize(g.xyz))>uRad*.02+w*.006)ed=1.; } else if(w<9e3&&abs(w-sw)<uRad*.05+w*.02&&dot(s.xyz,g.xyz)<.55&&s.w>=g.w)ed=max(ed,.55); } }
+ if(uShaftSun.w>0.){
+  float depth=g.w>0.?g.w*(uFlat>.5?1.:length(q)):uShaftSun.w;
+  c.rgb+=sunScatter(ro,rd,depth)*((uDrop[0].w>0.||uBack.a>.25)?1.:c.a);
+ }
  float had=c.a; vec4 bg=vec4(0.); if(uDrop[0].w>0.); else if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; } else if(uGrid[7].z>0.&&had<1.)r+=grain(gl_FragCoord.xy)/255.*(1.-had);
  if(uGrid[0].w>0.){ float z; vec4 l=gridAt(vUv,uLens,uRes,uFlat,uCam,z); if(uView==4)l.rgb=pow(l.rgb,vec3(2.2)); if(!(g.w>0.&&z>0.&&z<=g.w*(base?1.02:1.)))l.a*=1.-had; float k=l.a+c.a*(1.-l.a); r=mix(r*c.a,l.rgb,l.a)/max(k,1e-5); c.a=k; }

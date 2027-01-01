@@ -19,27 +19,86 @@ const SKIES = {
 };
 // A painted cloudscape: high sheets that run away to the horizon and a bank of heaped clouds along it, in a few flat tones with a dithered edge.
 // It is an ordinary world picture, so it lights the model as well and every style can draw it. w: cover, storm, night (0 to 1), sun (towards it), drift (seconds of wind), top and horizon (linear colours).
-const cloudsOf = w => { const n = (v, d) => clamp(isFinite(v) && v != null ? +v : d, 0, 1), col = (v, d) => Array.isArray(v) && v.length >= 3 && v.every(isFinite) ? v.slice(0, 3).map(x => clamp(x, 0, 100)) : d, sun = Array.isArray(w.sun) && w.sun.length >= 3 && w.sun.every(isFinite) && V.len(w.sun) > 1e-6 ? V.norm(w.sun) : V.norm([.5, .8, .42]), night = n(w.night, 0), warm = Math.max(0, 1 - Math.abs(sun[1]) / .42) * (1 - night); return { cover: n(w.cover, .45), storm: n(w.storm, 0), night, sun, warm, drift: isFinite(w.drift) ? +w.drift || 0 : 0, top: col(w.top, mix3(mix3([.20, .42, .85], [.13, .20, .46], warm), [.004, .007, .020], night)), horizon: col(w.horizon, mix3(mix3([.85, .92, 1], [1, .50, .26], warm), [.012, .018, .040], night)) }; };
-let puffs = null; // a tile of noise that repeats without a seam: the first number is billowy and detailed, the second broad and soft
-function puffTile() {
-  if (puffs) return puffs; const N = 128, a = new Float32Array(N * N * 2); let s = 7; const rnd = () => { s = Math.imul(s ^ s >>> 15, 2246822519) + 0x9e3779b9 | 0; let v = s; v = Math.imul(v ^ v >>> 13, 3266489917); return ((v ^ v >>> 16) >>> 0) / 4294967296; };
-  const layer = n => { const g = Float32Array.from({ length: n * n }, rnd); return (x, y) => { x *= n / N; y *= n / N; const i = x | 0, j = y | 0, i1 = (i + 1) % n, j1 = (j + 1) % n; let u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (g[j * n + i] * (1 - u) + g[j * n + i1] * u) * (1 - v) + (g[j1 * n + i] * (1 - u) + g[j1 * n + i1] * u) * v; }; }, L = [5, 10, 20, 40].map(layer), W = [.5, .27, .15, .08];
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let r = 0, g = 0; for (let k = 0; k < 4; k++) { const v = L[k](x, y); r += W[k] * (k ? 1 - Math.abs(v * 2 - 1) : v); if (k < 2) g += v * (k ? .3 : .7); } a[(y * N + x) * 2] = clamp((r - .12) * 1.294, 0, 1); a[(y * N + x) * 2 + 1] = clamp((g - .1) * 1.255, 0, 1); } return puffs = a;
+const cloudsOf = w => { const n = (v, d) => clamp(isFinite(v) && v != null ? +v : d, 0, 1), col = (v, d) => Array.isArray(v) && v.length >= 3 && v.every(isFinite) ? v.slice(0, 3).map(x => clamp(x, 0, 100)) : d, sun = Array.isArray(w.sun) && w.sun.length >= 3 && w.sun.every(isFinite) && V.len(w.sun) > 1e-6 ? V.norm(w.sun) : V.norm([.5, .8, .42]), night = n(w.night, 0), warm = Math.max(0, 1 - Math.abs(sun[1]) / .42) * (1 - night); return { skyDip: clamp(Number.isFinite(w.skyDip) ? w.skyDip : 0, 0, 45), cover: n(w.cover, .45), storm: n(w.storm, 0), night, sun, warm, drift: isFinite(w.drift) ? +w.drift || 0 : 0, top: col(w.top, mix3(mix3([.20, .42, .85], [.13, .20, .46], warm), [.004, .007, .020], night)), horizon: col(w.horizon, mix3(mix3([.85, .92, 1], [1, .50, .26], warm), [.012, .018, .040], night)) }; };
+// The same equations run in either context. Keep the noise tile local
+// to the painter and send only the normalised settings across to it.
+function cloudKernel(clamp, mix3) {
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  let puffs = null; // a tile of noise that repeats without a seam: the first number is billowy and detailed, the second broad and soft
+  function puffTile() {
+    if (puffs) return puffs; const N = 128, a = new Float32Array(N * N * 2); let s = 7; const rnd = () => { s = Math.imul(s ^ s >>> 15, 2246822519) + 0x9e3779b9 | 0; let v = s; v = Math.imul(v ^ v >>> 13, 3266489917); return ((v ^ v >>> 16) >>> 0) / 4294967296; };
+    const layer = n => { const g = Float32Array.from({ length: n * n }, rnd); return (x, y) => { x *= n / N; y *= n / N; const i = x | 0, j = y | 0, i1 = (i + 1) % n, j1 = (j + 1) % n; let u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (g[j * n + i] * (1 - u) + g[j * n + i1] * u) * (1 - v) + (g[j1 * n + i] * (1 - u) + g[j1 * n + i1] * u) * v; }; }, L = [5, 10, 20, 40].map(layer), W = [.5, .27, .15, .08];
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let r = 0, g = 0; for (let k = 0; k < 4; k++) { const v = L[k](x, y); r += W[k] * (k ? 1 - Math.abs(v * 2 - 1) : v); if (k < 2) g += v * (k ? .3 : .7); } a[(y * N + x) * 2] = clamp((r - .12) * 1.294, 0, 1); a[(y * N + x) * 2 + 1] = clamp((g - .1) * 1.255, 0, 1); } return puffs = a;
+  }
+  function cloudPicture(w) {
+    const { skyDip, cover, storm, night, sun, warm, drift, top, horizon } = w, N = puffTile(), W = 1024, H = 512, a = new Float32Array(W * H * 4), show = c => c.map(v => Math.pow(v, 1 / 2.2)), T = show(top), Z = show(horizon), grey = [.27, .30, .34].map(v => v * (1 - .97 * night)), edge = mix3(horizon, grey, storm * .8), BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
+    const puff = (u, v, k) => { u = (u - Math.floor(u)) * 128 - .5; v = (v - Math.floor(v)) * 128 - .5; const i = Math.floor(u), j = Math.floor(v), x = u - i, y = v - j, i0 = i & 127, i1 = i + 1 & 127, j0 = (j & 127) * 128, j1 = (j + 1 & 127) * 128; return (N[(j0 + i0) * 2 + k] * (1 - x) + N[(j0 + i1) * 2 + k] * x) * (1 - y) + (N[(j1 + i0) * 2 + k] * (1 - x) + N[(j1 + i1) * 2 + k] * x) * y; };
+    const ax = drift * .00042, ay = drift * .00013, bx = drift * .00005, sheet = (x, y) => puff(x * .045 + ax, y * .045 + ay, 0) * .62 + puff(x * .13 + ax * 1.7 + .37, y * .13 + ay * 1.7 + .37, 0) * .26 + puff(x * .41 + ax * 2.3 + .11, y * .41 + ay * 2.3 + .11, 0) * .12;
+    // The bank is on a drum round the world. Every count across it is whole, so it meets itself behind without a seam.
+    const bank = (x, y) => { const h = y * 2.3; return puff(x * .5 + bx, .2, 1) * 1.25 + (puff(x * 2 + bx * 2, h * .5, 0) * .7 + puff(x * 5 + bx * 3, h * 1.3, 0) * .3) * .55 - h * 1.15; };
+    const white = mix3([1, .99, .96], [1, .80, .62], warm), shade = mix3([T[0] * .55 + .26, T[1] * .55 + .25, T[2] * .55 + .33], [Z[0] * .62, Z[1] * .50, Z[2] * .62], warm), dim = 1 - .2 * warm, foot = .50 + .34 * (1 - cover), cut = .69 - .36 * cover - storm * .26, low = mix3([.42, .41, .38], [.20, .19, .17], .5), gloom = (1 - .985 * night) * (1 - .55 * storm);
+    // Over a globe the visible horizon falls below the tangent plane.
+    // Move the cloud bands with it, keeping the sun at its true elevation.
+    const dip = skyDip * Math.PI / 180;
+    // Share the azimuth between rows and the horizon colour between
+    // columns. Keep doubles until the final write to the texture.
+    const sx = new Float64Array(W), sz = new Float64Array(W), c = [0, 0, 0];
+    for (let x = 0; x < W; x++) {
+      const g = ((x + .5) / W - .5) * 2 * Math.PI;
+      sx[x] = Math.sin(g); sz[x] = -Math.cos(g);
+    }
+    for (let y = 0; y < H; y++) {
+      const t = (y + .5) / H * Math.PI, s = Math.sin(t), elevation = Math.cos(t);
+      const dy = dip ? Math.cos(t - dip * s) : elevation;
+      if (dy < 0) {
+        const k = smooth(0, .12, -dy), lowRow = edge.map((v,i) => v * (1 - k) + low[i] * gloom * k);
+        for (let x = 0, o = y * W * 4; x < W; x++, o += 4) {
+          a[o] = lowRow[0]; a[o+1] = lowRow[1]; a[o+2] = lowRow[2]; a[o+3] = 1;
+        }
+        continue;
+      }
+      let row = mix3(horizon, top, Math.pow(smooth(-.05, .9, dy), dip ? .37 : .55));
+      if (storm) row = mix3(row, grey, storm * .8);
+      for (let x = 0; x < W; x++) {
+      const dx = sx[x] * s, dz = sz[x] * s, o = (y * W + x) * 4; a[o + 3] = 1;
+      const toSun = Math.max(0, dx * sun[0] + elevation * sun[1] + dz * sun[2]);
+      const halo = toSun ? Math.pow(toSun, 24) : 0;
+      const k = night < 1 && toSun ? (Math.pow(toSun, 600) * 6 + halo * .25) * (1 - night) * (1 - storm) : 0;
+      for (let i = 0; i < 3; i++) c[i] = row[i] + white[i] * k;
+      if (dy > .004) { const b = BAYER[(y & 3) * 4 + (x & 3)], px = dx / (dy + .05) * 2, pz = dz / (dy + .05) * 2, n = sheet(px, pz), az = Math.atan2(dx, dz) / Math.PI, m = bank(az, dy); let far = smooth(.02, .16, dy), layer = (n - cut) / .08 * (far + (smooth(.004, .07, dy) - far) * storm), on = dip ? layer > 0 : layer > b, lit = 0;
+        const bankLayer = (m - foot) / .05 * smooth(.004, .035, dy);
+        const coverage = dip ? smooth(0, 1, Math.max(bankLayer, layer)) : 1;
+        if (dip ? bankLayer > Math.max(0, layer) : bankLayer > b) { on = true; lit = clamp(.36 + (m - bank(az - Math.sign(sun[0] * dz - sun[2] * dx) * .012, dy + .035)) * 2.6, 0, 1); far = smooth(0, .22, dy) * .7 + .3; } else if (on) lit = clamp(.62 + (n - sheet(px + sun[0] * 1.1, pz + sun[2] * 1.1)) * 3.4 - Math.max(0, n - cut) * 1.5, 0, 1);
+        if (on) { lit *= 1 - .55 * storm; if (!dip) lit = Math.floor(lit * 4 + b) / 4; const glow = halo * .22 * (1 - night), haze = coverage * smooth(0, .075, dy) * (.55 + .45 * far); for (let i = 0; i < 3; i++) { let v = shade[i] + (white[i] - shade[i]) * lit + white[i] * glow; const lid = ([.36, .39, .45][i] + [.42, .42, .40][i] * lit) * dim; v += (lid - v) * storm * .9; v += (T[i] * 1.3 + [.030, .036, .055][i] + lit * .055 - v) * night; c[i] += (Math.pow(clamp(v, 0, 1.2), 2.2) - c[i]) * haze; } } }
+      a[o] = c[0]; a[o + 1] = c[1]; a[o + 2] = c[2]; } } return { w: W, h: H, a };
+  }
+  // what the shaders need to know about a world: where its light is strongest, and its soft overall colour
+  function worldTables(p) {
+    const W = Math.min(256, p.w), H = Math.min(128, p.h), L = new Float64Array(W * H), sh = Array.from({ length: 9 }, () => [0, 0, 0]); let area = 0, mean = [0, 0, 0];
+    const sx = new Float64Array(p.w), sz = new Float64Array(p.w);
+    for (let x = 0; x < p.w; x++) {
+      const angle = ((x + .5) / p.w - .5) * 2 * Math.PI;
+      sx[x] = Math.sin(angle); sz[x] = -Math.cos(angle);
+    }
+    for (let y = 0; y < p.h; y++) { const t = (y + .5) / p.h * Math.PI, s = Math.sin(t), c = Math.cos(t), dw = s * 2 * Math.PI * Math.PI / p.w / p.h, by = Math.min(H - 1, Math.floor((y + .5) * H / p.h)); for (let x = 0; x < p.w; x++) { const o = (y * p.w + x) * 4, r = p.a[o], g = p.a[o + 1], b = p.a[o + 2], X = sx[x] * s, Y = c, Z = sz[x] * s; L[by * W + Math.min(W - 1, Math.floor((x + .5) * W / p.w))] += (r * .2126 + g * .7152 + b * .0722) * s; area += dw; const B = [1, Y, Z, X, X * Y, Y * Z, 3 * Z * Z - 1, X * Z, X * X - Y * Y]; for (let i = 0; i < 9; i++) { const k = B[i] * dw; sh[i][0] += r * k; sh[i][1] += g * k; sh[i][2] += b * k; } mean[0] += r * dw; mean[1] += g * dw; mean[2] += b * dw; } }
+    const K = [.282095, .488603, .488603, .488603, 1.092548, 1.092548, .315392, 1.092548, .546274], A = [1, 2 / 3, 2 / 3, 2 / 3, .25, .25, .25, .25, .25], SH = new Float32Array(27); sh.forEach((c, i) => c.forEach((v, j) => SH[i * 3 + j] = v * K[i] * K[i] * A[i]));
+    const T = new Float32Array(W * (H + 1) * 4), rows = new Float64Array(H); let all = 0; for (let y = 0; y < H; y++) { for (let x = 0; x < W; x++) rows[y] += L[y * W + x]; all += rows[y]; }
+    const flatY = all <= 0; let run = 0; for (let y = 0; y < H; y++) { const sy = flatY ? Math.sin((y + .5) / H * Math.PI) : 0; let r = 0; const tot = flatY ? sy * W : rows[y]; for (let x = 0; x < W; x++) { const v = flatY ? sy : L[y * W + x]; r += v; const o = (y * W + x) * 4; T[o] = tot > 0 ? r / tot : (x + 1) / W; T[o + 1] = flatY ? sy * Math.PI / 2 : v / all * W * H; } run += flatY ? sy : rows[y]; T[(H * W + y) * 4] = run; } for (let y = 0; y < H; y++) T[(H * W + y) * 4] /= run || 1;
+    return { W, H, T, SH, mean: mean.map(v => v / 4 / Math.PI) };
+  }
+  return { cloudPicture, worldTables };
 }
-function cloudPicture(w) {
-  const { cover, storm, night, sun, warm, drift, top, horizon } = cloudsOf(w), N = puffTile(), W = 1024, H = 512, a = new Float32Array(W * H * 4), show = c => c.map(v => Math.pow(v, 1 / 2.2)), T = show(top), Z = show(horizon), grey = V.mul([.27, .30, .34], 1 - .97 * night), edge = mix3(horizon, grey, storm * .8), BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
-  const puff = (u, v, k) => { u = (u - Math.floor(u)) * 128 - .5; v = (v - Math.floor(v)) * 128 - .5; const i = Math.floor(u), j = Math.floor(v), x = u - i, y = v - j, i0 = i & 127, i1 = i + 1 & 127, j0 = (j & 127) * 128, j1 = (j + 1 & 127) * 128; return (N[(j0 + i0) * 2 + k] * (1 - x) + N[(j0 + i1) * 2 + k] * x) * (1 - y) + (N[(j1 + i0) * 2 + k] * (1 - x) + N[(j1 + i1) * 2 + k] * x) * y; };
-  const ax = drift * .00042, ay = drift * .00013, bx = drift * .00005, sheet = (x, y) => puff(x * .045 + ax, y * .045 + ay, 0) * .62 + puff(x * .13 + ax * 1.7 + .37, y * .13 + ay * 1.7 + .37, 0) * .26 + puff(x * .41 + ax * 2.3 + .11, y * .41 + ay * 2.3 + .11, 0) * .12;
-  // The bank is on a drum round the world. Every count across it is whole, so it meets itself behind without a seam.
-  const bank = (x, y) => { const h = y * 2.3; return puff(x * .5 + bx, .2, 1) * 1.25 + (puff(x * 2 + bx * 2, h * .5, 0) * .7 + puff(x * 5 + bx * 3, h * 1.3, 0) * .3) * .55 - h * 1.15; };
-  const white = mix3([1, .99, .96], [1, .80, .62], warm), shade = mix3([T[0] * .55 + .26, T[1] * .55 + .25, T[2] * .55 + .33], [Z[0] * .62, Z[1] * .50, Z[2] * .62], warm), dim = 1 - .2 * warm, foot = .50 + .34 * (1 - cover), cut = .69 - .36 * cover - storm * .26, low = mix3([.42, .41, .38], [.20, .19, .17], .5), gloom = (1 - .985 * night) * (1 - .55 * storm);
-  for (let y = 0; y < H; y++) { const t = (y + .5) / H * Math.PI, s = Math.sin(t), dy = Math.cos(t); for (let x = 0; x < W; x++) {
-    const g = ((x + .5) / W - .5) * 2 * Math.PI, dx = Math.sin(g) * s, dz = -Math.cos(g) * s, o = (y * W + x) * 4; a[o + 3] = 1; if (dy < 0) { const k = smooth(0, .12, -dy); for (let i = 0; i < 3; i++) a[o + i] = edge[i] * (1 - k) + low[i] * gloom * k; continue; }
-    let c = mix3(horizon, top, Math.pow(smooth(-.05, .9, dy), .55)); if (storm) c = mix3(c, grey, storm * .8); const toSun = Math.max(0, dx * sun[0] + dy * sun[1] + dz * sun[2]); if (night < 1) { const k = (Math.pow(toSun, 600) * 6 + Math.pow(toSun, 24) * .25) * (1 - night) * (1 - storm); c = [c[0] + white[0] * k, c[1] + white[1] * k, c[2] + white[2] * k]; }
-    if (dy > .004) { const b = BAYER[(y & 3) * 4 + (x & 3)], px = dx / (dy + .05) * 2, pz = dz / (dy + .05) * 2, n = sheet(px, pz), az = Math.atan2(dx, dz) / Math.PI, m = bank(az, dy); let far = smooth(.02, .16, dy), on = (n - cut) / .08 * (far + (smooth(.004, .07, dy) - far) * storm) > b, lit = 0;
-      if ((m - foot) / .05 * smooth(.004, .035, dy) > b) { on = true; lit = clamp(.36 + (m - bank(az - Math.sign(sun[0] * dz - sun[2] * dx) * .012, dy + .035)) * 2.6, 0, 1); far = smooth(0, .22, dy) * .7 + .3; } else if (on) lit = clamp(.62 + (n - sheet(px + sun[0] * 1.1, pz + sun[2] * 1.1)) * 3.4 - Math.max(0, n - cut) * 1.5, 0, 1);
-      if (on) { lit *= 1 - .55 * storm; lit = Math.floor(lit * 4 + b) / 4; const glow = Math.pow(toSun, 24) * .22 * (1 - night), haze = smooth(0, .075, dy) * (.55 + .45 * far); for (let i = 0; i < 3; i++) { let v = shade[i] + (white[i] - shade[i]) * lit + white[i] * glow; const lid = ([.36, .39, .45][i] + [.42, .42, .40][i] * lit) * dim; v += (lid - v) * storm * .9; v += (T[i] * 1.3 + [.030, .036, .055][i] + lit * .055 - v) * night; c[i] += (Math.pow(clamp(v, 0, 1.2), 2.2) - c[i]) * haze; } } }
-    a[o] = c[0]; a[o + 1] = c[1]; a[o + 2] = c[2]; } } return { w: W, h: H, a };
+const { cloudPicture, worldTables } = cloudKernel(clamp, mix3);
+
+function skyWorker() {
+  const code = `const {cloudPicture, worldTables} = (${cloudKernel})(${clamp}, ${mix3});
+    self.onmessage = ({data}) => {
+      const p = cloudPicture(data), t = worldTables(p);
+      self.postMessage({p, t}, [p.a.buffer, t.T.buffer, t.SH.buffer]);
+    };`;
+  const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
+  try { return new Worker(url, {name:'Fuse clouds'}); }
+  finally { URL.revokeObjectURL(url); }
 }
 const WORLDS = ['studio', 'sky', 'sunset', 'kitchen', 'colour', 'equirect', 'clouds'];
 // what makes one world picture different from another
@@ -47,25 +106,19 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.skyDip != null && !(Number.isFinite(w.skyDip) && w.skyDip >= 0 && w.skyDip <= 45)) throw new FuseError('unsupported', 'Cloud horizon dip goes from 0 to 45 degrees.');
+  if (w.shafts != null && !(Number.isFinite(w.shafts) && w.shafts >= 0 && w.shafts <= 1)) throw new FuseError('unsupported', 'Sun shafts go from 0 to 1.');
+  if (w.shadowRadius != null && !(Number.isFinite(w.shadowRadius) && w.shadowRadius >= 0 && w.shadowRadius <= 200)) throw new FuseError('unsupported', 'Shadow radius goes from 0 to 200 metres.');
   if (!WORLDS.includes(w.type)) throw new FuseError('unsupported', `There is no world called ${w.type}.`); if (w.type === 'equirect' && !dotsIn(w)) throw new FuseError('unsupported', 'An equirect world needs width, height and data, with three or four numbers for each dot.');
   if (w.backgroundStrength != null && !(w.backgroundStrength >= 0 && w.backgroundStrength < 1e9)) throw new FuseError('unsupported', 'backgroundStrength is a number, 0 or above.'); if (w.backgroundBlur != null && !(w.backgroundBlur >= 0 && w.backgroundBlur <= 1)) throw new FuseError('unsupported', 'backgroundBlur goes from 0 to 1.'); return w;
 }
 const worldColour = w => w.type === 'colour' ? w.colour || [.05, .05, .05] : w.colour || [1, 1, 1];
 const skyOf = w => [...V.mul(worldColour(w), w.backgroundStrength ?? w.strength ?? 1).slice(0, 3), (w.backgroundBlur || 0) * .5];
 function worldPicture(w) {
-  if (w.type === 'clouds') return cloudPicture(w);
+  if (w.type === 'clouds') return cloudPicture(cloudsOf(w));
   if (w.type === 'equirect') { const n = w.width * w.height, k = w.data.length / n, a = new Float32Array(n * 4); for (let i = 0; i < n; i++) { for (let j = 0; j < 3; j++) a[i * 4 + j] = clamp(w.data[i * k + j] || 0, 0, 60000); a[i * 4 + 3] = 1; } return { w: w.width, h: w.height, a }; }
   if (w.type === 'colour') { const a = new Float32Array(16 * 8 * 4); for (let i = 0; i < 128; i++) a.set([1, 1, 1, 1], i * 4); return { w: 16, h: 8, a }; }
   const f = SKIES[w.type] || SKIES.studio, W = 768, H = 384, a = new Float32Array(W * H * 4); for (let y = 0; y < H; y++) { const t = (y + .5) / H * Math.PI, s = Math.sin(t), c = Math.cos(t); for (let x = 0; x < W; x++) { const p = ((x + .5) / W - .5) * 2 * Math.PI, v = f([Math.sin(p) * s, c, -Math.cos(p) * s]), o = (y * W + x) * 4; a[o] = v[0]; a[o + 1] = v[1]; a[o + 2] = v[2]; a[o + 3] = 1; } } return { w: W, h: H, a };
-}
-// what the shaders need to know about a world: where its light is strongest, and its soft overall colour
-function worldTables(p) {
-  const W = Math.min(256, p.w), H = Math.min(128, p.h), L = new Float64Array(W * H), sh = Array.from({ length: 9 }, () => [0, 0, 0]); let area = 0, mean = [0, 0, 0];
-  for (let y = 0; y < p.h; y++) { const t = (y + .5) / p.h * Math.PI, s = Math.sin(t), c = Math.cos(t), dw = s * 2 * Math.PI * Math.PI / p.w / p.h, by = Math.min(H - 1, Math.floor((y + .5) * H / p.h)); for (let x = 0; x < p.w; x++) { const o = (y * p.w + x) * 4, r = p.a[o], g = p.a[o + 1], b = p.a[o + 2], a = ((x + .5) / p.w - .5) * 2 * Math.PI, X = Math.sin(a) * s, Y = c, Z = -Math.cos(a) * s; L[by * W + Math.min(W - 1, Math.floor((x + .5) * W / p.w))] += (r * .2126 + g * .7152 + b * .0722) * s; area += dw; const B = [1, Y, Z, X, X * Y, Y * Z, 3 * Z * Z - 1, X * Z, X * X - Y * Y]; for (let i = 0; i < 9; i++) { const k = B[i] * dw; sh[i][0] += r * k; sh[i][1] += g * k; sh[i][2] += b * k; } mean[0] += r * dw; mean[1] += g * dw; mean[2] += b * dw; } }
-  const K = [.282095, .488603, .488603, .488603, 1.092548, 1.092548, .315392, 1.092548, .546274], A = [1, 2 / 3, 2 / 3, 2 / 3, .25, .25, .25, .25, .25], SH = new Float32Array(27); sh.forEach((c, i) => c.forEach((v, j) => SH[i * 3 + j] = v * K[i] * K[i] * A[i]));
-  const T = new Float32Array(W * (H + 1) * 4), rows = new Float64Array(H); let all = 0; for (let y = 0; y < H; y++) { for (let x = 0; x < W; x++) rows[y] += L[y * W + x]; all += rows[y]; }
-  const flatY = all <= 0; let run = 0; for (let y = 0; y < H; y++) { const sy = flatY ? Math.sin((y + .5) / H * Math.PI) : 0; let r = 0; const tot = flatY ? sy * W : rows[y]; for (let x = 0; x < W; x++) { const v = flatY ? sy : L[y * W + x]; r += v; const o = (y * W + x) * 4; T[o] = tot > 0 ? r / tot : (x + 1) / W; T[o + 1] = flatY ? sy * Math.PI / 2 : v / all * W * H; } run += flatY ? sy : rows[y]; T[(H * W + y) * 4] = run; } for (let y = 0; y < H; y++) T[(H * W + y) * 4] /= run || 1;
-  return { W, H, T, SH, mean: mean.map(v => v / 4 / Math.PI) };
 }
 // lamps become five rows each: kind, chance, size | place or direction | colour | two axes. They shine along their own -Z.
 const KINDS = { sun: 0, point: 1, spot: 2, area: 3 };

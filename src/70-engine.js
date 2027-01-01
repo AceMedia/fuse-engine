@@ -111,6 +111,45 @@ class Engine {
   setCamera(c) { const next = { ...c }; if (!next.matrix && !next.position) { Object.assign(next, { ...this.camera, ...c }); } else if (next.fovY == null && next.lens == null && !next.projectionMatrix) next.fovY = this.camera.fovY || .69; this.camera = next; this.moved = performance.now(); this.touch(); this.emit('camera', next); }
   getCamera() { return { ...this.camera }; }
   setLights(l) { this.lights = l && l.map(x => ({ ...checkLight(x) })); this.touch(); }
+  // Prepare one upcoming sky. A miss still draws the exact requested
+  // world synchronously, including exports, scrubbing and sudden changes.
+  preparingClouds(w) {
+    return !!this.paintingSky && this.paintingSky === worldId(w);
+  }
+  prepareClouds(w) {
+    if (this.dead || this.cloudsBlocked || w?.type !== 'clouds' || typeof Worker !== 'function') return false;
+    const key = worldId(w);
+    if (key === this.worldKey || key === this.nextSky?.key || key === this.paintingSky) return true;
+    if (this.paintingSky) return false;
+    try {
+      const worker = this.cloudWorker ||= skyWorker();
+      this.paintingSky = key;
+      const fail = () => {
+        if (this.cloudWorker !== worker) return;
+        this.cloudsBlocked = true;
+        this.clearClouds();
+      };
+      worker.onerror = worker.onmessageerror = fail;
+      this.skyTimer = setTimeout(fail, 12000);
+      worker.onmessage = ({data}) => {
+        if (this.cloudWorker !== worker) return;
+        clearTimeout(this.skyTimer);
+        this.paintingSky = null;
+        if (!this.dead && key !== this.worldKey) this.nextSky = {key, ...data};
+      };
+      worker.postMessage(cloudsOf(w));
+      return true;
+    } catch {
+      this.cloudsBlocked = true;
+      this.clearClouds();
+      return false;
+    }
+  }
+  clearClouds() {
+    clearTimeout(this.skyTimer);
+    this.cloudWorker?.terminate();
+    this.cloudWorker = this.paintingSky = this.nextSky = null;
+  }
   setWorld(w) { this.world = checkWorld({ type: 'studio', strength: 1, rotation: 0, visible: false, background: null, ...w }); this.touch(); }
   // a Radiance .hdr picture, ready to go into setWorld. source: an address, a File or Blob, or the bytes
   async loadWorld(source, { maxWidth } = {}) {
@@ -142,7 +181,10 @@ class Engine {
   // ---- lights and world
   light(s) { // s: { lights, world }
     const { g, gl, flat } = this, w = s.world, b = flat.bounds; if (this.worldKey !== worldId(w)) {
-      this.worldKey = worldId(w); const p = worldPicture(w), t = worldTables(p), old = this.sky; if (old) g.free(old.env, old.spec, old.cdf); const lv = Math.floor(Math.log2(Math.max(p.w, p.h))) + 1, env = g.tex2(p.w, p.h, gl.RGBA16F, gl.RGBA, gl.FLOAT, p.a, gl.LINEAR, lv); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); const N = 7, spec = g.arr(256, 128, N, gl.RGBA16F, 1, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); const fb = g.hold('Framebuffer', gl.createFramebuffer(), 0); for (let i = 0; i < N; i++) { g.flat(fb, 256, 128); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, spec, 0, i); const q = g.use('spec'); g.set(q, { uEnv: env, uRough: Math.pow(i / (N - 1), 2), uTop: lv - 1, uN: [p.w, p.h] }); g.tri(); } g.free(fb);
+      this.worldKey = worldId(w);
+      const prepared = this.nextSky?.key === this.worldKey ? this.nextSky : null;
+      if (prepared) this.nextSky = null;
+      const p = prepared ? prepared.p : worldPicture(w), t = prepared ? prepared.t : worldTables(p), old = this.sky; if (old) g.free(old.env, old.spec, old.cdf); const lv = Math.floor(Math.log2(Math.max(p.w, p.h))) + 1, env = g.tex2(p.w, p.h, gl.RGBA16F, gl.RGBA, gl.FLOAT, p.a, gl.LINEAR, lv); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); const N = 7, spec = g.arr(256, 128, N, gl.RGBA16F, 1, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); const fb = g.hold('Framebuffer', gl.createFramebuffer(), 0); for (let i = 0; i < N; i++) { g.flat(fb, 256, 128); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, spec, 0, i); const q = g.use('spec'); g.set(q, { uEnv: env, uRough: Math.pow(i / (N - 1), 2), uTop: lv - 1, uN: [p.w, p.h] }); g.tri(); } g.free(fb);
       const cdf = g.tex2(t.W, t.H + 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, t.T); this.sky = { env, spec, cdf, SH: t.SH, mean: t.mean, n: [t.W, t.H], levels: N }; this.lightKey = null; }
     const traced = s.mode === 'rendered', from = s.lights || (this.ownLights.length ? this.ownLights : null), quick = from && this.lightKey && this.lightWas; if (!(quick && quick[0] === from && quick[1] === traced && quick[2] === w.strength && quick[3] === String(w.colour) && quick[4] === this.treeAt && quick[5] === this.geometry)) {
       const all0 = from || rig(w, b), raw = traced ? all0.filter(l => !l.stand) : all0; this.soft = raw.some(l => l.stand) ? .6 : 1; const key = JSON.stringify([traced, raw, w.strength, w.colour, b.centre, b.radius, this.treeAt]); if (key !== this.lightKey) {
@@ -157,7 +199,9 @@ class Engine {
   // the parts of the model this view can see, as runs of corners: [from, count, from, count ...]
   inParts(VP) { const { m, flat } = this; if (flat.idx.length < CULL_FROM) return null; const q = m.parts ||= partsIn(flat), see = edgesOf(VP), out = [], lo = [0, 0, 0], hi = [0, 0, 0], B = q.box; for (let p = 0; p < q.n; p++) { for (let k = 0; k < 3; k++) { lo[k] = B[p * 6 + k]; hi[k] = B[p * 6 + 3 + k]; } if (!q.moves[p] && !see(lo, hi)) continue; const at = p * RUN, n = Math.min(RUN, flat.idx.length - at), e = out.length; if (e && out[e - 2] + out[e - 1] === at) out[e - 1] += n; else out.push(at, n); } return out; }
   shadowMaps(s, live) {
-    const { g, gl, m, flat } = this, area = s.options.shadows, key = this.geometry + this.lightKey + (area ? [area.centre, area.radius, area.reach].join() : '') + (this.simple && flat.batches.some(b => b.far) ? 'far' : ''); if (key === this.shadowKey) return;
+    const c = s.camera, radius = s.world.shadowRadius;
+    const centre = c.matrix ? [c.matrix[12], c.matrix[13], c.matrix[14]] : c.position || [0, 0, 5];
+    const { g, gl, m, flat } = this, area = s.options.shadows || (radius > 0 ? { centre, radius } : null), key = this.geometry + this.lightKey + (area ? [area.centre, area.radius, area.reach].join() : '') + (this.simple && flat.batches.some(b => b.far) ? 'far' : ''); if (key === this.shadowKey) return;
     // a model playing far off: its shadows are a few dots, so they may wait
     const every = s.options.farShadows, setting = [s.lights, this.worldKey, s.world.rotation, this.lamps.length], now = performance.now(); if (live && every > 0 && this.anim.playing && this.shadowM === m && now - this.shadowAt < every && setting.every((v, i) => v === this.shadowFor[i])) { const c = s.camera, at = c.matrix ? [c.matrix[12], c.matrix[13], c.matrix[14]] : c.position || [0, 0, 5]; if (!c.projectionMatrix && c.projection !== 'orthographic' && !c.lens && flat.bounds.radius < V.len(V.sub(at, flat.bounds.centre)) * Math.tan((c.fovY || .69) / 2) / 4) return; } this.shadowKey = key; this.shadowM = m; this.shadowAt = now; this.shadowFor = setting; this.shadowDraws = (this.shadowDraws || 0) + 1;
      const { centre: C, radius: R } = flat.bounds, list = [], S = Math.min(2048, g.max); this.lamps.map((l, i) => ({ l, i, k: strengthAt(l, C, R) })).filter(x => x.l.shadow && x.k > 0).sort((a, b) => b.k - a.k).slice(0, 4).forEach(({ l, i }) => {
@@ -200,7 +244,18 @@ class Engine {
     }
     if (this.stage && this.stage.lists) { this.stage.shade(this.stageSet(s, own, w, h), w, h); tally.stage = this.stage.tally; }
     this.drawn = tally; this.resolve(F); const motes = this.motesFor(s), dots = motes.length ? this.drawMotes(F, s, cam, VP, motes, !wire || o.grid) : null, grade = this.lookFor(s), fx = wire ? [0, .2, 0, 0] : solid ? [o.solid.cavity ? .75 : 0, .16, o.solid.cavity ? .9 : 0, 0] : own ? own.fx : styl ? [.5, .3, 0, o.stylised.outline ? .85 : 0] : this.stage?.lists ? [this.stage.corners === false ? 0 : .62, .42, 0, 0] : [.5, .3, 0, 0];
-    const lens = !!(this.stage?.lists && this.stage.lens && !styl && !wire), end = { ...L, uC: lens && style !== 'cel' ? this.stage.soften(F, cam, w, h) : F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: this.stage?.lists ? 1 : flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null; if (lens && style === 'cel') { if (!F.inkT) { F.inkT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.ink = g.fbo([F.inkT]); } const q = g.use(st.join); g.flat(F.ink, w, h); g.set(q, { ...end, uInkOnly: true, uP: null, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); end.uC = this.stage.soften(F, cam, w, h, F.inkT); end.uInk = [0, 0, 0, 0]; end.uPen = [0, 0, 0, 1]; }
+    // The first shadow-casting sun owns the shafts. An explicit shadows
+    // box takes priority over the camera-following area.
+    const slot = !wire && !solid && s.world.shafts > 0 ? this.slots.findIndex(q => this.lamps[q.i].type === 0) : -1;
+    const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0] };
+    if (slot >= 0) {
+      const q = this.slots[slot], sun = this.lamps[q.i];
+      scatter.uShaftMap = this.shadowTex;
+      scatter.uShaftMatrix = q.m;
+      scatter.uShaftSun = [...sun.z, Math.min(42, q.r * .94)];
+      scatter.uShaftTint = [...sun.rgb.map((v, i) => Math.min(v, 10) * s.world.shafts * [.28, .24, .19][i]), slot];
+    }
+    const lens = !!(this.stage?.lists && this.stage.lens && !styl && !wire), end = { ...L, ...scatter, uC: lens && style !== 'cel' ? this.stage.soften(F, cam, w, h) : F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: this.stage?.lists ? 1 : flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null; if (lens && style === 'cel') { if (!F.inkT) { F.inkT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.ink = g.fbo([F.inkT]); } const q = g.use(st.join); g.flat(F.ink, w, h); g.set(q, { ...end, uInkOnly: true, uP: null, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); end.uC = this.stage.soften(F, cam, w, h, F.inkT); end.uInk = [0, 0, 0, 0]; end.uPen = [0, 0, 0, 1]; }
     if (!wire && flat.air?.length) this.drawAtmospheres(F, end, cam);
     if (grade && grade.bloom > 0) { const G = F.glow = this.glowSet(w, h, F.glow), q = g.use('join2'); g.flat(G.from.f, G.from.w, G.from.h); g.set(q, { ...end, uP: dots, uFx: [0, 0, 0, 0], uCrush: [0, 0, 0, 0], uGrid: new Array(32).fill(0), uDrop: new Array(16).fill(0), uView: 4, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); glow = this.spread(G, G.from.t, [1, 1], grade, end.uExp); }
     const j = g.use(own ? st.join : grade || dots ? 'join2' : 'join'); g.flat(styl || !i ? F.acc : F.one, w, h); g.set(j, end); if (own || grade || dots) g.set(j, { uP: dots, ...(grade ? this.gradeOf(grade, glow) : { uGrade: false, uGlowK: 0, uGlow: null }) }); g.tri();
@@ -352,7 +407,7 @@ class Engine {
     if (whole && !this.keep && (T.n <= 16 || now - (T.shown || 0) > 220 || T.n >= s.options.samples)) { T.shown = now; this.develop(T, s, T.vw, T.vh); this.groundOver(T, s, T.vw, T.vh); this.traced = true; await this.g.calm(); const cell = this.scene2d.cell; this.present(T.outT, cell > 1 ? [T.vw / T.w * this.canvas.width / cell / W, T.vh / T.h * this.canvas.height / cell / H] : [T.vw / T.w, T.vh / T.h], cell > 1 && T.vw === T.w, [T.w, T.h]); this.emit('progress', { state: T.n >= s.options.samples && s.prog.full ? 'done' : 'rendering', quick: !s.prog.full, samples: T.n, of: s.options.samples, ms: performance.now() - this.began }); } return true;
   }
   present(tex, box, hard, size) { const { g, gl, canvas: c } = this; g.flat(null, c.width, c.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); if (hard || g.flip || !this.grown(tex, box, size)) { gl.bindTexture(gl.TEXTURE_2D, tex); const f = hard ? gl.NEAREST : gl.LINEAR; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); const q = g.use('copy'); g.set(q, { uC: tex, uBox: g.flip ? [box[0], 0, -box[0], box[1]] : [0, 0, ...box] }); g.tri(); } this.shown = [tex, box, hard, size]; if (g.flip) this.overDirty = false; else this.drawOverlay(); /* flip: a mirror (89) */ }
-  dispose() { if (this.dead) return; this.stop(); this.dead = true; clearTimeout(this.settling); this.job++; this.canvas.removeEventListener('webglcontextlost', this.onLost); this.canvas.removeEventListener('webglcontextrestored', this.onBack); this.queue.then(() => { this.drop(); this.g.freeAll(); if (this.own) { const x = this.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } }); }
+  dispose() { if (this.dead) return; this.clearClouds(); this.stop(); this.dead = true; clearTimeout(this.settling); this.job++; this.canvas.removeEventListener('webglcontextlost', this.onLost); this.canvas.removeEventListener('webglcontextrestored', this.onBack); this.queue.then(() => { this.drop(); this.g.freeAll(); if (this.own) { const x = this.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } }); }
 }
 
 const blankCanvas = () => typeof OffscreenCanvas !== 'undefined' && !(typeof document !== 'undefined') ? new OffscreenCanvas(16, 16) : Object.assign(document.createElement('canvas'), { width: 16, height: 16 });

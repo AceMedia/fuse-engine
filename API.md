@@ -122,6 +122,13 @@ Add `visible: true` to see it behind the model in the live view. The same settin
 
     engine.setWorld({ type: 'clouds', visible: true, cover: 0.6, sun: [0.8, 0.15, -0.5] });
 
+Use `skyDip` (0 to 45 degrees) for the lower horizon seen above a globe. The sun stays at its true elevation.
+With a shadow-casting sun, `shafts` (0 to 1) scatters light along the view ray. A positive `shadowRadius` (up to 200 metres) follows the camera unless an explicit shadow box takes precedence. All three default to zero.
+
+Call `engine.prepareClouds(nextWorld)` before a known weather change. It returns false when busy with another sky or when workers are unavailable. While `engine.preparingClouds(nextWorld)` is true, keep the current sky and lighting together. Then use `setWorld(nextWorld)` as usual. A cache miss draws synchronously. Use `clearClouds()` to cancel preparation and discard the spare sky.
+
+`FuseEngine.flexTube(rings, sides = 12)` creates a reusable tube with 2 to 1024 rings and 3 to 64 sides. Pass an array of [x, y, z, radius] points to its `update` method. It returns reusable positions and normals. Unused rings fold into the tip.
+
 An `equirect` picture is worked through once, when it is first drawn, which takes a moment for a big one. The engine knows it again by its `data`, the very same list. Give it an `id` as well (0.9.0 and newer), such as `id: 'hall'`, and it is known by that, so a new copy of the same dots is not worked through again. Change the `id` when the picture changes. Only the picture in use is kept, not the ones before it.
 `backgroundStrength` and `backgroundBlur` (0.9.0 and newer) change how the world looks behind the model, and leave the light it gives alone. `backgroundStrength` takes the place of `strength` there, so 0 is black, and without it the two are the same. `backgroundBlur` goes from 0 (sharp) to 1 (only broad patches of colour).
 They work in every mode. Reflections, and what is seen through glass, still show the world as it lights the model. They do nothing to a flat `background` or to `seen`.

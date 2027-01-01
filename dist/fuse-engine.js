@@ -1929,7 +1929,7 @@ class Engine {
       else { const d = V.len(V.sub(l.at, C)), out = d > R * 1.06, h = l.type === 2 && !(out && Math.asin(R / d) < Math.acos(l.outer)) ? Math.min(1.45, Math.acos(l.outer)) : out ? Math.asin(R / d) * 1.02 : 1.2, aim = out && !(l.type === 2 && h < Math.asin(R / d)) ? C : V.sub(l.at, l.z); if (l.type === 1 && !out) return; Vm = M.inv(M.look(l.at, aim)); const t = Math.tan(h); Pm = M.proj(t, t, 0, 0, Math.max(d - R * 1.05, d * .01, R * .002), d + R * 14, false); soft = clamp((l.size || l.a) / Math.max(d, 1e-6) * .16 / t, .0012, .04); }
       list.push({ i, m: M.mul(Pm, Vm), soft, bias: 2 * r / S * 1.6, r, near: l.type === 0 && area ? 1 : 0 }); });
     if (!m.shadowN || m.shadowN < list.length || !this.shadowTex) { g.free(this.shadowTex, this.shadowFb); this.shadowTex = g.shadows(S, Math.max(1, list.length)); this.shadowFb = g.hold('Framebuffer', gl.createFramebuffer(), 0); m.shadowN = Math.max(1, list.length); }
-    const many = this.readyCopies(); this.slots = list; this.SM = new Float32Array(64); this.SL = new Float32Array(16).fill(-1); list.forEach((q, s) => { this.SM.set(q.m, s * 16); this.SL.set([q.i, q.soft, q.bias, q.near], s * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFb); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.shadowTex, 0, s); gl.drawBuffers([gl.NONE]); gl.viewport(0, 0, S, S); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); const p = g.use('shadow'); g.set(p, { uVP: q.m, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, flat.idx.length, gl.UNSIGNED_INT, 0); if (many.length) { g.set(g.use('shadowI'), { uVP: q.m, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); for (const c of many) { const j = this.farShade(c, 2 * q.r / S); this.drawRuns(j ? c.far[j - 1] : c, c.b.runs()); } } gl.disable(gl.POLYGON_OFFSET_FILL); });
+    const cullRigid = s.options.cull !== false, many = this.readyCopies(); this.slots = list; this.SM = new Float32Array(64); this.SL = new Float32Array(16).fill(-1); list.forEach((q, s) => { this.SM.set(q.m, s * 16); this.SL.set([q.i, q.soft, q.bias, q.near], s * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFb); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.shadowTex, 0, s); gl.drawBuffers([gl.NONE]); gl.viewport(0, 0, S, S); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); const p = g.use('shadow'); g.set(p, { uVP: q.m, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, flat.idx.length, gl.UNSIGNED_INT, 0); if (many.length) { g.set(g.use('shadowI'), { uVP: q.m, uMat: m.mat, uTexC: m.colours, uTexN: m.sizes, uSeed: 0 }); for (const c of many) { if (cullRigid && this.drawRigid(c, q.m)) continue; const j = this.farShade(c, 2 * q.r / S); this.drawRuns(j ? c.far[j - 1] : c, c.b.runs()); } } gl.disable(gl.POLYGON_OFFSET_FILL); });
   }
 
   // ---- cameras
@@ -1963,9 +1963,9 @@ class Engine {
     const base = { uContact: m.contactTex || g.none, uContactInfo: m.contactInfo || [0, 0, 0, 0], uGroundGrain: m.groundGrain || 0, uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h, ...(own && own.draw) };
     const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, seen = o.cull === false ? null : this.inParts(VP), many = this.copiesFor(cam, styl ? h : this.canvas.height), sees = many.length && o.cull !== false ? edgesOf(VP) : null, tally = { triangles: 0, of: 0, ...(many.length ? { copies: 0, draws: 0 } : {}) }, all = (from, n) => { gl.bindVertexArray(m.vao); tally.of += n / 3; if (!seen) { tally.triangles += n / 3; gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); return; } for (let i = 0; i < seen.length; i += 2) { const a = Math.max(from, seen[i]), b = Math.min(from + n, seen[i] + seen[i + 1]); if (b > a) { tally.triangles += (b - a) / 3; gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); } } }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const N = flat.idx.length, clear = solid || wire ? N : flat.solidCount; if (floor) this.putFloor(fl);
-    if (!wire || o.grid) { target(F.geo); if (many.length) { g.set(g.use(st.geo + 'I'), base); this.drawCopies(many, sees, tally); } const q = g.use(st.geo); g.set(q, base); all(0, N); if (floor) ground(); if (this.stage && this.stage.lists) this.stage.geo(this.stageSet(s, own, w, h), w, h); }
+    if (!wire || o.grid) { target(F.geo); if (many.length) { g.set(g.use(st.geo + 'I'), base); this.drawCopies(many, sees, tally, undefined, undefined, sees && VP); } const q = g.use(st.geo); g.set(q, base); all(0, N); if (floor) ground(); if (this.stage && this.stage.lists) this.stage.geo(this.stageSet(s, own, w, h), w, h); }
     target(F.draw); if (wire) this.drawLines(base, o, all, N, many, sees); else {
-      const sc = o.solid, dress = { ...base, ...L, uSpec: this.sky.spec, uSpecN: this.sky.levels, uStand: this.soft < 1, uSH: this.soft === 1 ? this.sky.SH : this.sky.SH.map(v => v * this.soft), uShadow: this.shadowTex, uSM: this.SM, uSlot: this.SL, uRes: [w, h], uSolid: solid ? { studio: 1, clay: 2, metal: 3 }[sc.light] || 1 : 0, uSolidC: [...(sc.single || [.75, .75, .77]), sc.colour === 'random' ? 2 : sc.colour === 'single' ? 0 : 1], uBehind: null }; if (many.length) { g.set(g.use(st.shade + 'I'), dress); this.drawCopies(many, sees, tally, b => solid || !b.clear, g.use(st.shade + 'I')); } let q = g.use(st.shade); g.set(q, dress); if (clear) all(0, clear);
+      const sc = o.solid, dress = { ...base, ...L, uSpec: this.sky.spec, uSpecN: this.sky.levels, uStand: this.soft < 1, uSH: this.soft === 1 ? this.sky.SH : this.sky.SH.map(v => v * this.soft), uShadow: this.shadowTex, uSM: this.SM, uSlot: this.SL, uRes: [w, h], uSolid: solid ? { studio: 1, clay: 2, metal: 3 }[sc.light] || 1 : 0, uSolidC: [...(sc.single || [.75, .75, .77]), sc.colour === 'random' ? 2 : sc.colour === 'single' ? 0 : 1], uBehind: null }; if (many.length) { g.set(g.use(st.shade + 'I'), dress); this.drawCopies(many, sees, tally, b => solid || !b.clear, g.use(st.shade + 'I'), sees && VP); } let q = g.use(st.shade); g.set(q, dress); if (clear) all(0, clear);
       const blend = () => { gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }; if (floor) { blend(); ground(); gl.disable(gl.BLEND); }
       const far = solid ? [] : many.filter(c => c.b.clear), change = to => { if (to === q.name) return; q = g.use(to); g.set(q, dress); }; if (clear < N || far.length) { const list = flat.items.filter(t => t.clear && !t.batch).concat(this.clearCopies(far, sees)).map(t => ({ t, d: V.dot(V.sub(V.mul(V.add(t.lo, t.hi), .5), cam.eye), cam.fwd) })).sort((a, b) => b.d - a.d); if (list.some(x => flat.materials[x.t.material].transmission > 0)) { const lv = Math.floor(Math.log2(Math.max(w, h))) + 1; if (!F.behind) F.behind = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR, lv); this.resolve(F); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.res); gl.bindTexture(gl.TEXTURE_2D, F.behind); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, F.draw); dress.uBehind = F.behind; g.set(q, dress); } blend(); gl.enable(gl.CULL_FACE); for (const { t } of list) { change(t.c ? st.shade + 'I' : st.shade); const [front, back] = t.mirrored ? [gl.BACK, gl.FRONT] : [gl.FRONT, gl.BACK], all1 = () => { if (t.c) { this.drawRuns(t.c, t.run); tally.draws++; } else all(t.i, t.count); }; if (flat.materials[t.material].alphaMode === 'BLEND') { gl.depthMask(false); gl.cullFace(front); all1(); } else gl.depthMask(true); gl.cullFace(back); all1(); } gl.disable(gl.CULL_FACE); gl.depthMask(true); }
     }
@@ -4215,6 +4215,40 @@ const COPIED = ['shade', 'geo', 'shadow', 'line', 'mask']; for (const k of COPIE
 const COPY_CON = change(COPY_VS, [['out vec4 vUv,vCol;', CON_VS.match(/uniform vec4 uSnap;[^\n]*?float vW;/)[0]], ['gl_Position=uVP*vec4(vP,1.); }', CON_VS.slice(CON_VS.indexOf('vec4 p=uVP*vec4(aPos,1.);')).replace('vec4 p=uVP*vec4(aPos,1.);', 'p=uVP*vec4(vP,1.);')]]);
 Object.assign(PROGRAMS, { celGeoI: [COPY_VS, CEL_GEO], celShadeI: [COPY_VS, CEL_FS], conShadeI: [COPY_CON, CON_FS], conGeoI: [COPY_CON, CON_GEO] });
 
+// Keep the boxes in mesh space. The camera and each shadow map have different
+// clip planes, but turning the scenery never changes which corners share a box.
+const rigidBoxes = new WeakMap(), rigidBlock = 128 * 3;
+function rigidRanges(p, matrix) {
+  const { pos, idx, rev } = p;
+  let cached = rigidBoxes.get(p);
+  if (!cached || cached.pos !== pos || cached.idx !== idx || cached.rev !== rev) {
+    const boxes = [];
+    for (let start = 0; start < idx.length; start += rigidBlock) {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let i = start, end = Math.min(start + rigidBlock, idx.length); i < end; i++) {
+        const j = 3 * idx[i];
+        for (let axis = 0; axis < 3; axis++) {
+          const value = pos[j + axis];
+          if (value < lo[axis]) lo[axis] = value;
+          if (value > hi[axis]) hi[axis] = value;
+        }
+      }
+      boxes.push({ lo, hi });
+    }
+    cached = { pos, idx, rev, boxes };
+    rigidBoxes.set(p, cached);
+  }
+  const visible = edgesOf(matrix, .002), ranges = [];
+  for (let i = 0; i < cached.boxes.length; i++) {
+    const { lo, hi } = cached.boxes[i];
+    if (!visible(lo, hi)) continue;
+    const at = i * rigidBlock, n = Math.min(rigidBlock, idx.length - at), end = ranges.length;
+    if (end && ranges[end - 2] + ranges[end - 1] === at) ranges[end - 1] += n;
+    else ranges.push(at, n);
+  }
+  return ranges;
+}
+
 // the box round a part of a mesh in its own space
 function boxOf(p) { if (p.box && p.box.rev === p.rev && p.box.of === p.pos) return p.box; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i], k = i % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } return p.box = { lo, hi, rev: p.rev, of: p.pos }; }
 // Fine order of places near each other, so that a run of the list is one patch of ground: ten bits each way, woven together
@@ -4334,10 +4368,47 @@ Object.assign(Engine.prototype, {
     if (!runs.length) return; // A mesh with one simpler shape has no card for the empty third span.
     const { gl } = this, s = c.shape, n = lines ? s.lineN : s.count, at = lines ? 'lineFirst' : 'first'; if (!n) return; gl.bindVertexArray(lines ? c.lineVao : c.vao); for (let i = 0; i < runs.length; i += 2) { if (c[at] !== runs[i]) { gl.bindBuffer(gl.ARRAY_BUFFER, c.list); this.copiesFrom(c[at] = runs[i]); } gl.drawElementsInstanced(lines ? gl.LINES : gl.TRIANGLES, n, gl.UNSIGNED_INT, 0, runs[i + 1]); }
   },
+  // One opaque, unshared mesh. Preserve the original order and first instance.
+  drawRigid(c, vp, tally) {
+    const { b, shape } = c;
+    if (!vp || !b.rigid || b.off[0] || shape.count < RUN) return false;
+    const spans = rigidRanges(b.prim, M.mul(vp, this.flat.world[b.items[0].node]));
+    const { gl } = this;
+    if (tally) tally.of += shape.count / 3;
+    if (!spans.length) return true;
+    gl.bindVertexArray(c.vao);
+    if (tally) tally.copies++;
+    // Keep disjoint ranges in a single submission where supported. The GL
+    // wrapper (including this extension) is replaced on context restoration.
+    if (spans.length > 2) {
+      const g = this.g, n = spans.length / 2;
+      if (!('rigidMulti' in g)) g.rigidMulti = gl.getExtension('WEBGL_multi_draw');
+      if (g.rigidMulti) {
+        if (!g.rigidCounts || g.rigidCounts.length < n) {
+          g.rigidCounts = new Int32Array(n); g.rigidOffsets = new Int32Array(n);
+          g.rigidInstances = new Int32Array(n).fill(1);
+        }
+        for (let i = 0; i < n; i++) {
+          g.rigidOffsets[i] = spans[i * 2] * 4;
+          g.rigidCounts[i] = spans[i * 2 + 1];
+          if (tally) tally.triangles += g.rigidCounts[i] / 3;
+        }
+        g.rigidMulti.multiDrawElementsInstancedWEBGL(gl.TRIANGLES, g.rigidCounts, 0, gl.UNSIGNED_INT, g.rigidOffsets, 0, g.rigidInstances, 0, n);
+        if (tally) tally.draws++;
+        return true;
+      }
+    }
+    // Without multi-draw keep a single call. Draw through gaps, dropping
+    // only the invisible prefix and suffix of the index buffer.
+    const start = spans[0], count = spans[spans.length - 2] + spans[spans.length - 1] - start;
+    gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * 4, 1);
+    if (tally) { tally.triangles += count / 3; tally.draws++; }
+    return true;
+  },
   // every batch, or those in sight. what: which of them; q: the program, where it looks at shadows
-  drawCopies(cards, see, tally, what = () => true, q) {
+  drawCopies(cards, see, tally, what = () => true, q, vp) {
     for (const c of cards) {
-      if (!what(c.b)) continue; const far = this.wears(c), all = far ? c.b.spans(see) : [c.b.runs(see)]; if (tally) tally.of += c.b.n * c.shape.count / 3; all.forEach((runs, j) => {
+      if (!what(c.b) || this.drawRigid(c, vp, tally)) continue; const far = this.wears(c), all = far ? c.b.spans(see) : [c.b.runs(see)]; if (tally) tally.of += c.b.n * c.shape.count / 3; all.forEach((runs, j) => {
         if (!runs.length) return; const w = j ? c.far[j - 1] : c, T = w.shape.count / 3; if (tally) { for (let i = 0; i < runs.length; i += 2) { tally.triangles += runs[i + 1] * T; tally.copies += runs[i + 1]; tally.draws++; if (far) (tally.far ||= [0, 0, 0])[j] += runs[i + 1]; } } if (far && j) this.farBias(q, c, j); if (far || w.tinted) { this.gl.bindVertexArray(w.vao); this.farTint(w, j); } this.drawRuns(w, runs); if (far && j) this.farBias(q, c, 0); }); }
   },
   // are simpler shapes in use for this one, in what is being drawn now? (75-far)

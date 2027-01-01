@@ -1,6 +1,7 @@
 == Changelog ==
 
 = Unreleased =
+* I skipped off-screen parts of large rigid scenery in camera and shadow passes.
 
 * I avoided rebuilding every transform when editing an independent mesh in a rigid scenery scene.
 

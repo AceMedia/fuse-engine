@@ -20,6 +20,48 @@ const soup = e => { const F = e.flat.laid(), out = []; for (let i = 0; i < F.tri
   ok('the same triangles after a rigid turn', soup(a) === soup(b));
 }
 {
+  // Three separated patches and a short tail. Compare exact byte offsets,
+  // including a light which sees geometry outside the camera.
+  const matrix = x => M.trs([x, 0, 0], [0, 0, 0, 1], [1, 1, 1]);
+  const positions = new Float32Array(4000 * 3), indices = new Uint32Array(128 * 3 * 36 + 3);
+  for (let i = 0; i < 3; i++) {
+    positions.set([4 * i, 0, 0, 4 * i + .2, 0, 0, 4 * i, .2, 0], 9 * i);
+    for (let k = i * 36 * 128; k < (i + 1) * 36 * 128; k++) indices[k] = 3 * i + k % 3;
+  }
+  indices.set([0, 1, 2], indices.length - 3);
+  const e = await open({ materials: paint, meshes: [{ positions, indices, material: 0 }], nodes: [{ mesh: 0 }] }, false, [0]);
+  const b = e.flat.batches[0], c = { b, shape: { count: indices.length } }, calls = [];
+  e.gl.drawElementsInstanced = (_, count, type, bytes, copies) => calls.push(bytes, count, copies);
+  const draw = vp => {
+    calls.length = 0;
+    const tally = { of: 0, triangles: 0, copies: 0, draws: 0 };
+    e.drawRigid(c, vp, tally);
+    return tally;
+  };
+  const n = 128 * 36, a = draw(M.id());
+  ok('fallback draws through gaps including the partial last block', near(calls, [0, indices.length, 1]) && a.triangles === a.of && a.of === indices.length / 3 && a.draws === 1);
+  e.g.rigidMulti = { multiDrawElementsInstancedWEBGL(mode, counts, from, type, offsets, start, instances, base, size) {
+    for (let i = 0; i < size; i++) calls.push(offsets[start + i], counts[from + i], instances[base + i]);
+  } };
+  const batch = draw(M.id());
+  ok('one multi-draw preserves disjoint ranges', near(calls, [0, n, 1, 12 * n, 3, 1]) && batch.triangles === n / 3 + 1 && batch.draws === 1);
+  e.g.rigidMulti = null;
+  draw(matrix(-8)); ok('a light sees a different patch', near(calls, [8 * n, n, 1]));
+  e.setTransform(0, matrix(-4)); draw(M.id()); ok('a moving mesh reuses local boxes with its new matrix', near(calls, [4 * n, n, 1]));
+  draw(matrix(20)); ok('a fully hidden mesh submits nothing', !calls.length);
+  e.m = {}; e.lamps = [{ shadow: true, rgb: [1, 1, 1], type: 0, z: [0, 0, 1], b: 1 }];
+  e.readyCopies = () => [c]; c.first = 0;
+  Object.assign(e.g, { max: 1024, shadows: () => ({}), hold: () => ({}), use() {}, set() {} });
+  for (const cull of [true, false]) {
+    e.shadowKey = null; calls.length = 0;
+    e.shadowMaps({ world: { shadowRadius: 1 }, camera: { position: [0, 0, 0] }, options: { cull } }, false);
+    ok('shadow pass respects cull=' + cull, near(calls, cull ? [n * 4, n, 1] : [0, indices.length, 1]));
+  }
+  b.prim.pos.fill(0); b.prim.rev = (b.prim.rev || 0) + 1;
+  draw(M.id()); ok('a geometry edit invalidates the cached boxes', !calls.length);
+  ok('culling off uses the original draw path', !e.drawRigid(c, null));
+}
+{
   const scene = () => ({ materials: paint, meshes: [tri, tri], nodes: [{ mesh: 0 }, { t: [4, 1, 0], children: [2] }, { mesh: 1 }] });
   const a = await open(scene(), false), b = await open(scene(), false, []);
   const f = b.flat, stand = f.stand;

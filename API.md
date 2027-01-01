@@ -67,6 +67,7 @@ A browser keeps only so many WebGL contexts alive on a page, and Chrome drops th
 pictures, an .obj with its .mtl), or a scene description. `options`: `format` (`'glb' | 'gltf' | 'obj' | 'stl' | 'rbxl'`, otherwise worked out),
 `name`, `files` (`{ 'name.bin': ArrayBuffer }`), `images` (`{ 0: { width, height, data } }`: 8-bit RGBA dots, top row first, used in place of that glTF image, which then needs no file), `frame` (true: aim the camera at it), `empty` (true: open a file even if it has no surfaces, such as one with only lamps; new in 0.10.0), `onProgress(text)`.
 Pass `rigidNodes` as an array of node indices to keep large, opaque, unshared meshes on the graphics card as they move. Leave out nodes whose vertices you edit with `updateMeshRuns`. Skins, morph targets and meshes with tangents keep their usual path.
+With culling enabled, large rigid meshes are checked in groups of 128 triangles. Each shadow map checks its own view so an object outside the camera can still cast a shadow.
 The old model is freed first. Lights and cameras inside a glTF are returned in the facts and used unless you set your own.
 Facts: `{ name, format, triangles, vertices, copies, batches, meshes, nodes, materials, textures, animations: [{name, seconds}], lights, cameras, bounds: {min, max, centre, radius}, warnings: [] }`.
 

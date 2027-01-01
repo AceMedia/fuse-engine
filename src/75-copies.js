@@ -25,7 +25,7 @@ class Batch {
     this.exact[i] = straight; if (this.slot) this.write(i);
   }
   // A turned box is bigger than what is in it. Where that could show, in the size of the whole scene, the corners themselves are asked
-  tight(i) { if (this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
+  tight(i) { if (this.rigid || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
   // stretch a box round all the copies. Only those that could reach further than what is known are looked at closely
   reach(lo, hi) {
     const { box: B, n } = this; for (let k = 0; k < 6; k++) { const s = k < 3 ? -1 : 1, E = k < 3 ? lo : hi, r = k % 3; let far = 0; for (let i = 1; i < n; i++) if (s * B[i * 6 + k] > s * B[far * 6 + k]) far = i; if (!n) continue; this.tight(far); let best = s * E[r]; if (!(s * B[far * 6 + k] <= best)) best = s * B[far * 6 + k]; for (let i = 0; i < n; i++) if (s * B[i * 6 + k] > best) { this.tight(i); best = Math.max(best, s * B[i * 6 + k]); } E[r] = s * best; }
@@ -51,11 +51,22 @@ class Batch {
 Object.assign(Flat.prototype, {
   // which things go in batches, decided whenever the list of things is made
   group() {
+    const uses = new Map;
+    if (this.rigidWorld) for (const it of this.items) uses.set(it.prim, (uses.get(it.prim) || 0) + 1);
     const N = this.model.nodes, by = new Map; this.batches = []; for (const it of this.items) {
-      it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null; if (bends || q.volume || !(c || this.together && !it.clear && !q.objectNormals)) continue;
-      if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (c) l.asked = true; }
+      it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null;
+      // A turning globe has one copy of each large mesh. Its local vertices
+      // can stay on the card while just the object matrix changes.
+      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && it.prim.pos.length >= 12000 && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
+      if (bends || q.volume || !(rigid || c || this.together && !it.clear && !q.objectNormals)) continue;
+      if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (rigid) l.rigid = true; if (c) l.asked = true; }
     const worth = l => (l.n - 1) * l.p.pos.length / 3, all = [...by.values()], some = all.filter(l => !l.asked && l.n > 1 && (l.n >= 32 || worth(l) >= WORTH)).sort((a, b) => worth(b) - worth(a)).slice(0, MOST_BATCHES);
-    for (const l of all.filter(l => l.asked).concat(some)) this.batches.push(new Batch(l.p, l.items)); this.batches.sort((a, b) => a.items[0].object - b.items[0].object); this.countCopies();
+    for (const l of all.filter(l => l.asked || l.rigid && l.n === 1).concat(some)) {
+      const b = new Batch(l.p, l.items);
+      b.rigid = !!l.rigid && l.n === 1;
+      this.batches.push(b);
+    }
+    this.batches.sort((a, b) => a.items[0].object - b.items[0].object); this.countCopies();
   },
   countCopies() { this.copied = { triangles: 0, vertices: 0, copies: 0 }; for (const b of this.batches) { this.copied.triangles += b.n * b.prim.idx.length / 3; this.copied.vertices += b.n * b.prim.pos.length / 3; this.copied.copies += b.n; } },
   // the matrix of one copy in the world

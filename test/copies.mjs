@@ -2,14 +2,23 @@
 import fs from 'fs'; import path from 'path'; const src = path.join(path.dirname(new URL(import.meta.url).pathname), '../src'), X = {}; new Function('globalThis', fs.readdirSync(src).filter(f => /^\d.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(src, f), 'utf8')).join('\n') + ';globalThis.X={Engine,Flat,FuseEngine,readModel,mergeOptions,DEFAULTS,M,V,STRIDE,edgesOf,CELL}')(X); const { Engine, Flat, FuseEngine, readModel, mergeOptions, DEFAULTS, M, V, STRIDE, edgesOf, CELL } = X.X;
 let bad = 0; const ok = (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; }, near = (a, b, e = 1e-4) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= e), says = f => { try { f(); return false; } catch (e) { return e.code === 'unsupported' && e.message; } };
 let seed = 5; const R = (n = 0) => { const v = (seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 1013904223 >>> 0) / 4294967296; return n ? Math.floor(v * n) : v; };
-async function open(scene, together) {
-  const e = Object.create(Engine.prototype), gl = new Proxy({ isContextLost: () => true }, { get: (t, k) => t[k] ?? (() => { }) }), flat = new Flat(await readModel(scene, {}), together);
+async function open(scene, together, rigidNodes) {
+  const e = Object.create(Engine.prototype), gl = new Proxy({ isContextLost: () => true }, { get: (t, k) => t[k] ?? (() => { }) }), flat = new Flat(await readModel(scene, {}), together, rigidNodes);
   Object.assign(e, { flat, together, gl, g: { free() { }, held: new Map, bytes: 0 }, m: null, canvas: { width: 400, height: 200, clientWidth: 200, clientHeight: 100 }, camera: { position: [0, 0, 5], target: [0, 0, 0], fovY: .8 }, options: mergeOptions(DEFAULTS, {}), mode: 'preview', ears: {}, later: [], geometry: 1, info: {} }); e.fileLights(); Object.assign(e.info, e.makeFacts()); return e;
 }
 const ball = (material = 0, detail = 6) => { const b = FuseEngine.shapes.ball(1, detail); return { name: 'Ball', positions: b.positions, normals: b.normals, indices: b.indices, material }; }, tri = { name: 'Tri', positions: [0, 0, 0, 1, 0, 0, 0, 2, 0], material: 1 }, paint = [{ colour: [1, 0, 0] }, { colour: [0, 1, 0], alphaMode: 'MASK' }, { colour: [0, 0, 1, .5], alphaMode: 'BLEND' }];
 const spot = () => M.trs([R() * 9, R() * 9, R() * 9], (q => { const l = Math.hypot(...q); return q.map(v => v / l); })([R() - .5, R() - .5, R() - .5, R()]), [.3 + R(), .3 + R(), (R(4) ? 1 : -1) * (.3 + R())]), node = (mesh, m = spot()) => ({ mesh, m });
 // every triangle of a scene as words, sorted: places, the way it faces, material and colour
 const soup = e => { const F = e.flat.laid(), out = []; for (let i = 0; i < F.triangles; i++) { let s = '', far = 0; if (F.idx[i * 3] === F.idx[i * 3 + 1]) continue; for (let k = 0; k < 3; k++) { const o = F.idx[i * 3 + k] * STRIDE; s += [0, 1, 2].map(j => { far += Math.abs(F.f[o + j]); return (F.f[o + j] + 1e-6).toFixed(3); }) + ':' + F.u[o + 10] + ',' + F.u[o + 7] + ';'; } out.push(s); } return out.sort().join('\n'); };
+{
+  const scene = () => ({ materials: paint, meshes: [ball(0, 54), ball(2, 54), tri, ball(0, 54)], nodes: [0, 1, 2, 3, 3].map(mesh => ({ mesh })) });
+  const a = await open(scene(), false), b = await open(scene(), false, [0, 1, 2, 3]);
+  ok('large rigid nodes only when chosen, opaque and unshared', !a.flat.batches.length && b.flat.batches.length === 1 && b.flat.items[0].batch?.rigid);
+  ok('rigid mesh leaves the streaming buffer', b.flat.vertices + b.flat.items[0].prim.pos.length / 3 === a.flat.vertices);
+  const matrix = M.trs([3, -2, 1], [0, .6, 0, .8], [1.5, 2, .5]);
+  for (const e of [a, b]) e.setTransform(0, matrix);
+  ok('the same triangles after a rigid turn', soup(a) === soup(b));
+}
 { // ---- found by itself
   const scene = () => ({ materials: paint, meshes: [ball(), tri, ball(2)], nodes: [...Array(40)].map((_, i) => node(i % 5 === 0 ? 1 : i % 7 === 3 ? 2 : 0)) }), keep = seed, a = await open(scene(), false); seed = keep; const b = await open(scene(), true);
   ok('nodes that show one mesh are found, and see-through ones are left out', b.flat.batches.length === 1 && b.flat.batches[0].n === a.flat.items.filter(i => i.material === 0).length && b.flat.batches[0].material === 0, b.flat.batches.map(x => x.n)); ok('their corners are not in the big list', b.flat.vertices < a.flat.vertices / 3, [a.flat.vertices, b.flat.vertices]);

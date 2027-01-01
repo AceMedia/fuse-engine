@@ -63,7 +63,7 @@ Object.assign(Engine.prototype, {
   // give every batch the simpler shapes that are ready, and begin on those that are not
   farReady() {
     const { flat } = this, meshes = flat.model.meshes; for (const b of flat.batches) {
-      const how = this.farWanted(b), p = b.prim; if (!how) { b.far = null; continue; } let r = p.far; if (!r || r.pos !== p.pos || r.rev !== p.rev || r.how !== (how.meshes ? how : 'auto')) {
+      const how = b.rigid ? false : this.farWanted(b), p = b.prim; if (!how) { b.far = null; continue; } let r = p.far; if (!r || r.pos !== p.pos || r.rev !== p.rev || r.how !== (how.meshes ? how : 'auto')) {
         r = p.far = { pos: p.pos, rev: p.rev, how: how.meshes ? how : 'auto', F: null, at: performance.now() }; if (how.meshes) { const k = meshes[flat.model.nodes[b.items[0].node].mesh].prims.indexOf(p), own = how.meshes.map(i => { const q = meshes[i] && meshes[i].prims[k]; if (q && !q.nrm) Object.assign(q, { ...facet(q), from: q.idx, given: q.pos.length / 3 }); return q; }).filter(Boolean); if (own.length === how.meshes.length) r.F = { prims: own.map(q => ({ ...q, targets: [], tan: p.tan && q.uv ? tangentsFor(q) : null })), errors: own.map(() => null) }; }
         else { r.key = farKey(p); const was = farSeen.get(r.key); if (was) { farSeen.delete(r.key); farSeen.set(r.key, was); this.farDone(p, r, was); } else (this.farLine ||= []).push({ flat, p, r }); } } b.far = r.F; }
     this.farNext();

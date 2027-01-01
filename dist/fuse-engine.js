@@ -705,7 +705,8 @@ function tangentsFor(p) {
 
 const clearOf = q => q.alphaMode === 'BLEND' || q.transmission > 0;
 class Flat {
-  constructor(model, together = false) {
+  constructor(model, together = false, rigidWorld = null) {
+    this.rigidWorld = Array.isArray(rigidWorld) ? new Set(rigidWorld) : null;
     this.model = model; this.together = together; this.materials = model.materials.slice(); this.plain = -1; this.items = this.gather(); this.number(); if (!this.triangles && !this.batches.length && !model.empty) throw bad('There are no surfaces in this file to show.'); this.room();
     for (const it of this.items) { this.join(it); this.dress(it); }
     this.know(); this.pose(null); this.pictures = model.pictures; model.materials = this.materials.slice();
@@ -1750,7 +1751,7 @@ class Engine {
 
   // ---- models
   async load(source, opt = {}) {
-    const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); if (opt.empty) model.empty = true; say('Preparing the model'); await soon(true); const flat = new Flat(model, !!this.together);
+    const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); if (opt.empty) model.empty = true; say('Preparing the model'); await soon(true); const flat = new Flat(model, !!this.together, opt.rigidNodes);
     return this.lock(async () => { stale(); this.check(); if (flat.pictures.some(Boolean)) await this.g.until(['resize'], () => { stale(); this.check(); }); this.drop(); this.flat = flat; flat.card = !this.noBend; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
   drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.contactTex, m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
@@ -4173,7 +4174,7 @@ class Batch {
     this.exact[i] = straight; if (this.slot) this.write(i);
   }
   // A turned box is bigger than what is in it. Where that could show, in the size of the whole scene, the corners themselves are asked
-  tight(i) { if (this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
+  tight(i) { if (this.rigid || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
   // stretch a box round all the copies. Only those that could reach further than what is known are looked at closely
   reach(lo, hi) {
     const { box: B, n } = this; for (let k = 0; k < 6; k++) { const s = k < 3 ? -1 : 1, E = k < 3 ? lo : hi, r = k % 3; let far = 0; for (let i = 1; i < n; i++) if (s * B[i * 6 + k] > s * B[far * 6 + k]) far = i; if (!n) continue; this.tight(far); let best = s * E[r]; if (!(s * B[far * 6 + k] <= best)) best = s * B[far * 6 + k]; for (let i = 0; i < n; i++) if (s * B[i * 6 + k] > best) { this.tight(i); best = Math.max(best, s * B[i * 6 + k]); } E[r] = s * best; }
@@ -4199,11 +4200,22 @@ class Batch {
 Object.assign(Flat.prototype, {
   // which things go in batches, decided whenever the list of things is made
   group() {
+    const uses = new Map;
+    if (this.rigidWorld) for (const it of this.items) uses.set(it.prim, (uses.get(it.prim) || 0) + 1);
     const N = this.model.nodes, by = new Map; this.batches = []; for (const it of this.items) {
-      it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null; if (bends || q.volume || !(c || this.together && !it.clear && !q.objectNormals)) continue;
-      if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (c) l.asked = true; }
+      it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null;
+      // A turning globe has one copy of each large mesh. Its local vertices
+      // can stay on the card while just the object matrix changes.
+      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && it.prim.pos.length >= 12000 && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
+      if (bends || q.volume || !(rigid || c || this.together && !it.clear && !q.objectNormals)) continue;
+      if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (rigid) l.rigid = true; if (c) l.asked = true; }
     const worth = l => (l.n - 1) * l.p.pos.length / 3, all = [...by.values()], some = all.filter(l => !l.asked && l.n > 1 && (l.n >= 32 || worth(l) >= WORTH)).sort((a, b) => worth(b) - worth(a)).slice(0, MOST_BATCHES);
-    for (const l of all.filter(l => l.asked).concat(some)) this.batches.push(new Batch(l.p, l.items)); this.batches.sort((a, b) => a.items[0].object - b.items[0].object); this.countCopies();
+    for (const l of all.filter(l => l.asked || l.rigid && l.n === 1).concat(some)) {
+      const b = new Batch(l.p, l.items);
+      b.rigid = !!l.rigid && l.n === 1;
+      this.batches.push(b);
+    }
+    this.batches.sort((a, b) => a.items[0].object - b.items[0].object); this.countCopies();
   },
   countCopies() { this.copied = { triangles: 0, vertices: 0, copies: 0 }; for (const b of this.batches) { this.copied.triangles += b.n * b.prim.idx.length / 3; this.copied.vertices += b.n * b.prim.pos.length / 3; this.copied.copies += b.n; } },
   // the matrix of one copy in the world
@@ -4345,7 +4357,7 @@ Object.assign(Engine.prototype, {
   // give every batch the simpler shapes that are ready, and begin on those that are not
   farReady() {
     const { flat } = this, meshes = flat.model.meshes; for (const b of flat.batches) {
-      const how = this.farWanted(b), p = b.prim; if (!how) { b.far = null; continue; } let r = p.far; if (!r || r.pos !== p.pos || r.rev !== p.rev || r.how !== (how.meshes ? how : 'auto')) {
+      const how = b.rigid ? false : this.farWanted(b), p = b.prim; if (!how) { b.far = null; continue; } let r = p.far; if (!r || r.pos !== p.pos || r.rev !== p.rev || r.how !== (how.meshes ? how : 'auto')) {
         r = p.far = { pos: p.pos, rev: p.rev, how: how.meshes ? how : 'auto', F: null, at: performance.now() }; if (how.meshes) { const k = meshes[flat.model.nodes[b.items[0].node].mesh].prims.indexOf(p), own = how.meshes.map(i => { const q = meshes[i] && meshes[i].prims[k]; if (q && !q.nrm) Object.assign(q, { ...facet(q), from: q.idx, given: q.pos.length / 3 }); return q; }).filter(Boolean); if (own.length === how.meshes.length) r.F = { prims: own.map(q => ({ ...q, targets: [], tan: p.tan && q.uv ? tangentsFor(q) : null })), errors: own.map(() => null) }; }
         else { r.key = farKey(p); const was = farSeen.get(r.key); if (was) { farSeen.delete(r.key); farSeen.set(r.key, was); this.farDone(p, r, was); } else (this.farLine ||= []).push({ flat, p, r }); } } b.far = r.F; }
     this.farNext();

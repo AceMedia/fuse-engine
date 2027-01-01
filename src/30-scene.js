@@ -52,7 +52,8 @@ function tangentsFor(p) {
 
 const clearOf = q => q.alphaMode === 'BLEND' || q.transmission > 0;
 class Flat {
-  constructor(model, together = false) {
+  constructor(model, together = false, rigidWorld = null) {
+    this.rigidWorld = Array.isArray(rigidWorld) ? new Set(rigidWorld) : null;
     this.model = model; this.together = together; this.materials = model.materials.slice(); this.plain = -1; this.items = this.gather(); this.number(); if (!this.triangles && !this.batches.length && !model.empty) throw bad('There are no surfaces in this file to show.'); this.room();
     for (const it of this.items) { this.join(it); this.dress(it); }
     this.know(); this.pose(null); this.pictures = model.pictures; model.materials = this.materials.slice();

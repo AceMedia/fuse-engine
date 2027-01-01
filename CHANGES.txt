@@ -2,6 +2,8 @@
 
 = Unreleased =
 
+* I added optional rigid nodes for large opaque scenery. The graphics card keeps their vertices when they move.
+
 * I joined adjacent vertex updates when moving several objects together. Gaps between moving objects stay untouched.
 
 * I added a temporary surface relief map for tracks, snow and fine ground grain.

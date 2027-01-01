@@ -88,3 +88,17 @@ const fresh = sphere.patches({eye,pixels});
 const saved = fresh.draw[0].origin.slice();
 fresh.draw[0].origin.fill(-1);
 assert.deepEqual(sphere.patches({eye,pixels}).draw[0].origin,saved);
+
+// Scene bounds must not crop a close subject or shift an authored frustum.
+for (const flat of [false,true]) {
+ const n=flat?-3:.025, f=700, projectionMatrix=flat?
+  [2,0,0,0,0,3,0,0,0,0,-2/(f-n),0,.2,-.1,-(f+n)/(f-n),1]:
+  [2,0,0,0,0,3,0,0,.2,-.1,-(f+n)/(f-n),-1,0,0,-2*f*n/(f-n),0];
+ for (const traced of [false,true]) for (const limits of [{},{near:3,far:10}]) {
+  const v=camera({projectionMatrix,...limits},traced);
+  assert.ok(Math.abs(v.near-n)<1e-8,`near ${v.near} instead of ${n}`);
+  assert.ok(Math.abs(v.far-f)<1e-7);
+  assert.equal(v.clip,v.near);
+  v.P().forEach((x,i)=>assert.ok(Math.abs(x-projectionMatrix[i])<1e-9));
+ }
+}

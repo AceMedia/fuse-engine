@@ -3,7 +3,7 @@
 //   cel       light in a few flat bands, ink round shapes and along their edges, drawn at the full size and smoothed
 //   handheld  four shades and ordered dither, about 144 dots along the short side
 //   console   an early 3D console: about 240 dots, corners that jump to whole dots, pictures laid on without perspective, 15-bit colour
-const STYLES = { pixel: { shade: 'shade', geo: 'geo', join: 'join' }, cel: { shade: 'celShade', geo: 'geo', join: 'celJoin' }, handheld: { shade: 'shade', geo: 'geo', join: 'handJoin' }, console: { shade: 'conShade', geo: 'conGeo', join: 'conJoin' } };
+const STYLES = { pixel: { shade: 'shade', geo: 'geo', join: 'join' }, cel: { shade: 'celShade', geo: 'celGeo', join: 'celJoin' }, handheld: { shade: 'shade', geo: 'geo', join: 'handJoin' }, console: { shade: 'conShade', geo: 'conGeo', join: 'conJoin' } };
 const SHADES = { // dark to light, in display colours
   green: [[.059, .220, .059], [.188, .384, .188], [.545, .675, .059], [.608, .737, .059]],
   grey: [[.102, .110, .102], [.345, .353, .325], [.643, .651, .584], [.878, .878, .800]],
@@ -56,7 +56,7 @@ const CEL_FS = change(SHADE_FS, [...STEADY_SHADOW, ['uniform bool uStand;', 'uni
 // Ink. A dot is on a line when something nearer stands in front of the surface it is on, or when the surface turns sharply there. "In front" is measured from the surface itself, so a floor or a hill
 // seen along its length is not taken for a step, one dot by itself is not a line (a sliver in a model would be a speck of ink), and it has to be a fair part of the height of the view, so far off things do not fill up with ink. The pen is as wide wherever it is.
 const CEL_JOIN = put1(JOIN2_FS.replace(/\n float ed=0\.;[^\n]*\n/, () => `
- float ed=0.; if(uInk.w>0.&&uPen.x>0.){ bool none=g.w<=0.; vec3 P=at(vUv,g.w),n=none?vec3(0.,0.,1.):normalize(g.xyz); bool folk=!none&&length(g.xyz)<.75; float inner=0.,outer=0.,first=none?1e6:g.w; for(int i=0;i<16;i++){ float a=float(i)*.7854+(i<8?0.:.3927); vec2 j=vUv+vec2(cos(a),sin(a))*uPen.x*(i<8?1.:.5)*e; vec4 s=texture(uG,j); if(s.w==0.||s.w<0.&&(none||base))continue; s.w=abs(s.w); if(length(s.xyz)<.75)continue; /* people carry ink of their own */ float k=0.;
+ float ed=0.; if(uInk.w>0.&&uPen.x>0.){ bool none=g.w<=0.; vec3 P=at(vUv,g.w),n=none?vec3(0.,0.,1.):normalize(g.xyz); bool folk=!none&&length(g.xyz)<.75&&length(g.xyz)>.375; float inner=0.,outer=0.,first=none?1e6:g.w; for(int i=0;i<16;i++){ float a=float(i)*.7854+(i<8?0.:.3927); vec2 j=vUv+vec2(cos(a),sin(a))*uPen.x*(i<8?1.:.5)*e; vec4 s=texture(uG,j); if(s.w==0.||s.w<0.&&(none||base))continue; s.w=abs(s.w); if(length(s.xyz)<.75)continue; /* skip fine surfaces and people with their own ink */ float k=0.;
   if(none)k=1.; else { float t=(uFlat>.5?1.:s.w)*uLens.y*.016,in1=dot(at(j,s.w)-P,n); if(s.w<g.w)k=smoothstep(t,2.*t,in1); if(i>7&&abs(in1)<2.*t&&!base)k=max(k,smoothstep(.72,.5,dot(normalize(s.xyz),n))*uPen.y); } if(k>0.)first=min(first,s.w); if(i<8)outer+=k; else inner+=k; } float far=uInkFar>0.?first/uInkFar:0.; ed=folk?0.:max(clamp(inner-1.,0.,1.),clamp(outer*.65-.45,0.,1.)*(1.-smoothstep(.08,.45,far)))*(1.-smoothstep(.22,.9,far)); if(uInkFar>0.&&!none)ed*=max(smoothstep(.03,.08,(g.w-first)/g.w),smoothstep(.1,.3,abs(dot(n,normalize(P))))); } // thinner, then fainter, then gone
  if(uPen.z>0.&&g.w>0.&&!base){ vec3 n=normalize(g.xyz); float s=length(n.xy),t=(uFlat>.5?1.:g.w)*uLens.y*.05; vec2 j=vUv+n.xy/max(s,1e-4)*uPen.w*e; vec4 b=texture(uG,j); if(s>.45&&(b.w==0.||dot(at(vUv,g.w)-at(j,abs(b.w)),n)>t))c.rgb+=(c.rgb*1.1+.12*c.a)*uPen.z*smoothstep(-.35,.05,n.y); } // light caught along the rim, on the upper side
  if(uInkOnly){ float k=ed*uInk.w; o=vec4(mix(c.rgb,uInk.rgb*uInk.rgb,k),max(c.a,k)); return; } // before a lens, so the ink goes soft with what it is drawn on
@@ -75,7 +75,11 @@ const CON_VS = change(DRAW_VS, [['out vec4 vUv,vCol;', 'uniform vec4 uSnap; out 
 const conFrag = s => change(s, [['//parts', partsOf(PARTS.filter(p => p !== 'BUMP')) + 'uniform float uDots;'], ['in vec4 vUv,vCol;', 'in vec4 vUv,vUvW,vCol; in float vW; uniform vec4 uSnap;\nvec4 bent(){ vec4 d=vUvW/vW-vUv; return vUv+d*uSnap.w*.1/(.1+vec2(length(d.xy),length(d.zw)).xxyy); }\n#define vUv bent()\n'], ['Ng=normalize(cross(dFdx(vP),dFdy(vP))); if(dot(Ng,V)<0.)Ng=-Ng; vec3 N=normalize(vN); return dot(N,Ng)<0.?-N:N;', 'vec3 N=normalize(vN); if(dot(N,V)<-.25)N=-N; Ng=N; return N;'],
   ['textureGrad(S,vec3(uvFix(T,UV,N),T.x),T.y>15.?vec2(0.):gx,T.y>15.?vec2(0.):gy)', 'chunky(S,T,uvFix(T,UV,N),N)'], ['vec2 turned(', 'vec4 chunky(sampler2DArray S,vec4 T,vec2 uv,float N){ float n=T.y>15.?N:min(N,uDots); return textureLod(S,vec3((floor(uv*n)+.5)/n,T.x),log2(N/n)); } // one dot of a small picture, and never a mixture\nvec2 turned(']]);
 const CON_FS = change(conFrag(SHADE_FS), [...STEADY_SHADOW, ['dif=m.base.rgb*(1.-m.metal)*', 'dif=m.base.rgb*(1.-.7*m.metal)*'], [' float al1=m.mode==2', ' sp*=.3; float al1=m.mode==2']]), CON_GEO = conFrag(GEO_FS);
-Object.assign(PROGRAMS, { celShade: [DRAW_VS, CEL_FS], celJoin: [FULL, CEL_JOIN], handJoin: [FULL, HAND_JOIN], conShade: [CON_VS, CON_FS], conGeo: [CON_VS, CON_GEO], conJoin: [FULL, CON_JOIN] });
+// A quarter in the sides flag opts out of cel outlines. A quarter-length
+// normal preserves direction and depth, distinct from half-length character
+// normals. An object in front can still draw its outline over this surface.
+const CEL_GEO = change(GEO_FS, [['mat3(uV)*N,', 'mat3(uV)*N*(fract(mt(vM,3).y)>.125?.25:1.),']]);
+Object.assign(PROGRAMS, { celGeo: [DRAW_VS, CEL_GEO], celShade: [DRAW_VS, CEL_FS], celJoin: [FULL, CEL_JOIN], handJoin: [FULL, HAND_JOIN], conShade: [CON_VS, CON_FS], conGeo: [CON_VS, CON_GEO], conJoin: [FULL, CON_JOIN] });
 
 // what those programs are told, on top of what every mode is
 const styleNumbers = (style, o, w, h) => {

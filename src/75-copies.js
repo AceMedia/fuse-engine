@@ -8,7 +8,7 @@ const COPY_VS = put1(put1(DRAW_VS, 'uniform mat4 uVP;', 'layout(location=8) in v
 const COPIED = ['shade', 'geo', 'shadow', 'line', 'mask']; for (const k of COPIED) PROGRAMS[k + 'I'] = [COPY_VS, PROGRAMS[k][1]];
 // the stylised looks that draw with programs of their own (71)
 const COPY_CON = change(COPY_VS, [['out vec4 vUv,vCol;', CON_VS.match(/uniform vec4 uSnap;[^\n]*?float vW;/)[0]], ['gl_Position=uVP*vec4(vP,1.); }', CON_VS.slice(CON_VS.indexOf('vec4 p=uVP*vec4(aPos,1.);')).replace('vec4 p=uVP*vec4(aPos,1.);', 'p=uVP*vec4(vP,1.);')]]);
-Object.assign(PROGRAMS, { celShadeI: [COPY_VS, CEL_FS], conShadeI: [COPY_CON, CON_FS], conGeoI: [COPY_CON, CON_GEO] });
+Object.assign(PROGRAMS, { celGeoI: [COPY_VS, CEL_GEO], celShadeI: [COPY_VS, CEL_FS], conShadeI: [COPY_CON, CON_FS], conGeoI: [COPY_CON, CON_GEO] });
 
 // the box round a part of a mesh in its own space
 function boxOf(p) { if (p.box && p.box.rev === p.rev && p.box.of === p.pos) return p.box; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i], k = i % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } return p.box = { lo, hi, rev: p.rev, of: p.pos }; }

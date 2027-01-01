@@ -2,6 +2,8 @@
 
 = Unreleased =
 
+* I added celInk: false to omit outlines on fine materials, including instanced copies.
+
 * I kept the near and far planes of supplied camera matrices so close objects stay visible in large scenes.
 
 * I added a lower cloud horizon for round worlds, sun shafts and a shadow area that follows the camera. Games can prepare the next cloud picture and its lighting in a worker.

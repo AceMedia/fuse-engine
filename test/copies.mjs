@@ -19,6 +19,22 @@ const soup = e => { const F = e.flat.laid(), out = []; for (let i = 0; i < F.tri
   for (const e of [a, b]) e.setTransform(0, matrix);
   ok('the same triangles after a rigid turn', soup(a) === soup(b));
 }
+{
+  const scene = () => ({ materials: paint, meshes: [tri, tri], nodes: [{ mesh: 0 }, { t: [4, 1, 0], children: [2] }, { mesh: 1 }] });
+  const a = await open(scene(), false), b = await open(scene(), false, []);
+  const f = b.flat, stand = f.stand;
+  let walks = 0;
+  f.stand = function (...args) { walks++; return stand.apply(this, args); };
+  for (const e of [a, b]) e.setTransform(0, M.trs([2, 3, 4], [0, 0, 0, 1], [2, 3, 1]));
+  walks = 0;
+  for (const e of [a, b]) e.updateMesh(0, { positions: [0, 0, 1, 1, 1, 0, 0, 3, 0] });
+  ok('editing an independent mesh keeps its latest transform without walking the scene', !walks && near(a.flat.u, f.u) && near(a.flat.bounds.max, f.bounds.max), walks);
+  for (const e of [a, b]) e.updateMesh(1, { positions: [0, 0, 2, 1, 2, 0, 0, 4, 0] });
+  ok('a child mesh still follows its parent', walks === 1 && near(a.flat.u, f.u), walks);
+  f.pose({ tracks: [] }, 0); walks = 0;
+  f.again([f.items[0]]);
+  ok('an animation still evaluates the scene', walks === 1);
+}
 { // ---- found by itself
   const scene = () => ({ materials: paint, meshes: [ball(), tri, ball(2)], nodes: [...Array(40)].map((_, i) => node(i % 5 === 0 ? 1 : i % 7 === 3 ? 2 : 0)) }), keep = seed, a = await open(scene(), false); seed = keep; const b = await open(scene(), true);
   ok('nodes that show one mesh are found, and see-through ones are left out', b.flat.batches.length === 1 && b.flat.batches[0].n === a.flat.items.filter(i => i.material === 0).length && b.flat.batches[0].material === 0, b.flat.batches.map(x => x.n)); ok('their corners are not in the big list', b.flat.vertices < a.flat.vertices / 3, [a.flat.vertices, b.flat.vertices]);

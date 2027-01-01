@@ -2621,7 +2621,24 @@ Object.assign(Flat.prototype, {
   hides(i) { const N = this.model.nodes; for (let k = i; k >= 0; k = N[k].parent) if (N[k].hidden) return true; return false; },
   under(i) { const N = this.model.nodes, s = new Set, go = k => { if (!N[k] || s.has(k)) return; s.add(k); N[k].children.forEach(go); }; go(i); return s; },
   // some objects again, where they are now; only: the corners that changed
-  again(items, only) { const L = this.stand(...this.last); for (const it of items) this.place(it, this.world, L[it.node].w, it.late ? null : only); this.measure(); },
+  again(items, only) {
+    // A moving strand or patch of ground edits a single loose mesh. When
+    // it has neither bones nor a parent, its own matrix is its world matrix.
+    // Read it afresh even if a transform arrived in this same frame.
+    const nodes = this.model.nodes;
+    if (this.rigidWorld && this.posed && !this.last[0] && Array.isArray(items) &&
+        items.every(it => !it.batch && !it.byCard && nodes[it.node].parent < 0 && nodes[it.node].skin < 0)) {
+      for (const it of items) {
+        const n = nodes[it.node];
+        this.world[it.node] = n.m || M.trs(n.t, n.r, n.s);
+        this.place(it, this.world, n.w, it.late ? null : only);
+      }
+    } else {
+      const L = this.stand(...this.last);
+      for (const it of items) this.place(it, this.world, L[it.node].w, it.late ? null : only);
+    }
+    this.measure();
+  },
   // one mesh has grown or shrunk: a new list, with everything else copied across as it is
   relay(p) {
     const { f, idx, items } = this, was = items.map(it => [it.v, it.i]); let nv = 0, ni = 0; for (const it of items) { it.v = nv; it.i = ni; it.n = it.batch ? 0 : it.prim.pos.length / 3; it.count = it.batch ? 0 : it.prim.idx.length; nv += it.n; ni += it.count; } this.vertices = nv; this.triangles = ni / 3; this.buf = new ArrayBuffer(nv * STRIDE * 4); this.f = new Float32Array(this.buf); const U = this.u = new Uint32Array(this.buf), u = new Uint32Array(f.buffer), I = this.idx = new Uint32Array(ni);

@@ -1188,19 +1188,24 @@ vec3 hearthLight(vec3 origin,vec3 direction,float limit){
   vec3 p=eye+direction*(lo+(float(i)+.5)*stepSize);
   float h=p.y;
   if(h<0.||h>1.72||dot(p.xz,p.xz)>.44)continue;
-  vec3 q=p*vec3(4.4,2.8,4.4)-vec3(.36,3.95,.24)*clock;
+  // Follow three separate draughts out of the log pile. The broad
+  // curl rises more slowly than the fine ripples on the flame front.
+  vec3 q=p*vec3(4.8,2.35,4.8)-vec3(.26,3.1,.17)*clock;
   vec2 curl=vec2(flameNoise(q),flameNoise(q+11.1))-.5;
-  p.xz+=curl*(.15+.33*h);
-  p.x+=.094*h*sin(4.*h-2.6*clock);
-  float wave=flameNoise(q*2.13+vec3(curl.x,0.,curl.y)*2.);
-  float core=.345-.209*h-length(p.xz);
-  vec2 split=vec2(.228,.093)*(.72+.42*sin(h*5.-clock*3.));
-  float tips=max(.237-.155*h-length(p.xz-split),.234-.188*h-length(p.xz+split));
-  float heat=max(core,tips)+(wave-.5)*.28+.13*curl.y;
-  float gas=smoothstep(-.041,.075,heat)*smoothstep(.0,.18,h)*(1.-smoothstep(1.17,1.7,h));
-  vec3 tint=mix(vec3(2.6,.096,.003),vec3(5.8,1.76,.048),smoothstep(-.015,.156,heat));
-  tint+=vec3(3.,4.,1.75)*smoothstep(.16,.32,heat);
-  energy+=gas*tint*stepSize*1.92;
+  p.xz+=curl*(.072+.26*h);
+  p.x+=.073*h*sin(5.2*h-3.2*clock);
+  float wave=flameNoise(q*2.21+vec3(curl.x,0.,curl.y)*1.6)-.5;
+  float plume=.238-.142*h-length(p.xz);
+  float fork=.29-.086*h;
+  vec2 left=p.xz+vec2(fork+.06*sin(h*7.-clock*4.),.092);
+  vec2 right=p.xz-vec2(fork+.05*cos(h*8.-clock*5.),.07);
+  float tips=max(.166-.143*h-length(left),.175-.171*h-length(right));
+  float heat=max(plume,tips)+wave*.16+.093*curl.y;
+  float gas=smoothstep(-.033,.043,heat)*smoothstep(.045,.33,h)*(1.-smoothstep(1.26,1.69,h));
+  float edge=1.-smoothstep(.018,.085,abs(heat-.044));
+  float hot=smoothstep(.033,.16,heat+.034*wave);
+  vec3 tint=mix(vec3(3.6,.24,.004),vec3(8.,5.1,1.55),hot);
+  energy+=gas*(tint+edge*vec3(2.4,.73,.012))*stepSize*2.25;
  }
  return energy;
 }

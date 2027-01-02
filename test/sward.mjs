@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict'
+import FuseEngine from '../dist/fuse-engine.mjs'
+const m={v:[[-1,0,0],[1,0,0],[1,2,1],[-1,2,1],[0,4,2]],f:[[0,1,2],[0,2,3],[2,3,4]]}
+const {mesh,shape}=FuseEngine.grass.ribbons(m,1)
+assert.equal(mesh.f.length,4)
+assert.equal(mesh.v.length,6)
+assert.deepEqual(mesh.f.at(-1),m.f.at(-1))
+assert.deepEqual(mesh.v[5],[0,2,1])
+assert.deepEqual(mesh.v.slice(0,2),m.v.slice(0,2))
+assert(mesh.v[2][2]<.5&&mesh.v[2][0]<1)
+assert.equal(shape[3],128)
+assert.equal(shape[19],0)
+assert.equal(shape[23],129)
+assert.equal(m.v.length,5)
+assert.throws(()=>FuseEngine.grass.ribbons(m,3))
+assert.throws(()=>FuseEngine.grass.ribbons({...m,f:m.f.slice().reverse()},1))
+console.log('Root, bend, point, card order and trailing geometry passed')
+const broad=FuseEngine.grass.ribbons(m,1,1.25,1.5,.3)
+assert.equal(broad.mesh.v[5][1],2.5)
+assert.equal(broad.mesh.v[1][0],1.5)
+assert(broad.mesh.v[5][2]>1)
+assert.throws(()=>FuseEngine.grass.ribbons(m,1,1,0))

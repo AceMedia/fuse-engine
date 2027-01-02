@@ -1,6 +1,8 @@
 == Changelog ==
 
 = Unreleased =
+* I added mushrooms and flowers to the tree workshop.
+* I added an optional animated flame with adjustable size and scene depth occlusion in Preview and Stylised views.
 * I kept local shadow detail for nearby spotlights without cutting off the light further away.
 * I kept nearby spot light shadows from disappearing when distant scenery enlarged the scene beyond the light’s range.
 * I skipped off-screen parts of large rigid scenery in camera and shadow passes.

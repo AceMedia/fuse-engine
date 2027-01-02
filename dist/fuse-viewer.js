@@ -1165,6 +1165,45 @@ vec3 sunScatter(vec3 origin,vec3 ray,float limit){
 }
 uniform sampler2D uC,uG; uniform vec2 uRes; uniform vec4 uLens; uniform float uFlat,uRad,uSeed; uniform mat4 uCam; uniform vec4 uBack,uFx,uCrush;
 vec3 at(vec2 uv,float d){ vec2 q=uLens.zw+(uv*2.-1.)*uLens.xy; return uFlat>.5?vec3(q,-d):vec3(q*d,-d); }
+uniform float uFlameSize;
+uniform vec4 uFlame;
+float coalHash(vec3 p){
+ p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+}
+float flameNoise(vec3 p){
+ vec3 i=floor(p),a=fract(p);a=a*a*(3.-2.*a);
+ vec2 o=vec2(0.,1.);
+ return mix(mix(mix(coalHash(i),coalHash(i+o.yxx),a.x),mix(coalHash(i+o.xyx),coalHash(i+o.yyx),a.x),a.y),
+ mix(mix(coalHash(i+o.xxy),coalHash(i+o.yxy),a.x),mix(coalHash(i+o.xyy),coalHash(i+o.yyy),a.x),a.y),a.z);
+}
+vec3 hearthLight(vec3 origin,vec3 direction,float limit){
+ vec3 eye=(origin-uFlame.xyz)/uFlameSize,centre=eye-vec3(0.,.78,0.);
+ float b=dot(direction,centre),disc=b*b-dot(centre,centre)+1.05;
+ if(disc<=0.||b>=0.)return vec3(0.);
+ float lo=max(0.,-b-sqrt(disc)),hi=min(limit/uFlameSize,-b+sqrt(disc));
+ if(hi<=lo)return vec3(0.);
+ float stepSize=(hi-lo)/24.,clock=uFlame.w;
+ vec3 energy=vec3(0.);
+ for(int i=0;i<24;i++){
+  vec3 p=eye+direction*(lo+(float(i)+.5)*stepSize);
+  float h=p.y;
+  if(h<0.||h>1.72||dot(p.xz,p.xz)>.44)continue;
+  vec3 q=p*vec3(4.4,2.8,4.4)-vec3(.36,3.95,.24)*clock;
+  vec2 curl=vec2(flameNoise(q),flameNoise(q+11.1))-.5;
+  p.xz+=curl*(.15+.33*h);
+  p.x+=.094*h*sin(4.*h-2.6*clock);
+  float wave=flameNoise(q*2.13+vec3(curl.x,0.,curl.y)*2.);
+  float core=.345-.209*h-length(p.xz);
+  vec2 split=vec2(.228,.093)*(.72+.42*sin(h*5.-clock*3.));
+  float tips=max(.237-.155*h-length(p.xz-split),.234-.188*h-length(p.xz+split));
+  float heat=max(core,tips)+(wave-.5)*.28+.13*curl.y;
+  float gas=smoothstep(-.041,.075,heat)*smoothstep(.0,.18,h)*(1.-smoothstep(1.17,1.7,h));
+  vec3 tint=mix(vec3(2.6,.096,.003),vec3(5.8,1.76,.048),smoothstep(-.015,.156,heat));
+  tint+=vec3(3.,4.,1.75)*smoothstep(.16,.32,heat);
+  energy+=gas*tint*stepSize*1.92;
+ }
+ return energy;
+}
 float hash(vec2 p){ return fract(52.9829189*fract(dot(p+5.588238*uSeed,vec2(.06711056,.00583715)))); }
 float bayer(ivec2 p){ int m[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5); return float(m[(p.y&3)*4+(p.x&3)])/16.-.5; }
 void main(){
@@ -1180,6 +1219,12 @@ void main(){
  if(uShaftSun.w>0.){
   float depth=g.w>0.?g.w*(uFlat>.5?1.:length(q)):uShaftSun.w;
   c.rgb+=sunScatter(ro,rd,depth)*((uDrop[0].w>0.||uBack.a>.25)?1.:c.a);
+ }
+ if(uFlame.w>=0.){
+  float stopAt=g.w>0.?g.w*(uFlat>.5?1.:length(q)):1e8;
+  vec3 glow=hearthLight(ro,rd,stopAt);
+  c.rgb+=glow;
+  if(uDrop[0].w<=0.&&uBack.a<=.25)c.a=max(c.a,1.-exp(-max(glow.r,max(glow.g,glow.b))));
  }
  float had=c.a; vec4 bg=vec4(0.); if(uDrop[0].w>0.); else if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; } else if(uGrid[7].z>0.&&had<1.)r+=grain(gl_FragCoord.xy)/255.*(1.-had);
@@ -1597,6 +1642,12 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.flame != null) {
+    const { position, seconds = 0, size = 1 } = w.flame;
+    if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||
+        !Number.isFinite(seconds) || seconds < 0 || seconds > 1e7 || !Number.isFinite(size) || size < .01 || size > 100)
+      throw new FuseError('unsupported', 'A flame needs a base position, a non-negative clock and a size from .01 to 100.');
+  }
   if (w.mist != null) {
     const { height, radius, density, seconds = 0, colour } = w.mist;
     const within = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
@@ -1986,6 +2037,9 @@ class Engine {
     // box takes priority over the camera-following area.
     const slot = !wire && !solid && s.world.shafts > 0 ? this.slots.findIndex(q => this.lamps[q.i].type === 0) : -1;
     const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0], uMistAir: [0,0,0,0], uMistBank: [0,0,0,0] };
+    const flame = s.world.flame;
+    scatter.uFlame = flame && !wire ? [...flame.position, flame.seconds ?? 0] : [0, 0, 0, -1];
+    scatter.uFlameSize = flame?.size ?? 1;
     const bank = s.world.mist;
     if (bank && s.world.fog && !wire && !solid && !cam.flat && bank.height > 0 && bank.density > 0) {
       // Leave the full globe clear during a flight or a map view.

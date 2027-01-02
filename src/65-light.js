@@ -106,6 +106,12 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.flame != null) {
+    const { position, seconds = 0, size = 1 } = w.flame;
+    if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||
+        !Number.isFinite(seconds) || seconds < 0 || seconds > 1e7 || !Number.isFinite(size) || size < .01 || size > 100)
+      throw new FuseError('unsupported', 'A flame needs a base position, a non-negative clock and a size from .01 to 100.');
+  }
   if (w.mist != null) {
     const { height, radius, density, seconds = 0, colour } = w.mist;
     const within = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;

@@ -268,6 +268,9 @@ class Engine {
     // box takes priority over the camera-following area.
     const slot = !wire && !solid && s.world.shafts > 0 ? this.slots.findIndex(q => this.lamps[q.i].type === 0) : -1;
     const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0], uMistAir: [0,0,0,0], uMistBank: [0,0,0,0] };
+    const flame = s.world.flame;
+    scatter.uFlame = flame && !wire ? [...flame.position, flame.seconds ?? 0] : [0, 0, 0, -1];
+    scatter.uFlameSize = flame?.size ?? 1;
     const bank = s.world.mist;
     if (bank && s.world.fog && !wire && !solid && !cam.flat && bank.height > 0 && bank.density > 0) {
       // Leave the full globe clear during a flight or a map view.

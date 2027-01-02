@@ -1117,3 +1117,32 @@ export async function spotRange({ page, ok }) {
   ok('a local shadow region also works without a light range', rows.every(([, , dark, lit]) => lit > .2 && Math.abs(lit - rows[0][3]) < .01 && dark < lit * .05), rows);
   ok('a ranged spot keeps its nearby shadow in a large world', rows.every(([dark, lit]) => dark < lit * .05), rows);
 }
+
+export async function flame({page, ok}) {
+  for (const mode of ['preview', 'stylised']) {
+  const report = await page.evaluate(async mode => {
+    const engine = await FuseEngine.create();
+    try {
+      const rejected = [];
+      for (const flame of [{}, {position:[NaN,0,0]}, {position:[0,0,0],size:0}, {position:[0,0,0],seconds:-1}]) {
+        try { engine.setWorld({flame}); rejected.push(false); } catch (e) { rejected.push(e.code === 'unsupported'); }
+      }
+      const shot = async (z, seconds, size = 1) => {
+        const world = {type:'colour',colour:[0,0,0],background:[0,0,0]};
+        if (seconds != null) world.flame = {position:[0,0,z], seconds, size};
+        const p = await engine.render({width:96,height:96,mode,samples:1,output:'float',world,lights:[],
+          camera:{position:[0,.7,4],target:[0,.7,0],fovY:.8,maxAutoNear:.01}});
+        return p.data.filter((_,i)=>i%4===0);
+      };
+      await engine.load({materials:[{colour:[0,0,0]}], meshes:[{positions:new Float32Array([-4,-4,0,4,-4,0,4,4,0,-4,4,0]),indices:new Uint32Array([0,1,2,0,2,3]),material:0}]});
+      const off=await shot(1), lit=await shot(1,0), moving=await shot(1,.25), small=await shot(1,0,.5), behind=await shot(-1,0), reset=await shot(1);
+      const paused=await shot(1,0);
+      const diff=(a,b)=>a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0);
+      return {mode,rejected,paused:diff(paused,lit),light:diff(lit,off),animation:diff(moving,lit),small:diff(small,off),behind:diff(behind,off),reset:diff(reset,off)};
+    } finally { engine.dispose(); }
+  }, mode);
+  ok('flame rejects invalid clocks, scales and coordinates',report.rejected.every(Boolean),report);
+  ok('flame moves and scales',report.light>report.small && report.small>1 && report.animation>1 && report.paused===0,report);
+  ok('solid surfaces occlude flames and disabling clears the effect',report.behind===0 && report.reset===0,report);
+  }
+}

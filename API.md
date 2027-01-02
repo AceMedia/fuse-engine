@@ -126,6 +126,8 @@ Add `visible: true` to see it behind the model in the live view. The same settin
 
 Use `skyDip` (0 to 45 degrees) for the lower horizon seen above a globe. The sun stays at its true elevation.
 With a shadow-casting sun, `shafts` (0 to 1) scatters light along the view ray. A positive `shadowRadius` (up to 200 metres) follows the camera unless an explicit shadow box takes precedence. All three default to zero.
+For an animated flame in Preview or Stylised views, pass `flame: { position: [0, 0, 0], seconds: 0, size: 1 }` in the world. Position is the base in world units. Advance seconds with game time and hold it steady when paused. Size scales the whole volume from 0.01 to 100. At size 1 it reaches about 1.7 units above its base. Omit flame to switch it off. Add a point light separately to light nearby objects.
+
 For moving low mist in perspective Preview and Stylised views, set fog and pass `mist: { height: 11, radius: 384, density: 0.0032, colour: [0.6, 0.8, 0.95], seconds: 0 }`. Height runs from 0 to 200 metres, radius from 0 to 2000 metres (zero for flat ground), density from 0 to 0.5. Advance seconds to move the bank. Omit mist for volume fog alone.
 
 Call `engine.prepareClouds(nextWorld)` before a known weather change. It returns false when busy with another sky or when workers are unavailable. While `engine.preparingClouds(nextWorld)` is true, keep the current sky and lighting together. Then use `setWorld(nextWorld)` as usual. A cache miss draws synchronously. Use `clearClouds()` to cancel preparation and discard the spare sky.

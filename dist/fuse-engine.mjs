@@ -1046,9 +1046,22 @@ float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*ve
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
 uniform sampler2D uContact;
 uniform vec4 uContactInfo;
-uniform float uGroundGrain;
+uniform float uGroundGrain,uMeadow;
 void pressSurface(inout Mat m){
  if(uContactInfo.w<=0.||vM!=int(uContactInfo.z))return;
+ // Repeat whole cycles along the globe seam. Fade the blades before they alias.
+ if(uMeadow>0.){
+  vec2 blade=vUv.xy*vec2(2856.,1428.);
+  float footprintGrass=length(fwidth(blade));
+  float grassMask=smoothstep(.003,.047,m.base.g-max(m.base.b,m.base.r*.83))*smoothstep(.56,.88,abs(m.ns.y));
+  if(grassMask>.01){
+   vec2 field=vUv.xy*vec2(377.,188.);
+   float broad=sin(field.x*6.283185+2.2*sin(field.y*6.283185))*.09;
+   float tips=cos(6.283185*(blade.x+.29*sin(blade.y*3.14159)+.23*sin(field.x*6.283185)));
+   float fine=(1.-smoothstep(.28,1.2,footprintGrass))*tips*.24;
+   m.base.rgb*=1.+uMeadow*grassMask*(vec3(-.072,.039,-.115)+broad+fine);
+  }
+ }
  // Both frequencies wrap an integer number of times at the meridian.
  // The repeated half tile leaves a bilinear border on every side.
  if(uGroundGrain>0.){
@@ -2058,7 +2071,7 @@ class Engine {
   drawTriangles(F, s, i) {
     this.simple = !!this.live && F === this.live.F && this.farSet !== false && this.flat.batches.length > 0; if (this.simple) this.farReady(); this.bend(); const { g, gl, m, flat } = this, { w, h } = F, o = s.options, mode = s.mode, wire = mode === 'wireframe', solid = mode === 'solid', style = styleFor(mode, o), st = STYLES[style] || STYLES.pixel, own = style && style !== 'pixel' ? styleNumbers(style, o, w, h) : null, styl = !!style && style !== 'cel', b = flat.bounds; if (this.floorKey !== JSON.stringify(o.floor)) this.setFloor(o); const L = this.light(s); if (!wire && !solid) this.shadowMaps(s, !!this.live && F === this.live.F);
     const cam = this.view(s.camera, w, h, o.floor && !wire ? this.floorAt(o)[0] : null), jit = i ? [(halton(i, 2) - .5) * 2 / w, (halton(i, 3) - .5) * 2 / h] : [0, 0], P = cam.P(...jit), VP = M.mul(P, cam.V), fl = this.floorAt(o), floor = o.floor && !wire && !(solid && o.floor.shadow) && cam.eye[1] > fl[0], seed = styl ? 0 : i;
-    const base = { uContact: m.contactTex || g.none, uContactInfo: m.contactInfo || [0, 0, 0, 0], uGroundGrain: m.groundGrain || 0, uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h, ...(own && own.draw) };
+    const base = { uContact: m.contactTex || g.none, uContactInfo: m.contactInfo || [0, 0, 0, 0], uGroundGrain: m.groundGrain || 0, uMeadow: m.meadow || 0, uVP: VP, uV: cam.V, uEye: [...cam.eye, cam.flat ? 0 : 1], uFwd: cam.fwd, uMat: m.mat, uTexC: m.colours, uTexD: m.data, uTexN: m.sizes, uFloor: fl, uCentre: b.centre, uSeed: seed, uArea: w * h, ...(own && own.draw) };
     const target = (fb, bufs) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); void bufs; }, seen = o.cull === false ? null : this.inParts(VP), many = this.copiesFor(cam, styl ? h : this.canvas.height), sees = many.length && o.cull !== false ? edgesOf(VP) : null, tally = { triangles: 0, of: 0, ...(many.length ? { copies: 0, draws: 0 } : {}) }, all = (from, n) => { gl.bindVertexArray(m.vao); tally.of += n / 3; if (!seen) { tally.triangles += n / 3; gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4); return; } for (let i = 0; i < seen.length; i += 2) { const a = Math.max(from, seen[i]), b = Math.min(from + n, seen[i] + seen[i + 1]); if (b > a) { tally.triangles += (b - a) / 3; gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); } } }, ground = () => { gl.bindVertexArray(m.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const N = flat.idx.length, clear = solid || wire ? N : flat.solidCount; if (floor) this.putFloor(fl);
     if (!wire || o.grid) { target(F.geo); if (many.length) { g.set(g.use(st.geo + 'I'), base); this.drawCopies(many, sees, tally, undefined, undefined, sees && VP); } const q = g.use(st.geo); g.set(q, base); all(0, N); if (floor) ground(); if (this.stage && this.stage.lists) this.stage.geo(this.stageSet(s, own, w, h), w, h); }
@@ -2546,24 +2559,25 @@ const EDIT = {
 
   // Transient material relief in the raster passes. Keep one texture per
   // opened scene and use the same map for each camera drawing that scene.
-  updateSurfaceRelief(info, pixels, grain = 0) {
+  updateSurfaceRelief(info, pixels, grain = 0, meadow = 0) {
     if (this.dead || !this.flat) return this.edit(() => {});
     if (info != null) {
       if (info.length !== 4 || !Array.from(info).every(Number.isFinite) || !(info[3] > 0) || !Number.isInteger(info[2]) || info[2] < 0 || info[2] >= this.flat.materials.length) throw unsure('Give the centre X and Z, material index and positive inverse width.');
       if (!(pixels instanceof Uint8Array) || pixels.length !== 256 * 256 * 4) throw unsure('Surface relief takes a 256 by 256 RGBA byte map.');
       if (!Number.isFinite(grain) || grain < 0 || grain > 2) throw unsure('Ground grain must be between 0 and 2.');
+      if (!Number.isFinite(meadow) || meadow < 0 || meadow > 1) throw unsure('Meadow strength must be between 0 and 1.');
     }
     this.edit(() => {
       const { m, g, gl } = this;
       if (!m || !this.onCard) return;
-      if (info == null) { m.contactInfo = null; m.groundGrain = 0; return; }
+      if (info == null) { m.contactInfo = null; m.groundGrain = 0; m.meadow = 0; return; }
       this.plainDots();
       if (!m.contactTex) m.contactTex = g.tex2(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels, gl.LINEAR);
       else {
         gl.bindTexture(gl.TEXTURE_2D, m.contactTex);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       }
-      m.contactInfo = Array.from(info); m.groundGrain = grain;
+      m.contactInfo = Array.from(info); m.groundGrain = grain; m.meadow = meadow;
     }, () => { if (info != null) { info = Array.from(info); pixels = new Uint8Array(pixels); } });
   },
 

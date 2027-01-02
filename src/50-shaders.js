@@ -107,9 +107,22 @@ float shadow(int s,vec3 p,vec3 n,float nl){ float b=uSlot[s].z; vec4 q=uSM[s]*ve
 vec4 lt(int i,int k){ return texelFetch(uLights,ivec2(k,i),0); }
 uniform sampler2D uContact;
 uniform vec4 uContactInfo;
-uniform float uGroundGrain;
+uniform float uGroundGrain,uMeadow;
 void pressSurface(inout Mat m){
  if(uContactInfo.w<=0.||vM!=int(uContactInfo.z))return;
+ // Repeat whole cycles along the globe seam. Fade the blades before they alias.
+ if(uMeadow>0.){
+  vec2 blade=vUv.xy*vec2(2856.,1428.);
+  float footprintGrass=length(fwidth(blade));
+  float grassMask=smoothstep(.003,.047,m.base.g-max(m.base.b,m.base.r*.83))*smoothstep(.56,.88,abs(m.ns.y));
+  if(grassMask>.01){
+   vec2 field=vUv.xy*vec2(377.,188.);
+   float broad=sin(field.x*6.283185+2.2*sin(field.y*6.283185))*.09;
+   float tips=cos(6.283185*(blade.x+.29*sin(blade.y*3.14159)+.23*sin(field.x*6.283185)));
+   float fine=(1.-smoothstep(.28,1.2,footprintGrass))*tips*.24;
+   m.base.rgb*=1.+uMeadow*grassMask*(vec3(-.072,.039,-.115)+broad+fine);
+  }
+ }
  // Both frequencies wrap an integer number of times at the meridian.
  // The repeated half tile leaves a bilinear border on every side.
  if(uGroundGrain>0.){

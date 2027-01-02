@@ -1,6 +1,7 @@
 == Changelog ==
 
 = Unreleased =
+* I added an optional meadow strength to surface relief for green slopes on a globe.
 * I kept the faded areas of matte panels from blocking shafts of light or pulling the camera focus forwards.
 * I added shafts of light between two points, with a width and colour for each opening.
 * I split the flame into three curling plumes so the base of the fire stays visible.

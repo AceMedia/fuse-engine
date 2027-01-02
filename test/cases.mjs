@@ -1162,3 +1162,32 @@ export async function flame({page, ok}) {
   ok('solid surfaces occlude flames and disabling clears the effect',report.behind===0 && report.reset===0,report);
   }
 }
+
+// The same green slope with and without the optional meadow layer.
+export async function meadow({ page, ok }) {
+  for (const mode of ['preview', 'stylised']) {
+    const result = await page.evaluate(async mode => {
+      const e = await FuseEngine.create();
+      try {
+        const pixels = new Uint8Array(256 * 256 * 4);
+        const draw = async () => (await e.render({ width:96, height:96, mode, samples:1, output:'float',
+          world:{type:'colour',colour:[1,1,1]},lights:[],camera:{position:[0,3,1],target:[0,0,0],fovY:.8} })).data;
+        const difference = (a,b) => a.reduce((sum,x,i) => sum + Math.abs(x-b[i]),0);
+        const measure = async colour => {
+          await e.load({materials:[{colour,roughness:1,metallic:0}],meshes:[{material:0,
+            positions:new Float32Array([-2,0,-2,2,0,-2,-2,0,2,2,0,2]),indices:new Uint32Array([0,2,1,1,2,3]),
+            uvs:new Float32Array([0,0,.01,0,0,.01,.01,.01])}]});
+          const plain = await draw();
+          const apply = async strength => { e.updateSurfaceRelief([0,0,0,1/24],pixels,0,strength); return difference(plain,await draw()); };
+          const off = await apply(0), half = await apply(.5), full = await apply(1);
+          e.updateSurfaceRelief(null);
+          return {off,half,full,clear:difference(plain,await draw())};
+        };
+        return {mode,green:await measure([.1,.4,.05]),rock:await measure([.4,.2,.1]),error:e.gl.getError()};
+      } finally { e.dispose(); }
+    }, mode);
+    const {green,rock} = result;
+    ok('meadow shades green slopes at the selected strength', green.half>1 && green.full>green.half, result);
+    ok('meadow leaves bare rock and cleared surfaces alone', !result.error && green.off===0 && green.clear===0 && Object.values(rock).every(x=>x===0), result);
+  }
+}

@@ -101,24 +101,25 @@ const EDIT = {
 
   // Transient material relief in the raster passes. Keep one texture per
   // opened scene and use the same map for each camera drawing that scene.
-  updateSurfaceRelief(info, pixels, grain = 0) {
+  updateSurfaceRelief(info, pixels, grain = 0, meadow = 0) {
     if (this.dead || !this.flat) return this.edit(() => {});
     if (info != null) {
       if (info.length !== 4 || !Array.from(info).every(Number.isFinite) || !(info[3] > 0) || !Number.isInteger(info[2]) || info[2] < 0 || info[2] >= this.flat.materials.length) throw unsure('Give the centre X and Z, material index and positive inverse width.');
       if (!(pixels instanceof Uint8Array) || pixels.length !== 256 * 256 * 4) throw unsure('Surface relief takes a 256 by 256 RGBA byte map.');
       if (!Number.isFinite(grain) || grain < 0 || grain > 2) throw unsure('Ground grain must be between 0 and 2.');
+      if (!Number.isFinite(meadow) || meadow < 0 || meadow > 1) throw unsure('Meadow strength must be between 0 and 1.');
     }
     this.edit(() => {
       const { m, g, gl } = this;
       if (!m || !this.onCard) return;
-      if (info == null) { m.contactInfo = null; m.groundGrain = 0; return; }
+      if (info == null) { m.contactInfo = null; m.groundGrain = 0; m.meadow = 0; return; }
       this.plainDots();
       if (!m.contactTex) m.contactTex = g.tex2(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels, gl.LINEAR);
       else {
         gl.bindTexture(gl.TEXTURE_2D, m.contactTex);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       }
-      m.contactInfo = Array.from(info); m.groundGrain = grain;
+      m.contactInfo = Array.from(info); m.groundGrain = grain; m.meadow = meadow;
     }, () => { if (info != null) { info = Array.from(info); pixels = new Uint8Array(pixels); } });
   },
 

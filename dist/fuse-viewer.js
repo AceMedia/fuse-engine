@@ -1106,7 +1106,9 @@ void main(){
  c=c*(1.-cf)+cs; o=vec4(c,clamp(al1+(m.mode==2?lum(Fe):0.)*(1.-al1),0.,1.))*fade; }`;
 const CUT = `vec2 uv=uvMove(vM,vO,mt(vM,7).z<0.?vUv.zw:vUv.xy); vec2 gx=dFdx(uv),gy=dFdy(uv); vec4 t=mt(vM,7); if(t.z>0.){ vec2 s=vec2(t.z,mt(vM,8).z); gx/=s; gy/=s; uv=cell(uv,s,floor(mt(vM,9).z),uTexN.x); } float a=mt(vM,0).a*vCol.a; if(t.x>=0.)a*=TEX(uTexC,t,uv,uTexN.x).a;`;
 // facing and distance, for soft corners, outlines and the grid
-const GEO_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; uniform mat4 uV; void main(){ vec3 V,Ng,N=facing(V,Ng); int mode=int(mt(vM,3).x); if(mode==4||mode==3&&floorFade(vP)<.5)discard; if(mode==1){ ${CUT} if(a<mt(vM,2).w)discard; } o=vec4(mat3(uV)*N,-(uV*vec4(vP,1.)).z*(mode==3?-1.:1.)); }`;
+const GEO_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `out vec4 o; uniform mat4 uV; void main(){ vec3 V,Ng,N=facing(V,Ng); int mode=int(mt(vM,3).x); if(mode==4||mode==3&&floorFade(vP)<.5)discard; // A faded matte has no glass reflection to keep in the focus and lighting depth pass.
+ bool matte=mode==2 && mt(vM,2).x>=.999 && mt(vM,1).a==0. && mt(vM,3).w==1.;
+ if(mode==1||matte){ ${CUT} if(a<(matte?.5:mt(vM,2).w))discard; } o=vec4(mat3(uV)*N,-(uV*vec4(vP,1.)).z*(mode==3?-1.:1.)); }`;
 const SHADOW_FS = HEAD + `#define GRADS\n` + MATERIALS + INS + `void main(){ vec4 d=mt(vM,3); if(d.x>2.5||mt(vM,4).w>.5&&mt(vM,15).w>0.)discard; if(d.x>.5||d.z>0.){ ${CUT} if(d.x==1.?a<mt(vM,2).w:(d.x<.5?1.:a)*(1.-.75*d.z)<noise1(gl_FragCoord.xy))discard; } }`;
 const LINE_FS = HEAD + `out vec4 o; uniform vec4 uCol; void main(){ o=uCol; }`;
 

@@ -1145,9 +1145,17 @@ export async function flame({page, ok}) {
       const diff=(a,b)=>a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0);
       const shafts = (...beams) => shot(0,null,1,beams);
       const front=await shafts(beam(1)), pair=await shafts(beam(1),beam(1)), hidden=await shafts(beam(-1)), clear=await shafts();
-      return {mode,rejected,beam:diff(front,off),pair:diff(pair,off),hidden:diff(hidden,off),clear:diff(clear,off),paused:diff(paused,lit),light:diff(lit,off),animation:diff(moving,lit),small:diff(small,off),behind:diff(behind,off),reset:diff(reset,off)};
+      // A painted panel can fade out without leaving an invisible wall in the depth pass.
+      const through = async (alpha, pixel = 255, ior = 1) => {
+        await engine.load({materials:[{colour:[0,0,0,alpha],alphaMode:'BLEND',ior,roughness:1,metallic:0,tex:{colour:{picture:0}}}],
+          pictures:[{bitmap:{width:1,height:1,data:new Uint8Array([255,255,255,pixel])}}],
+          meshes:[{positions:new Float32Array([-4,-4,0,4,-4,0,4,4,0,-4,4,0]),uvs:new Float32Array([0,0,1,0,1,1,0,1]),indices:new Uint32Array([0,1,2,0,2,3]),material:0}]});
+        return diff(await shafts(beam(-1)),await shafts());
+      };
+      return {mode,transparent:await through(0),solid:await through(1),faded:await through(1,40),glass:await through(0,255,1.5),rejected,beam:diff(front,off),pair:diff(pair,off),hidden:diff(hidden,off),clear:diff(clear,off),paused:diff(paused,lit),light:diff(lit,off),animation:diff(moving,lit),small:diff(small,off),behind:diff(behind,off),reset:diff(reset,off)};
     } finally { engine.dispose(); }
   }, mode);
+  ok('a transparent matte lets beams through and a solid one blocks them',report.transparent>1 && report.faded>1 && report.solid===0 && report.glass===0,report);
   ok('beams add, stop at geometry and clear without a flame',report.beam>1 && report.pair>report.beam && report.hidden===0 && report.clear===0,report);
   ok('flame and beam settings reject invalid input',report.rejected.every(Boolean),report);
   ok('flame moves and scales',report.light>report.small && report.small>1 && report.animation>1 && report.paused===0,report);

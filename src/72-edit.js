@@ -227,7 +227,21 @@ const EDIT = {
   // a node and all that hangs from it, worked out and sent again
   movedNode(i) { this.movedNodes([i]); },
   movedNodes(ids, quick) {
-    this.stirred = (this.stirred || 0) + 1; const flat = this.flat, N = flat.model.nodes, under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
+    this.stirred = (this.stirred || 0) + 1; const flat = this.flat, N = flat.model.nodes;
+    // Forge has already flattened the game hierarchy. A root with no
+    // children changes just its own world matrix, including lights and
+    // cameras without meshes. Animated or jointed models keep the full pass.
+    if (quick && flat.rigidWorld && flat.posed && !flat.last[0] && !flat.model.skins.length &&
+        ids.every(i => N[i].parent < 0 && !N[i].children.length && N[i].skin < 0)) {
+      const changed = new Set(ids), mine = flat.items.filter(it => changed.has(it.node));
+      for (const i of changed) {
+        const n = N[i];
+        flat.world[i] = n.m || M.trs(n.t, n.r, n.s);
+      }
+      if (mine.length) this.reposed(mine, quick, true);
+      this.fileLights(); this.touch(); return;
+    }
+    const under = ids.length > 1 ? new Set(ids.flatMap(i => [...flat.under(i)])) : flat.under(ids[0]), mine = flat.items.filter(it => { const s = N[it.node].skin; return under.has(it.node) || s >= 0 && flat.model.skins[s] && flat.model.skins[s].joints.some(j => under.has(j)); }); if (!mine.length) flat.pose(...flat.last, new Set); else this.reposed(mine, quick); this.fileLights(); this.touch();
   },
   setVisible(target, on = true) {
     if (this.flat && !this.busy) this.arrange();

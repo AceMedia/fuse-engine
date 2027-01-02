@@ -11,6 +11,32 @@ const spot = () => M.trs([R() * 9, R() * 9, R() * 9], (q => { const l = Math.hyp
 // every triangle of a scene as words, sorted: places, the way it faces, material and colour
 const soup = e => { const F = e.flat.laid(), out = []; for (let i = 0; i < F.triangles; i++) { let s = '', far = 0; if (F.idx[i * 3] === F.idx[i * 3 + 1]) continue; for (let k = 0; k < 3; k++) { const o = F.idx[i * 3 + k] * STRIDE; s += [0, 1, 2].map(j => { far += Math.abs(F.f[o + j]); return (F.f[o + j] + 1e-6).toFixed(3); }) + ':' + F.u[o + 10] + ',' + F.u[o + 7] + ';'; } out.push(s); } return out.sort().join('\n'); };
 {
+  const scene = () => ({ materials: paint, meshes: [ball(0, 54), tri, ball(0, 4)], nodes: [{ mesh: 0 }, { mesh: 1 }, { mesh: 2 }, {}] });
+  const plain = await open(scene(), false), rigid = await open(scene(), false, [0]);
+  const full = () => ({translation: [5, -1, .5], rotation: [0, 4, 0, 3], scale: [1, -1, 2]});
+  const oldWorld = rigid.flat.world;
+  for (const e of [plain, rigid]) {
+    const x = full();
+    e.setTransforms([[0, x], [0, { scale: 3 }], [1, x], [1, { translation: [7, 8, 9] }], [3, x]]);
+    x.translation[0] = 20;
+  }
+  ok('independent rigid roots can keep the world list', rigid.flat.world === oldWorld);
+  ok('complete poses and partial edits stay in order, including nodes without a mesh',
+    soup(plain) === soup(rigid) && rigid.flat.world.every((m, i) => near(m, plain.flat.world[i], 0)) &&
+    rigid.flat.world[3][12] === 5 && rigid.flat.world[1][13] === 8);
+  const e = rigid, before = soup(e);
+  ok('a later bad rotation cancels the whole list',
+    says(() => e.setTransforms([[2, full()], [1, { rotation: [0, 0, 0, 0] }]])) && before === soup(e));
+  const queued = full();
+  e.busy = true;
+  e.setTransforms([[1, queued], [1, { scale: 4 }]]);
+  queued.translation[2] = -22;
+  e.busy = false;
+  e.catchUp();
+  ok('a queued pose owns its numbers', e.flat.world[1][14] === .5 && e.flat.model.nodes[1].s[0] === 4);
+}
+
+{
   const scene = () => ({ materials: paint, meshes: [ball(0, 54), ball(2, 54), tri, ball(0, 54)], nodes: [0, 1, 2, 3, 3].map(mesh => ({ mesh })) });
   const a = await open(scene(), false), b = await open(scene(), false, [0, 1, 2, 3]);
   ok('large rigid nodes only when chosen, opaque and unshared', !a.flat.batches.length && b.flat.batches.length === 1 && b.flat.items[0].batch?.rigid);

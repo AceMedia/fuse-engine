@@ -16,9 +16,30 @@ Object.assign(Engine.prototype, {
   removeSkin(target) { const flat = this.opened(), S = flat.model.skins, i = findIn(S, target, 'skin'); if (flat.model.nodes.some(n => !n.gone && n.skin === i)) throw unsure(`${S[i].name || 'That skin'} is in use: take it off its nodes first, with setNode(node, { skin: null }).`); flat.dropSkin(i); },
   // Many nodes placed as one change. list: [[node, matrix or { translation, rotation, scale }], ...]
   setTransforms(list) {
-    if (this.dead || !this.flat) return this.edit(() => { }); if (!this.busy) this.arrange(); if (!list || typeof list[Symbol.iterator] !== 'function') throw unsure('Give a list of pairs: [[node, matrix], ...].');
-    const N = this.flat.model.nodes, all = [...list].map(p => { if (!p || p.length !== 2) throw unsure('Give a list of pairs: [[node, matrix], ...].'); const i = findIn(N, p[0], 'node'); placeOf(N[i], p[1]); return [i, !this.busy ? p[1] : p[1].length != null ? [...p[1]] : JSON.parse(JSON.stringify(p[1], (k, v) => ArrayBuffer.isView(v) ? [...v] : v))]; }); if (!all.length) return;
-    this.edit(() => { this.arrange(); const ids = []; for (const [i, to] of all) if (!N[i].gone) { Object.assign(N[i], placeOf(N[i], to)); ids.push(i); } if (ids.length) this.movedNodes(ids, true); });
+    if (this.dead || !this.flat) return this.edit(() => { });
+    if (!this.busy) this.arrange();
+    if (!list || typeof list[Symbol.iterator] !== 'function') throw unsure('Give a list of pairs: [[node, matrix], ...].');
+    const N = this.flat.model.nodes, all = [], ids = [];
+    for (const p of list) {
+      if (!p || p.length !== 2) throw unsure('Give a list of pairs: [[node, matrix], ...].');
+      const i = findIn(N, p[0], 'node'), to = p[1], checked = placeOf(N[i], to);
+      // A complete pose can use its checked snapshot even if the same
+      // node appears twice. Resolve relative edits in order at commit.
+      if (checked.m || to.translation && to.rotation && to.scale != null) all.push(i, checked, null);
+      else all.push(i, null, this.busy ? JSON.parse(JSON.stringify(to, (k, v) => ArrayBuffer.isView(v) ? [...v] : v)) : to);
+    }
+    if (!all.length) return;
+    this.edit(() => {
+      this.arrange();
+      for (let j = 0; j < all.length; j += 3) {
+        const i = all[j], n = N[i];
+        if (n.gone) continue;
+        const pose = all[j + 1] || placeOf(n, all[j + 2]);
+        n.m = pose.m; n.t = pose.t; n.r = pose.r; n.s = pose.s;
+        ids.push(i);
+      }
+      if (ids.length) this.movedNodes(ids, true);
+    });
   },
   // Every bone of a character at once. target: the node that shows it, or { skin } for all that wear that skin. matrices: 16 numbers for each joint, where it is now as seen from the node; null gives the bones back to their nodes, or to rest
   setPose(target, matrices) {
@@ -27,8 +48,12 @@ Object.assign(Engine.prototype, {
     this.edit(() => { this.arrange(); ids = ids.filter(i => !N[i].gone && N[i].skin >= 0 && (!M0 || S[N[i].skin].joints.length * 16 === M0.length)); for (const i of ids) N[i].posed = M0; const mine = this.flat.items.filter(it => ids.includes(it.node)); if (mine.length) this.reposed(mine, true); });
   },
   // Objects whose places or bones have changed. quick: skinned ones may go to the card from now on
-  reposed(mine, quick) {
-    const flat = this.flat, { m } = this; let first = false; if (quick && this.onCard && flat.card) for (const it of mine) if (!it.byCard && flat.canFold(it)) it.byCard = first = true; flat.pose(...flat.last, new Set(mine));
+  reposed(mine, quick, roots = false) {
+    const flat = this.flat, { m } = this; let first = false; if (quick && this.onCard && flat.card) for (const it of mine) if (!it.byCard && flat.canFold(it)) it.byCard = first = true;
+    if (roots) {
+      for (const it of mine) flat.place(it, flat.world, flat.model.nodes[it.node].w);
+      flat.measure();
+    } else flat.pose(...flat.last, new Set(mine));
     if (this.onCard) {
       const turned = flat.indexChanged;
       // Adjacent moving parts share one upload. Never cross a gap or a card-owned pose.

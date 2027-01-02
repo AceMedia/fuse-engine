@@ -12,11 +12,23 @@ function dressCorners(it, p, f, u, start, end, list) {
 }
 // Keep the common rigid transform hot across full poses and contiguous edits.
 function placeRigid(p, it, f, u, start, end, m, c, lo, hi) {
-  for (let q = start; q < end; q++) {
-    const k = q; const x = p.pos[k * 3], y = p.pos[k * 3 + 1], z = p.pos[k * 3 + 2], a = p.nrm[k * 3], b = p.nrm[k * 3 + 1], d = p.nrm[k * 3 + 2]; const o = (it.v + k) * STRIDE;
-    const X = m[0] * x + m[4] * y + m[8] * z + m[12], Y = m[1] * x + m[5] * y + m[9] * z + m[13], Z = m[2] * x + m[6] * y + m[10] * z + m[14]; f[o] = X; f[o + 1] = Y; f[o + 2] = Z; if (X < lo[0]) lo[0] = X; if (X > hi[0]) hi[0] = X; if (Y < lo[1]) lo[1] = Y; if (Y > hi[1]) hi[1] = Y; if (Z < lo[2]) lo[2] = Z; if (Z > hi[2]) hi[2] = Z; if (X !== X || Y !== Y || Z !== Z) lo[0] = NaN;
-    u[o + 3] = pack(c[0] * a + c[3] * b + c[6] * d, c[1] * a + c[4] * b + c[7] * d, c[2] * a + c[5] * b + c[8] * d);
+  const { pos, nrm } = p;
+  const xx = m[0], xy = m[4], xz = m[8], xw = m[12];
+  const yx = m[1], yy = m[5], yz = m[9], yw = m[13];
+  const zx = m[2], zy = m[6], zz = m[10], zw = m[14];
+  const ax = c[0], ay = c[3], az = c[6], bx = c[1], by = c[4], bz = c[7], dx = c[2], dy = c[5], dz = c[8];
+  let x0 = lo[0], y0 = lo[1], z0 = lo[2], x1 = hi[0], y1 = hi[1], z1 = hi[2];
+  for (let i = start * 3, o = (it.v + start) * STRIDE; i < end * 3; i += 3, o += STRIDE) {
+    const x = pos[i], y = pos[i + 1], z = pos[i + 2], a = nrm[i], b = nrm[i + 1], d = nrm[i + 2];
+    const X = xx * x + xy * y + xz * z + xw, Y = yx * x + yy * y + yz * z + yw, Z = zx * x + zy * y + zz * z + zw;
+    f[o] = X; f[o + 1] = Y; f[o + 2] = Z;
+    if (X < x0) x0 = X; if (X > x1) x1 = X;
+    if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+    if (Z < z0) z0 = Z; if (Z > z1) z1 = Z;
+    if (X !== X || Y !== Y || Z !== Z) x0 = NaN;
+    u[o + 3] = pack(ax * a + ay * b + az * d, bx * a + by * b + bz * d, dx * a + dy * b + dz * d);
   }
+  lo[0] = x0; lo[1] = y0; lo[2] = z0; hi[0] = x1; hi[1] = y1; hi[2] = z1;
 }
 // Keep the scan separate from posing, so the first local edit need not compile the whole pose loop again.
 function measureBlock(f, it, n, blocks, i) {

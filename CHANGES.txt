@@ -1,6 +1,7 @@
 == Changelog ==
 
 = Unreleased =
+* I added folding layers to rigid scenery in Preview and Stylised, leaving both texture coordinate sets free.
 * I added a Prism sky with ringed planets and a still option. I also strengthened the bands of grass on slopes with meadow shading.
 * I added an optional meadow strength to surface relief for green slopes on a globe.
 * I kept the faded areas of matte panels from blocking shafts of light or pulling the camera focus forwards.

@@ -180,7 +180,7 @@ class Engine {
 
   // ---- lights and world
   light(s) { // s: { lights, world }
-    const { g, gl, flat } = this, w = s.world, b = flat.bounds; if (this.worldKey !== worldId(w)) {
+    const { g, gl, flat } = this, w = s.world, b = flat.bounds; g.fold = w.fold ?? -1; if (this.worldKey !== worldId(w)) {
       this.worldKey = worldId(w);
       const prepared = this.nextSky?.key === this.worldKey ? this.nextSky : null;
       if (prepared) this.nextSky = null;

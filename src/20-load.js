@@ -65,7 +65,12 @@ async function loadGltf(data, opt) {
     if (mode > 4) { const o = []; for (let k = 2; k < idx.length; k++) if (mode === 5) k & 1 ? o.push(idx[k - 1], idx[k - 2], idx[k]) : o.push(idx[k - 2], idx[k - 1], idx[k]); else o.push(idx[0], idx[k - 1], idx[k]); idx = Uint32Array.from(o); } else if (idx.length % 3) idx = idx.slice(0, idx.length - idx.length % 3);
     for (let k = 0; k < idx.length; k++) if (idx[k] >= n) throw bad('This file is damaged: a triangle points at a corner that is not there.');
     let col = null; const c = get('COLOR_0'); if (c) { const w = c.length / n; col = new Float32Array(n * 4); for (let k = 0; k < n; k++) for (let j = 0; j < 4; j++) col[k * 4 + j] = j < w ? c[k * w + j] : 1; }
-    return { pos, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
+    // Explicit normals preserve vertex order when preparing a folding mesh.
+    const fold = get('_FUSE_FOLD');
+    if (fold && (A.NORMAL == null || G('accessors')[A._FUSE_FOLD].type !== 'VEC4' || fold.length !== n * 4 ||
+        !fold.every((x,i) => Number.isFinite(x) && (i % 4 !== 3 || (Math.abs(x) >= 100 && Math.abs(x) <= 101) || (Math.abs(x) >= 102 && Math.abs(x) <= 103)))))
+      throw bad('A folding mesh needs normals and one valid fold vector per vertex.');
+    return { pos, fold, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
   }).filter(Boolean) }));
   if (skipped) out.warnings.push(`${skipped} set${skipped > 1 ? 's' : ''} of loose points or lines left out`);
   // the tree

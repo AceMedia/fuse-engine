@@ -74,7 +74,9 @@ class GL {
   // the leanest finished program that can do all of this, or null
   best(kind, on) { const want = made(kind, on).slice(kind.length + 1).split(','); let b = null, n = 99; for (const k in this.progs) { if (!k.startsWith(kind + ':')) continue; const has = k.slice(kind.length + 1).split(','); if (has.length < n && want.every(p => !p || has.includes(p)) && !has.some(p => RARE.includes(p) && !want.includes(p)) && this.ready(k)) { b = k; n = has.length; } } return b; }
   use(name) {
-    const gl = this.gl, q = this.start(name); if (!q.u) { if (!q.p) this.launch(q); this.settle(q); } else gl.useProgram(q.p); return q;
+    const gl = this.gl, q = this.start(name); if (!q.u) { if (!q.p) this.launch(q); this.settle(q); } else gl.useProgram(q.p);
+    if (q.u.uFold) gl.uniform1f(q.u.uFold.l, this.fold ?? -1);
+    return q;
   }
   // From the line, between two frames: whoever was drawing gets their own program back. One that failed says why when it is used.
   finish(q) { if (q.u) return; const gl = this.gl, was = gl.getParameter(gl.CURRENT_PROGRAM); try { this.settle(q); } catch { /* told by use() */ } finally { q.over = true; gl.useProgram(was); } }

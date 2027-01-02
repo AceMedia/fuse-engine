@@ -102,7 +102,12 @@ async function loadGltf(data, opt) {
     if (mode > 4) { const o = []; for (let k = 2; k < idx.length; k++) if (mode === 5) k & 1 ? o.push(idx[k - 1], idx[k - 2], idx[k]) : o.push(idx[k - 2], idx[k - 1], idx[k]); else o.push(idx[0], idx[k - 1], idx[k]); idx = Uint32Array.from(o); } else if (idx.length % 3) idx = idx.slice(0, idx.length - idx.length % 3);
     for (let k = 0; k < idx.length; k++) if (idx[k] >= n) throw bad('This file is damaged: a triangle points at a corner that is not there.');
     let col = null; const c = get('COLOR_0'); if (c) { const w = c.length / n; col = new Float32Array(n * 4); for (let k = 0; k < n; k++) for (let j = 0; j < 4; j++) col[k * 4 + j] = j < w ? c[k * w + j] : 1; }
-    return { pos, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
+    // Explicit normals preserve vertex order when preparing a folding mesh.
+    const fold = get('_FUSE_FOLD');
+    if (fold && (A.NORMAL == null || G('accessors')[A._FUSE_FOLD].type !== 'VEC4' || fold.length !== n * 4 ||
+        !fold.every((x,i) => Number.isFinite(x) && (i % 4 !== 3 || (Math.abs(x) >= 100 && Math.abs(x) <= 101) || (Math.abs(x) >= 102 && Math.abs(x) <= 103)))))
+      throw bad('A folding mesh needs normals and one valid fold vector per vertex.');
+    return { pos, fold, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
   }).filter(Boolean) }));
   if (skipped) out.warnings.push(`${skipped} set${skipped > 1 ? 's' : ''} of loose points or lines left out`);
   // the tree
@@ -1609,7 +1614,9 @@ class GL {
   // the leanest finished program that can do all of this, or null
   best(kind, on) { const want = made(kind, on).slice(kind.length + 1).split(','); let b = null, n = 99; for (const k in this.progs) { if (!k.startsWith(kind + ':')) continue; const has = k.slice(kind.length + 1).split(','); if (has.length < n && want.every(p => !p || has.includes(p)) && !has.some(p => RARE.includes(p) && !want.includes(p)) && this.ready(k)) { b = k; n = has.length; } } return b; }
   use(name) {
-    const gl = this.gl, q = this.start(name); if (!q.u) { if (!q.p) this.launch(q); this.settle(q); } else gl.useProgram(q.p); return q;
+    const gl = this.gl, q = this.start(name); if (!q.u) { if (!q.p) this.launch(q); this.settle(q); } else gl.useProgram(q.p);
+    if (q.u.uFold) gl.uniform1f(q.u.uFold.l, this.fold ?? -1);
+    return q;
   }
   // From the line, between two frames: whoever was drawing gets their own program back. One that failed says why when it is used.
   finish(q) { if (q.u) return; const gl = this.gl, was = gl.getParameter(gl.CURRENT_PROGRAM); try { this.settle(q); } catch { /* told by use() */ } finally { q.over = true; gl.useProgram(was); } }
@@ -1760,6 +1767,7 @@ function checkWorld(w) { // said when a world is chosen, not when it is drawn
     if (!Array.isArray(w.beams) || w.beams.length > 8 || !Array.from(w.beams).every(valid))
       throw new FuseError('unsupported', 'Use up to eight beams with distinct endpoints, a positive width and linear RGB colour.');
   }
+  if (w.fold != null && (!Number.isFinite(w.fold) || w.fold < 0 || w.fold > 1)) throw new FuseError('unsupported', 'Use a fold amount from 0 to 1.');
   if (w.prism != null) {
     const { strength, seconds = 0, distance = 0, still = false } = w.prism;
     if (![strength,seconds,distance].every(Number.isFinite) || strength < 0 || strength > 1 || seconds < 0 || seconds > 1e7 || distance < 0 || distance > 1e7 || typeof still !== 'boolean')
@@ -2072,7 +2080,7 @@ class Engine {
 
   // ---- lights and world
   light(s) { // s: { lights, world }
-    const { g, gl, flat } = this, w = s.world, b = flat.bounds; if (this.worldKey !== worldId(w)) {
+    const { g, gl, flat } = this, w = s.world, b = flat.bounds; g.fold = w.fold ?? -1; if (this.worldKey !== worldId(w)) {
       this.worldKey = worldId(w);
       const prepared = this.nextSky?.key === this.worldKey ? this.nextSky : null;
       if (prepared) this.nextSky = null;
@@ -4405,7 +4413,18 @@ return { STEP, createWorld, gravityAt, addBody, setKind, addNode, removeBody, bo
 // Things in a batch have no corners in the big list (n and count are 0), so all that is drawn from there goes on as before. Only Rendered needs every copy laid out: see laid().
 const CELL = 64, EACH_COPY = 14, MOST_BATCHES = 200, WORTH = 1200; // copies in one cell, words for one copy, and when separate nodes are worth a draw of their own: corners saved
 const COPY_VS = put1(put1(DRAW_VS, 'uniform mat4 uVP;', 'layout(location=8) in vec4 aX; layout(location=9) in vec4 aY; layout(location=10) in vec4 aZ; layout(location=11) in vec4 aTint; layout(location=12) in uint aWho;\nuniform mat4 uVP;'), DRAW_VS.slice(DRAW_VS.indexOf('void main(){')),
-  `void main(){ vec4 p=vec4(aPos,1.); vP=vec3(dot(aX,p),dot(aY,p),dot(aZ,p)); vec3 a=vec3(aX.x,aY.x,aZ.x),b=vec3(aX.y,aY.y,aZ.y),c=vec3(aX.z,aY.z,aZ.z),q=cross(b,c),n=unDir(aNrm); float s=dot(a,q)<0.?-1.:1.; n=(q*n.x+cross(c,a)*n.y+cross(a,b)*n.z)*s; float l=length(n); vN=l>0.?n/l:vec3(0.,0.,1.);
+  `layout(location=13) in vec4 aFold;
+uniform float uFold;
+vec3 folded(vec3 p){
+ float code=abs(aFold.w);
+ if(uFold<0.||code<100.)return p;
+ bool stem=code>=102.;
+ float phase=code-(stem?102.:100.);
+ float k=smoothstep(0.,.82,uFold-.18*phase);
+ float amount=aFold.w>0.?smoothstep(stem?.30:.02,1.,k):1.-smoothstep(0.,stem?.61:.93,k);
+ return p+aFold.xyz*amount;
+}
+void main(){ vec4 p=vec4(folded(aPos),1.); vP=vec3(dot(aX,p),dot(aY,p),dot(aZ,p)); vec3 a=vec3(aX.x,aY.x,aZ.x),b=vec3(aX.y,aY.y,aZ.y),c=vec3(aX.z,aY.z,aZ.z),q=cross(b,c),n=unDir(aNrm); float s=dot(a,q)<0.?-1.:1.; n=(q*n.x+cross(c,a)*n.y+cross(a,b)*n.z)*s; float l=length(n); vN=l>0.?n/l:vec3(0.,0.,1.);
  vT=vec3(0.); if(aTan!=0u){ vec3 t=unDir(aTan); t=a*t.x+b*t.y+c*t.z; l=length(t); vT=l>0.?t/l:t; } vS=unSign(aTan)*s; vUv=vec4(aUv,aUv1); vCol=aCol*aTint; vM=int(aMat); vO=int(aWho); gl_Position=uVP*vec4(vP,1.); }`);
 const COPIED = ['shade', 'geo', 'shadow', 'line', 'mask']; for (const k of COPIED) PROGRAMS[k + 'I'] = [COPY_VS, PROGRAMS[k][1]];
 // the stylised looks that draw with programs of their own (71)
@@ -4447,7 +4466,9 @@ function rigidRanges(p, matrix) {
 }
 
 // the box round a part of a mesh in its own space
-function boxOf(p) { if (p.box && p.box.rev === p.rev && p.box.of === p.pos) return p.box; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i], k = i % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } return p.box = { lo, hi, rev: p.rev, of: p.pos }; }
+function boxOf(p) { if (p.box && p.box.rev === p.rev && p.box.of === p.pos) return p.box; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i], k = i % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v;
+    if (p.fold) { const to = v + p.fold[(i-k)/3*4+k]; lo[k] = Math.min(lo[k], to); hi[k] = Math.max(hi[k], to); }
+  } return p.box = { lo, hi, rev: p.rev, of: p.pos }; }
 // Fine order of places near each other, so that a run of the list is one patch of ground: ten bits each way, woven together
 const spread3 = v => { v = (v | v << 16) & 0x030000ff; v = (v | v << 8) & 0x0300f00f; v = (v | v << 4) & 0x030c30c3; return (v | v << 2) & 0x09249249; };
 class Batch {
@@ -4461,7 +4482,7 @@ class Batch {
     this.exact[i] = straight; if (this.slot) this.write(i);
   }
   // A turned box is bigger than what is in it. Where that could show, in the size of the whole scene, the corners themselves are asked
-  tight(i) { if (this.rigid || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
+  tight(i) { if (this.rigid || this.prim.fold || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
   // stretch a box round all the copies. Only those that could reach further than what is known are looked at closely
   reach(lo, hi) {
     const { box: B, n } = this; for (let k = 0; k < 6; k++) { const s = k < 3 ? -1 : 1, E = k < 3 ? lo : hi, r = k % 3; let far = 0; for (let i = 1; i < n; i++) if (s * B[i * 6 + k] > s * B[far * 6 + k]) far = i; if (!n) continue; this.tight(far); let best = s * E[r]; if (!(s * B[far * 6 + k] <= best)) best = s * B[far * 6 + k]; for (let i = 0; i < n; i++) if (s * B[i * 6 + k] > best) { this.tight(i); best = Math.max(best, s * B[i * 6 + k]); } E[r] = s * best; }
@@ -4493,7 +4514,7 @@ Object.assign(Flat.prototype, {
       it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null;
       // A turning globe has one copy of each large mesh. Its local vertices
       // can stay on the card while just the object matrix changes.
-      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && it.prim.pos.length >= 12000 && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
+      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && (!!it.prim.fold || it.prim.pos.length >= 12000) && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
       if (bends || q.volume || !(rigid || c || this.together && !it.clear && !q.objectNormals)) continue;
       if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (rigid) l.rigid = true; if (c) l.asked = true; }
     const worth = l => (l.n - 1) * l.p.pos.length / 3, all = [...by.values()], some = all.filter(l => !l.asked && l.n > 1 && (l.n >= 32 || worth(l) >= WORTH)).sort((a, b) => worth(b) - worth(a)).slice(0, MOST_BATCHES);
@@ -4547,18 +4568,25 @@ Object.assign(Engine.prototype, {
   shapeOf(p) {
     const { g, gl, m } = this, was = (m.shapes ||= new Map).get(p); if (was && was.rev === p.rev && was.tan === p.tan && was.pos === p.pos && was.material === p.material) return was; if (was) g.free(was.held); const n = p.pos.length / 3, X = Object.create(Flat.prototype); Object.assign(X, { vertices: n, triangles: p.idx.length / 3 }); X.room(); const it = { v: 0, i: 0, n, count: p.idx.length, prim: p, material: p.material, object: 0 }; X.dress(it);
     for (let i = 0; i < n; i++) { const o = i * STRIDE; for (let k = 0; k < 3; k++) X.f[o + k] = p.pos[i * 3 + k]; X.u[o + 3] = pack(p.nrm[i * 3], p.nrm[i * 3 + 1], p.nrm[i * 3 + 2]); if (p.tan) X.u[o + 6] = pack(p.tan[i * 4], p.tan[i * 4 + 1], p.tan[i * 4 + 2], p.tan[i * 4 + 3]); }
-    gl.bindVertexArray(null); const vbo = g.hold('Buffer', gl.createBuffer(), X.buf.byteLength), ibo = g.hold('Buffer', gl.createBuffer(), p.idx.byteLength); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, X.buf, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.idx, gl.STATIC_DRAW); const s = { rev: p.rev, tan: p.tan, pos: p.pos, material: p.material, vbo, ibo, held: [vbo, ibo], lines: null, lineN: 0, count: p.idx.length }; m.shapes.set(p, s); return s;
+    gl.bindVertexArray(null); const vbo = g.hold('Buffer', gl.createBuffer(), X.buf.byteLength), ibo = g.hold('Buffer', gl.createBuffer(), p.idx.byteLength); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, X.buf, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.idx, gl.STATIC_DRAW); const s = { rev: p.rev, tan: p.tan, pos: p.pos, material: p.material, vbo, ibo, held: [vbo, ibo], lines: null, lineN: 0, count: p.idx.length };
+    if (p.fold) {
+      s.fold = g.hold('Buffer', gl.createBuffer(), p.fold.byteLength); s.held.push(s.fold);
+      gl.bindBuffer(gl.ARRAY_BUFFER, s.fold); gl.bufferData(gl.ARRAY_BUFFER, p.fold, gl.STATIC_DRAW);
+    }
+    m.shapes.set(p, s); return s;
   },
   // the batches, with everything that has changed sent. Whatever draws them asks for them here
   readyCopies() {
     const { g, gl, m, flat } = this; if (!m || !flat.batches.length && !m.cards) return []; m.cards ||= new Map; if (m.cardsOf !== flat.batches) { m.cardsOf = flat.batches; const worn = new Set(flat.batches), shapes = new Set(flat.batches.flatMap(b => b.far ? [b.prim, ...b.far.prims] : [b.prim])); for (const [b, c] of m.cards) if (!worn.has(b)) { g.free(c.held); m.cards.delete(b); } for (const [p, s] of m.shapes || []) if (!shapes.has(p)) { g.free(s.held); m.shapes.delete(p); } }
     return flat.batches.map(b => {
       const shape = this.shapeOf(b.prim); let c = m.cards.get(b); const due = b.settle(); if (c && c.shape !== shape) { g.free(c.held); m.cards.delete(b); c = null; }
-      if (!c) { const list = g.hold('Buffer', gl.createBuffer(), b.data.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, list); gl.bufferData(gl.ARRAY_BUFFER, b.data, gl.DYNAMIC_DRAW); c = { b, shape, list, vao: this.copyLayout(shape.vbo, shape.ibo, list), lineVao: null, first: 0, lineFirst: 0, held: [list], prim: b.prim }; c.held.push(c.vao); m.cards.set(b, c); }
+      if (!c) { const list = g.hold('Buffer', gl.createBuffer(), b.data.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, list); gl.bufferData(gl.ARRAY_BUFFER, b.data, gl.DYNAMIC_DRAW); c = { b, shape, list, vao: this.copyLayout(shape.vbo, shape.ibo, list, shape.fold), lineVao: null, first: 0, lineFirst: 0, held: [list], prim: b.prim }; c.held.push(c.vao); m.cards.set(b, c); }
       else if (due.length) { gl.bindBuffer(gl.ARRAY_BUFFER, c.list); for (let i = 0; i < due.length; i += 2) gl.bufferSubData(gl.ARRAY_BUFFER, due[i] * EACH_COPY * 4, b.u, due[i] * EACH_COPY, (due[i + 1] - due[i]) * EACH_COPY); } if (b.far || c.far) this.farCards(c); return c;
     });
   },
-  copyLayout(vbo, ibo, list) { const { gl } = this, a = this.layout(vbo); gl.bindBuffer(gl.ARRAY_BUFFER, list); for (let i = 8; i < 13; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); } this.copiesFrom(0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bindVertexArray(null); return a; },
+  copyLayout(vbo, ibo, list, fold) { const { gl } = this, a = this.layout(vbo);
+    if (fold) { gl.bindBuffer(gl.ARRAY_BUFFER, fold); gl.enableVertexAttribArray(13); gl.vertexAttribPointer(13, 4, gl.FLOAT, false, 0, 0); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, list); for (let i = 8; i < 13; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); } this.copiesFrom(0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bindVertexArray(null); return a; },
   copiesFrom(n) { const { gl } = this, S = EACH_COPY * 4, o = n * S; for (let k = 0; k < 3; k++) gl.vertexAttribPointer(8 + k, 4, gl.FLOAT, false, S, o + k * 16); gl.vertexAttribPointer(11, 4, gl.UNSIGNED_BYTE, true, S, o + 48); gl.vertexAttribIPointer(12, 1, gl.UNSIGNED_INT, S, o + 52); },
   // runs of copies: [from, count ...]. WebGL has no first copy in a draw, so where a run begins later the list is pointed at from there
   drawRuns(c, runs, lines) {
@@ -4568,7 +4596,7 @@ Object.assign(Engine.prototype, {
   // One opaque, unshared mesh. Preserve the original order and first instance.
   drawRigid(c, vp, tally) {
     const { b, shape } = c;
-    if (!vp || !b.rigid || b.off[0] || shape.count < RUN) return false;
+    if (!vp || !b.rigid || b.prim.fold || b.off[0] || shape.count < RUN) return false;
     const spans = rigidRanges(b.prim, M.mul(vp, this.flat.world[b.items[0].node]));
     const { gl } = this;
     if (tally) tally.of += shape.count / 3;
@@ -4612,7 +4640,7 @@ Object.assign(Engine.prototype, {
   wears(c) { return !!(this.simple && c.far && c.b.lv); },
   // one node's copies, as they stand
   drawOwn(c, it) { if (!this.wears(c)) { this.drawRuns(c, c.b.runsOf(it)); return; } c.b.spansOf(it).forEach((r, j) => this.drawRuns(j ? c.far[j - 1] : c, r)); },
-  copyLines(cards) { const { g, gl } = this; let n = 0; for (const c of cards) for (const w of this.wears(c) ? [c, ...c.far] : [c]) { const s = w.shape, p = w.prim; if (!s.lines) { const e = edgesIn(p.pos, p.idx); s.lineN = e.length; s.lines = g.hold('Buffer', gl.createBuffer(), e.byteLength); s.held.push(s.lines); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, s.lines); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, e, gl.STATIC_DRAW); } if (!w.lineVao) { w.lineVao = this.copyLayout(s.vbo, s.lines, c.list); c.held.push(w.lineVao); } if (w === c) n += s.lineN * c.b.n; } return n; },
+  copyLines(cards) { const { g, gl } = this; let n = 0; for (const c of cards) for (const w of this.wears(c) ? [c, ...c.far] : [c]) { const s = w.shape, p = w.prim; if (!s.lines) { const e = edgesIn(p.pos, p.idx); s.lineN = e.length; s.lines = g.hold('Buffer', gl.createBuffer(), e.byteLength); s.held.push(s.lines); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, s.lines); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, e, gl.STATIC_DRAW); } if (!w.lineVao) { w.lineVao = this.copyLayout(s.vbo, s.lines, c.list, s.fold); c.held.push(w.lineVao); } if (w === c) n += s.lineN * c.b.n; } return n; },
   drawCopyLines(c, see) { if (!this.wears(c)) this.drawRuns(c, c.b.runs(see), true); else c.b.spans(see).forEach((r, j) => this.drawRuns(j ? c.far[j - 1] : c, r, true)); }
 });
 
@@ -4702,7 +4730,7 @@ Object.assign(Engine.prototype, {
   farPanels(list) { this.farFine = this.farSet === false ? 0 : Math.max(0, ...list.filter(p => p.see).map(p => { const c = p.own.canvas; return c.height / (2 * this.view(p.own.camera, c.width, c.height, null).hh); })); },
   // the simpler shapes of a batch on the card: the same list of places, with other corners
   farCards(c) {
-    const { g, m } = this, F = c.b.far; if (c.farOf === F) return; if (c.far) { const gone = c.far.flatMap(q => [q.vao, q.lineVao]).filter(Boolean); g.free(gone); c.held = c.held.filter(h => !gone.includes(h)); m.cardsOf = null; } c.farOf = F; c.far = F && F.prims.map(p => { p.material = c.b.prim.material; const shape = this.shapeOf(p), q = { b: c.b, shape, list: c.list, vao: this.copyLayout(shape.vbo, shape.ibo, c.list), lineVao: null, first: 0, lineFirst: 0, prim: p }; c.held.push(q.vao); return q; }); c.b.sorted = '';
+    const { g, m } = this, F = c.b.far; if (c.farOf === F) return; if (c.far) { const gone = c.far.flatMap(q => [q.vao, q.lineVao]).filter(Boolean); g.free(gone); c.held = c.held.filter(h => !gone.includes(h)); m.cardsOf = null; } c.farOf = F; c.far = F && F.prims.map(p => { p.material = c.b.prim.material; const shape = this.shapeOf(p), q = { b: c.b, shape, list: c.list, vao: this.copyLayout(shape.vbo, shape.ibo, c.list, shape.fold), lineVao: null, first: 0, lineFirst: 0, prim: p }; c.held.push(q.vao); return q; }); c.b.sorted = '';
   },
   // The furthest copies may be drawn from inside the surface that made the shadow, so theirs is looked up a little further out
   farBias(q, c, j) { const e = j && (c.b.far.errors[j - 1] ?? V.len(V.sub(boxOf(c.b.prim).hi, boxOf(c.b.prim).lo)) * .02); if (!q || !q.u.uSlot) return; const s = this.SL.slice(); if (e) for (let i = 2; i < 16; i += 4) s[i] += e * (c.b.big || c.b.biggest()) / 1.5; this.g.set(q, { uSlot: s }); },

@@ -70,7 +70,17 @@ async function loadGltf(data, opt) {
     if (fold && (A.NORMAL == null || G('accessors')[A._FUSE_FOLD].type !== 'VEC4' || fold.length !== n * 4 ||
         !fold.every((x,i) => Number.isFinite(x) && (i % 4 !== 3 || (Math.abs(x) >= 100 && Math.abs(x) <= 101) || (Math.abs(x) >= 102 && Math.abs(x) <= 103)))))
       throw bad('A folding mesh needs normals and one valid fold vector per vertex.');
-    return { pos, fold, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
+    const grass = get('_FUSE_GRASS');
+    if (grass) {
+      if (fold || A.NORMAL == null || G('accessors')[A._FUSE_GRASS].type !== 'VEC4' || grass.length !== n*4 || !grass.every(Number.isFinite))
+        throw bad('Grass needs normals and its own four values per vertex.');
+      for (let i=0;i<grass.length;i+=4) {
+        const t=grass[i+3];
+        if (t===0 && !grass[i] && !grass[i+1] && !grass[i+2]) continue;
+        if (t<128 || t>129 || grass[i+2]<=0) throw bad('Invalid grass height or bend.');
+      }
+    }
+    return { pos, fold, grass, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
   }).filter(Boolean) }));
   if (skipped) out.warnings.push(`${skipped} set${skipped > 1 ? 's' : ''} of loose points or lines left out`);
   // the tree

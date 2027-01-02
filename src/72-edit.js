@@ -112,6 +112,7 @@ const EDIT = {
     this.edit(() => {
       const { m, g, gl } = this;
       if (!m || !this.onCard) return;
+      m.reliefRev = (m.reliefRev || 0) + 1;
       if (info == null) { m.contactInfo = null; m.groundGrain = 0; m.meadow = 0; return; }
       this.plainDots();
       if (!m.contactTex) m.contactTex = g.tex2(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels, gl.LINEAR);

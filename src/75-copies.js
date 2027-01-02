@@ -2,12 +2,40 @@
 // A batch is one part of a mesh and all its copies: the ones a node was given with setCopies(), and with setBatching(true) also separate nodes that show the same mesh.
 // Things in a batch have no corners in the big list (n and count are 0), so all that is drawn from there goes on as before. Only Rendered needs every copy laid out: see laid().
 const CELL = 64, EACH_COPY = 14, MOST_BATCHES = 200, WORTH = 1200; // copies in one cell, words for one copy, and when separate nodes are worth a draw of their own: corners saved
+const GRASS_VERTEX=`
+vec3 bendBlade(vec3 root,float t,float h,float seconds,vec2 push,float press){
+ float phase=dot(root.xz,vec2(.59,.34));
+ float seed=fract(52.982*fract(dot(root.xz,vec2(.06711,.00584))));
+ float gust=sin(phase-seconds*1.83)+.42*sin(phase*2.31-root.z*.73-seconds*3.94);
+ float flutter=sin(seconds*5.3+6.283*seed);
+ vec2 breeze=vec2(.84,.45)*(.12+.12*gust)+vec2(-.04,.074)*flutter;
+ vec2 lean=breeze+push*.74;
+ return vec3(lean.x,-.5*press-.1*dot(breeze,breeze),lean.y)*h*t*t;
+}`;
 const COPY_VS = put1(put1(DRAW_VS, 'uniform mat4 uVP;', 'layout(location=8) in vec4 aX; layout(location=9) in vec4 aY; layout(location=10) in vec4 aZ; layout(location=11) in vec4 aTint; layout(location=12) in uint aWho;\nuniform mat4 uVP;'), DRAW_VS.slice(DRAW_VS.indexOf('void main(){')),
   `layout(location=13) in vec4 aFold;
-uniform float uFold;
+uniform float uFold,uGrassTime;
+uniform highp sampler2D uContact;
+uniform highp vec4 uContactInfo;
+${GRASS_VERTEX}
+vec3 grassOffset(float scale){
+ float t=aFold.w-128.;
+ if(uGrassTime<0.||t<=0.||t>1.)return vec3(0.);
+ vec4 localRoot=vec4(aFold.x,aPos.y-t*aFold.z,aFold.y,1.);
+ vec3 root=vec3(dot(aX,localRoot),dot(aY,localRoot),dot(aZ,localRoot));
+ float press=0.;vec2 push=vec2(0.);
+ vec2 uv=.5+(root.xz-uContactInfo.xy)*uContactInfo.w;
+ if(uContactInfo.w>0.&&all(lessThan(abs(uv-.5),vec2(.488)))){
+  vec2 d=vec2(.011,0.);
+  press=textureLod(uContact,uv,0.).r;
+  push=vec2(textureLod(uContact,uv-d,0.).r-textureLod(uContact,uv+d,0.).r,
+            textureLod(uContact,uv-d.yx,0.).r-textureLod(uContact,uv+d.yx,0.).r);
+ }
+ return bendBlade(root,t,aFold.z*scale,uGrassTime,push,press);
+}
 vec3 folded(vec3 p){
  float code=abs(aFold.w);
- if(uFold<0.||code<100.)return p;
+ if(uFold<0.||code<100.||code>=128.)return p;
  bool stem=code>=102.;
  float phase=code-(stem?102.:100.);
  float k=smoothstep(0.,.82,uFold-.18*phase);
@@ -15,6 +43,7 @@ vec3 folded(vec3 p){
  return p+aFold.xyz*amount;
 }
 void main(){ vec4 p=vec4(folded(aPos),1.); vP=vec3(dot(aX,p),dot(aY,p),dot(aZ,p)); vec3 a=vec3(aX.x,aY.x,aZ.x),b=vec3(aX.y,aY.y,aZ.y),c=vec3(aX.z,aY.z,aZ.z),q=cross(b,c),n=unDir(aNrm); float s=dot(a,q)<0.?-1.:1.; n=(q*n.x+cross(c,a)*n.y+cross(a,b)*n.z)*s; float l=length(n); vN=l>0.?n/l:vec3(0.,0.,1.);
+ vP+=grassOffset(length(b));
  vT=vec3(0.); if(aTan!=0u){ vec3 t=unDir(aTan); t=a*t.x+b*t.y+c*t.z; l=length(t); vT=l>0.?t/l:t; } vS=unSign(aTan)*s; vUv=vec4(aUv,aUv1); vCol=aCol*aTint; vM=int(aMat); vO=int(aWho); gl_Position=uVP*vec4(vP,1.); }`);
 const COPIED = ['shade', 'geo', 'shadow', 'line', 'mask']; for (const k of COPIED) PROGRAMS[k + 'I'] = [COPY_VS, PROGRAMS[k][1]];
 // the stylised looks that draw with programs of their own (71)
@@ -57,6 +86,7 @@ function rigidRanges(p, matrix) {
 
 // the box round a part of a mesh in its own space
 function boxOf(p) { if (p.box && p.box.rev === p.rev && p.box.of === p.pos) return p.box; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i], k = i % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v;
+    if (p.grass && !k) p.maxGrass = Math.max(p.maxGrass || 0, p.grass[i/3*4+2]);
     if (p.fold) { const to = v + p.fold[(i-k)/3*4+k]; lo[k] = Math.min(lo[k], to); hi[k] = Math.max(hi[k], to); }
   } return p.box = { lo, hi, rev: p.rev, of: p.pos }; }
 // Fine order of places near each other, so that a run of the list is one patch of ground: ten bits each way, woven together
@@ -69,10 +99,15 @@ class Batch {
   // one copy, where it is now. m: 16 numbers
   put(i, m, box) {
     const { W, box: B } = this, o = i * 12, b = i * 6; let straight = 1; for (let r = 0; r < 3; r++) { let lo = m[12 + r], hi = lo, some = 0; for (let c = 0; c < 4; c++) { const v = W[o + r * 4 + c] = m[c * 4 + r]; if (c > 2 || !v) continue; some++; const p = v * box.lo[c], q = v * box.hi[c]; if (p < q) { lo += p; hi += q; } else { lo += q; hi += p; } } if (some > 1) straight = 0; B[b + r] = lo; B[b + 3 + r] = hi; }
+    if (this.prim.maxGrass) {
+      // Wind and contact are world-space displacements scaled by the local up axis.
+      const reach = 1.2 * this.prim.maxGrass * Math.hypot(m[4], m[5], m[6]);
+      for (let r=0;r<3;r++) { B[b+r] -= reach; B[b+3+r] += reach; }
+    }
     this.exact[i] = straight; if (this.slot) this.write(i);
   }
   // A turned box is bigger than what is in it. Where that could show, in the size of the whole scene, the corners themselves are asked
-  tight(i) { if (this.rigid || this.prim.fold || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
+  tight(i) { if (this.rigid || this.prim.fold || this.prim.grass || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
   // stretch a box round all the copies. Only those that could reach further than what is known are looked at closely
   reach(lo, hi) {
     const { box: B, n } = this; for (let k = 0; k < 6; k++) { const s = k < 3 ? -1 : 1, E = k < 3 ? lo : hi, r = k % 3; let far = 0; for (let i = 1; i < n; i++) if (s * B[i * 6 + k] > s * B[far * 6 + k]) far = i; if (!n) continue; this.tight(far); let best = s * E[r]; if (!(s * B[far * 6 + k] <= best)) best = s * B[far * 6 + k]; for (let i = 0; i < n; i++) if (s * B[i * 6 + k] > best) { this.tight(i); best = Math.max(best, s * B[i * 6 + k]); } E[r] = s * best; }
@@ -104,7 +139,7 @@ Object.assign(Flat.prototype, {
       it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null;
       // A turning globe has one copy of each large mesh. Its local vertices
       // can stay on the card while just the object matrix changes.
-      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && (!!it.prim.fold || it.prim.pos.length >= 12000) && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
+      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && (!!it.prim.fold || !!it.prim.grass || it.prim.pos.length >= 12000) && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
       if (bends || q.volume || !(rigid || c || this.together && !it.clear && !q.objectNormals)) continue;
       if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (rigid) l.rigid = true; if (c) l.asked = true; }
     const worth = l => (l.n - 1) * l.p.pos.length / 3, all = [...by.values()], some = all.filter(l => !l.asked && l.n > 1 && (l.n >= 32 || worth(l) >= WORTH)).sort((a, b) => worth(b) - worth(a)).slice(0, MOST_BATCHES);
@@ -159,9 +194,10 @@ Object.assign(Engine.prototype, {
     const { g, gl, m } = this, was = (m.shapes ||= new Map).get(p); if (was && was.rev === p.rev && was.tan === p.tan && was.pos === p.pos && was.material === p.material) return was; if (was) g.free(was.held); const n = p.pos.length / 3, X = Object.create(Flat.prototype); Object.assign(X, { vertices: n, triangles: p.idx.length / 3 }); X.room(); const it = { v: 0, i: 0, n, count: p.idx.length, prim: p, material: p.material, object: 0 }; X.dress(it);
     for (let i = 0; i < n; i++) { const o = i * STRIDE; for (let k = 0; k < 3; k++) X.f[o + k] = p.pos[i * 3 + k]; X.u[o + 3] = pack(p.nrm[i * 3], p.nrm[i * 3 + 1], p.nrm[i * 3 + 2]); if (p.tan) X.u[o + 6] = pack(p.tan[i * 4], p.tan[i * 4 + 1], p.tan[i * 4 + 2], p.tan[i * 4 + 3]); }
     gl.bindVertexArray(null); const vbo = g.hold('Buffer', gl.createBuffer(), X.buf.byteLength), ibo = g.hold('Buffer', gl.createBuffer(), p.idx.byteLength); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, X.buf, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.idx, gl.STATIC_DRAW); const s = { rev: p.rev, tan: p.tan, pos: p.pos, material: p.material, vbo, ibo, held: [vbo, ibo], lines: null, lineN: 0, count: p.idx.length };
-    if (p.fold) {
-      s.fold = g.hold('Buffer', gl.createBuffer(), p.fold.byteLength); s.held.push(s.fold);
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.fold); gl.bufferData(gl.ARRAY_BUFFER, p.fold, gl.STATIC_DRAW);
+    const motion = p.fold || p.grass;
+    if (motion) {
+      s.fold = g.hold('Buffer', gl.createBuffer(), motion.byteLength); s.held.push(s.fold);
+      gl.bindBuffer(gl.ARRAY_BUFFER, s.fold); gl.bufferData(gl.ARRAY_BUFFER, motion, gl.STATIC_DRAW);
     }
     m.shapes.set(p, s); return s;
   },
@@ -186,7 +222,7 @@ Object.assign(Engine.prototype, {
   // One opaque, unshared mesh. Preserve the original order and first instance.
   drawRigid(c, vp, tally) {
     const { b, shape } = c;
-    if (!vp || !b.rigid || b.prim.fold || b.off[0] || shape.count < RUN) return false;
+    if (!vp || !b.rigid || b.prim.fold || b.prim.grass || b.off[0] || shape.count < RUN) return false;
     const spans = rigidRanges(b.prim, M.mul(vp, this.flat.world[b.items[0].node]));
     const { gl } = this;
     if (tally) tally.of += shape.count / 3;

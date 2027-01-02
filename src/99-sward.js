@@ -29,15 +29,6 @@ FuseEngine.grass = (() => {
  }
  // root is in world metres. The caller supplies its own contact gradient,
  // pressure and time so shadow passes use exactly the same deformation.
- const vertex=`
-vec3 bendBlade(vec3 root,float t,float h,float seconds,vec2 push,float press){
- float phase=dot(root.xz,vec2(.59,.34));
- float seed=fract(52.982*fract(dot(root.xz,vec2(.06711,.00584))));
- float gust=sin(phase-seconds*1.83)+.42*sin(phase*2.31-root.z*.73-seconds*3.94);
- float flutter=sin(seconds*5.3+6.283*seed);
- vec2 breeze=vec2(.84,.45)*(.12+.12*gust)+vec2(-.04,.074)*flutter;
- vec2 lean=breeze+push*.74;
- return vec3(lean.x,-.5*press-.1*dot(breeze,breeze),lean.y)*h*t*t;
-}`
+ const vertex = GRASS_VERTEX;
  return {ribbons,vertex}
 })();

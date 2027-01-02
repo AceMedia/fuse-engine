@@ -1257,3 +1257,44 @@ export async function fold({ page, ok }) {
     ok('fold clears and leaves unrelated meshes alone',r.reset===0 && r.other===0 && !r.error,r);
   }
 }
+
+export async function grass({ page, ok }) {
+  for (const mode of ['preview', 'stylised']) {
+    const r = await page.evaluate(async mode => {
+      const e = await FuseEngine.create();
+      try {
+        // Two independent texture channels and a separate displacement per vertex.
+        const model = (code, normal = true) => {
+          const data = new Float32Array([-.8,-.6,0, .2,-.6,0, -.3,.6,0, 0,0,1, 0,0,1, 0,0,1,
+            0,0,1,0,.5,1, 1,1,0,1,.5,0, -.3,0,1.2,128, -.3,0,1.2,128, -.3,0,1.2,code]);
+          const attributes = { POSITION:0, TEXCOORD_0:2, TEXCOORD_1:3 };
+          if (normal) attributes.NORMAL = 1;
+          if (code) attributes._FUSE_GRASS = 4;
+          return new TextEncoder().encode(JSON.stringify({ asset:{version:'2.0'}, scenes:[{nodes:[0]}], nodes:[{mesh:0}],
+            meshes:[{primitives:[{attributes}]}], buffers:[{byteLength:data.byteLength,uri:'data:application/octet-stream;base64,'+btoa(String.fromCharCode(...new Uint8Array(data.buffer)))}],
+            bufferViews:[{buffer:0,byteLength:data.byteLength}], accessors:['VEC3','VEC3','VEC2','VEC2','VEC4'].map((type,i)=>({bufferView:0,byteOffset:[0,36,72,96,120][i],componentType:5126,count:3,type})) }));
+        };
+        const load = (code, normal) => e.load(model(code,normal),{format:'gltf',rigidNodes:[0]});
+        const draw = async grassTime => (await e.render({width:96,height:96,mode,samples:1,output:'float',lights:[{type:'sun',direction:[0,0,-1],strength:2,angle:0}],
+          world:{type:'colour',colour:[.8,.6,.2],background:[.02,.02,.02],grassTime},camera:{position:[0,0,3],target:[0,0,0],fovY:.9}})).data;
+        const diff = (a,b) => a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0);
+        let refused=0;
+        for (const args of [[127],[130],[129,false]]) try { await load(...args); } catch(err) { if (/grass/i.test(err.message)) refused++; }
+        await load(129);
+        const p=e.flat.batches[0].prim, uv=[...p.uv,...p.uv1];
+        const plain=await draw(), start=await draw(0), next=await draw(1), reset=await draw();
+        e.updateSurfaceRelief([0,0,0,.2],new Uint8Array(256*256*4).fill(255));
+        const before=e.shadowDraws, pressed=await draw(1), refreshed=e.shadowDraws>before;
+        e.updateSurfaceRelief(null);
+        const clear=await draw(1);
+        await load(0);
+        const off=await draw(), on=await draw(1);
+        return {mode,refused,uv,refreshed,wind:diff(start,next),contact:diff(pressed,next),clear:diff(clear,next),
+          reset:diff(plain,reset),other:diff(off,on),error:e.gl.getError()};
+      } finally { e.dispose(); }
+    },mode);
+    ok('grass validates records and preserves both UV sets',r.refused===3 && r.uv.join()==='0,0,1,0,0.5,1,1,1,0,1,0.5,0',r);
+    ok('grass responds to wind and contact',r.wind>1 && r.contact>1 && r.refreshed,r);
+    ok('grass resets and leaves other meshes alone',!r.clear && !r.reset && !r.other && !r.error,r);
+  }
+}

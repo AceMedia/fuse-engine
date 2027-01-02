@@ -75,6 +75,7 @@ class GL {
   best(kind, on) { const want = made(kind, on).slice(kind.length + 1).split(','); let b = null, n = 99; for (const k in this.progs) { if (!k.startsWith(kind + ':')) continue; const has = k.slice(kind.length + 1).split(','); if (has.length < n && want.every(p => !p || has.includes(p)) && !has.some(p => RARE.includes(p) && !want.includes(p)) && this.ready(k)) { b = k; n = has.length; } } return b; }
   use(name) {
     const gl = this.gl, q = this.start(name); if (!q.u) { if (!q.p) this.launch(q); this.settle(q); } else gl.useProgram(q.p);
+    if (q.u.uGrassTime) this.set(q, { uGrassTime: this.grassTime ?? -1, uContact: this.grassMap?.contactTex || this.none, uContactInfo: this.grassMap?.contactInfo || [0,0,0,0] });
     if (q.u.uFold) gl.uniform1f(q.u.uFold.l, this.fold ?? -1);
     return q;
   }

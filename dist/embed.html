@@ -111,7 +111,17 @@ async function loadGltf(data, opt) {
     if (fold && (A.NORMAL == null || G('accessors')[A._FUSE_FOLD].type !== 'VEC4' || fold.length !== n * 4 ||
         !fold.every((x,i) => Number.isFinite(x) && (i % 4 !== 3 || (Math.abs(x) >= 100 && Math.abs(x) <= 101) || (Math.abs(x) >= 102 && Math.abs(x) <= 103)))))
       throw bad('A folding mesh needs normals and one valid fold vector per vertex.');
-    return { pos, fold, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
+    const grass = get('_FUSE_GRASS');
+    if (grass) {
+      if (fold || A.NORMAL == null || G('accessors')[A._FUSE_GRASS].type !== 'VEC4' || grass.length !== n*4 || !grass.every(Number.isFinite))
+        throw bad('Grass needs normals and its own four values per vertex.');
+      for (let i=0;i<grass.length;i+=4) {
+        const t=grass[i+3];
+        if (t===0 && !grass[i] && !grass[i+1] && !grass[i+2]) continue;
+        if (t<128 || t>129 || grass[i+2]<=0) throw bad('Invalid grass height or bend.');
+      }
+    }
+    return { pos, fold, grass, nrm: get('NORMAL'), tan: get('TANGENT'), uv: get('TEXCOORD_0'), uv1: get('TEXCOORD_1'), col, joints: get('JOINTS_0'), weights: get('WEIGHTS_0'), idx, material: p.material ?? -1, targets: (p.targets || []).map(t => ({ pos: t.POSITION != null ? acc(t.POSITION) : null, nrm: t.NORMAL != null ? acc(t.NORMAL) : null })) };
   }).filter(Boolean) }));
   if (skipped) out.warnings.push(`${skipped} set${skipped > 1 ? 's' : ''} of loose points or lines left out`);
   // the tree
@@ -1619,6 +1629,7 @@ class GL {
   best(kind, on) { const want = made(kind, on).slice(kind.length + 1).split(','); let b = null, n = 99; for (const k in this.progs) { if (!k.startsWith(kind + ':')) continue; const has = k.slice(kind.length + 1).split(','); if (has.length < n && want.every(p => !p || has.includes(p)) && !has.some(p => RARE.includes(p) && !want.includes(p)) && this.ready(k)) { b = k; n = has.length; } } return b; }
   use(name) {
     const gl = this.gl, q = this.start(name); if (!q.u) { if (!q.p) this.launch(q); this.settle(q); } else gl.useProgram(q.p);
+    if (q.u.uGrassTime) this.set(q, { uGrassTime: this.grassTime ?? -1, uContact: this.grassMap?.contactTex || this.none, uContactInfo: this.grassMap?.contactInfo || [0,0,0,0] });
     if (q.u.uFold) gl.uniform1f(q.u.uFold.l, this.fold ?? -1);
     return q;
   }
@@ -1771,6 +1782,7 @@ function checkWorld(w) { // said when a world is chosen, not when it is drawn
     if (!Array.isArray(w.beams) || w.beams.length > 8 || !Array.from(w.beams).every(valid))
       throw new FuseError('unsupported', 'Use up to eight beams with distinct endpoints, a positive width and linear RGB colour.');
   }
+  if (w.grassTime != null && (!Number.isFinite(w.grassTime) || w.grassTime < 0)) throw new FuseError('unsupported', 'Use non-negative seconds for grass.');
   if (w.fold != null && (!Number.isFinite(w.fold) || w.fold < 0 || w.fold > 1)) throw new FuseError('unsupported', 'Use a fold amount from 0 to 1.');
   if (w.prism != null) {
     const { strength, seconds = 0, distance = 0, still = false } = w.prism;
@@ -1971,7 +1983,7 @@ class Engine {
     const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); if (opt.empty) model.empty = true; say('Preparing the model'); await soon(true); const flat = new Flat(model, !!this.together, opt.rigidNodes);
     return this.lock(async () => { stale(); this.check(); if (flat.pictures.some(Boolean)) await this.g.until(['resize'], () => { stale(); this.check(); }); this.drop(); this.flat = flat; flat.card = !this.noBend; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
-  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.contactTex, m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
+  drop() { const m = this.m; if (this.g) this.g.grassMap = null; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.contactTex, m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
   upload() {
     const { g, gl, flat } = this, m = this.m = {}; m.vbo = g.hold('Buffer', gl.createBuffer(), flat.buf.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferData(gl.ARRAY_BUFFER, flat.buf, flat.model.animations.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     m.vao = this.layout(m.vbo); m.ibo = g.hold('Buffer', gl.createBuffer(), flat.idx.byteLength); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, flat.idx, gl.STATIC_DRAW); gl.bindVertexArray(null); flat.indexChanged = false;
@@ -2084,7 +2096,7 @@ class Engine {
 
   // ---- lights and world
   light(s) { // s: { lights, world }
-    const { g, gl, flat } = this, w = s.world, b = flat.bounds; g.fold = w.fold ?? -1; if (this.worldKey !== worldId(w)) {
+    const { g, gl, flat } = this, w = s.world, b = flat.bounds; g.grassTime = w.grassTime ?? -1; g.grassMap = this.m; g.fold = w.fold ?? -1; if (this.worldKey !== worldId(w)) {
       this.worldKey = worldId(w);
       const prepared = this.nextSky?.key === this.worldKey ? this.nextSky : null;
       if (prepared) this.nextSky = null;
@@ -2105,7 +2117,7 @@ class Engine {
   shadowMaps(s, live) {
     const c = s.camera, radius = s.world.shadowRadius;
     const centre = c.matrix ? [c.matrix[12], c.matrix[13], c.matrix[14]] : c.position || [0, 0, 5];
-    const { g, gl, m, flat } = this, area = s.options.shadows || (radius > 0 ? { centre, radius } : null), key = this.geometry + this.lightKey + (area ? [area.centre, area.radius, area.reach].join() : '') + (this.simple && flat.batches.some(b => b.far) ? 'far' : ''); if (key === this.shadowKey) return;
+    const { g, gl, m, flat } = this, area = s.options.shadows || (radius > 0 ? { centre, radius } : null), key = this.geometry + this.lightKey + (g.grassTime >= 0 ? "grass" + g.grassTime + "/" + (m.reliefRev || 0) : "") + (area ? [area.centre, area.radius, area.reach].join() : '') + (this.simple && flat.batches.some(b => b.far) ? 'far' : ''); if (key === this.shadowKey) return;
     // a model playing far off: its shadows are a few dots, so they may wait
     const every = s.options.farShadows, setting = [s.lights, this.worldKey, s.world.rotation, this.lamps.length], now = performance.now(); if (live && every > 0 && this.anim.playing && this.shadowM === m && now - this.shadowAt < every && setting.every((v, i) => v === this.shadowFor[i])) { const c = s.camera, at = c.matrix ? [c.matrix[12], c.matrix[13], c.matrix[14]] : c.position || [0, 0, 5]; if (!c.projectionMatrix && c.projection !== 'orthographic' && !c.lens && flat.bounds.radius < V.len(V.sub(at, flat.bounds.centre)) * Math.tan((c.fovY || .69) / 2) / 4) return; } this.shadowKey = key; this.shadowM = m; this.shadowAt = now; this.shadowFor = setting; this.shadowDraws = (this.shadowDraws || 0) + 1;
      const { centre: C, radius: R } = flat.bounds, list = [], S = Math.min(2048, g.max); this.lamps.map((l, i) => ({ l, i, k: strengthAt(l, C, R) })).filter(x => x.l.shadow && x.k > 0).sort((a, b) => b.k - a.k).slice(0, 4).forEach(({ l, i }) => {
@@ -2658,6 +2670,7 @@ const EDIT = {
     this.edit(() => {
       const { m, g, gl } = this;
       if (!m || !this.onCard) return;
+      m.reliefRev = (m.reliefRev || 0) + 1;
       if (info == null) { m.contactInfo = null; m.groundGrain = 0; m.meadow = 0; return; }
       this.plainDots();
       if (!m.contactTex) m.contactTex = g.tex2(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels, gl.LINEAR);
@@ -4416,12 +4429,40 @@ return { STEP, createWorld, gravityAt, addBody, setKind, addNode, removeBody, bo
 // A batch is one part of a mesh and all its copies: the ones a node was given with setCopies(), and with setBatching(true) also separate nodes that show the same mesh.
 // Things in a batch have no corners in the big list (n and count are 0), so all that is drawn from there goes on as before. Only Rendered needs every copy laid out: see laid().
 const CELL = 64, EACH_COPY = 14, MOST_BATCHES = 200, WORTH = 1200; // copies in one cell, words for one copy, and when separate nodes are worth a draw of their own: corners saved
+const GRASS_VERTEX=`
+vec3 bendBlade(vec3 root,float t,float h,float seconds,vec2 push,float press){
+ float phase=dot(root.xz,vec2(.59,.34));
+ float seed=fract(52.982*fract(dot(root.xz,vec2(.06711,.00584))));
+ float gust=sin(phase-seconds*1.83)+.42*sin(phase*2.31-root.z*.73-seconds*3.94);
+ float flutter=sin(seconds*5.3+6.283*seed);
+ vec2 breeze=vec2(.84,.45)*(.12+.12*gust)+vec2(-.04,.074)*flutter;
+ vec2 lean=breeze+push*.74;
+ return vec3(lean.x,-.5*press-.1*dot(breeze,breeze),lean.y)*h*t*t;
+}`;
 const COPY_VS = put1(put1(DRAW_VS, 'uniform mat4 uVP;', 'layout(location=8) in vec4 aX; layout(location=9) in vec4 aY; layout(location=10) in vec4 aZ; layout(location=11) in vec4 aTint; layout(location=12) in uint aWho;\nuniform mat4 uVP;'), DRAW_VS.slice(DRAW_VS.indexOf('void main(){')),
   `layout(location=13) in vec4 aFold;
-uniform float uFold;
+uniform float uFold,uGrassTime;
+uniform highp sampler2D uContact;
+uniform highp vec4 uContactInfo;
+${GRASS_VERTEX}
+vec3 grassOffset(float scale){
+ float t=aFold.w-128.;
+ if(uGrassTime<0.||t<=0.||t>1.)return vec3(0.);
+ vec4 localRoot=vec4(aFold.x,aPos.y-t*aFold.z,aFold.y,1.);
+ vec3 root=vec3(dot(aX,localRoot),dot(aY,localRoot),dot(aZ,localRoot));
+ float press=0.;vec2 push=vec2(0.);
+ vec2 uv=.5+(root.xz-uContactInfo.xy)*uContactInfo.w;
+ if(uContactInfo.w>0.&&all(lessThan(abs(uv-.5),vec2(.488)))){
+  vec2 d=vec2(.011,0.);
+  press=textureLod(uContact,uv,0.).r;
+  push=vec2(textureLod(uContact,uv-d,0.).r-textureLod(uContact,uv+d,0.).r,
+            textureLod(uContact,uv-d.yx,0.).r-textureLod(uContact,uv+d.yx,0.).r);
+ }
+ return bendBlade(root,t,aFold.z*scale,uGrassTime,push,press);
+}
 vec3 folded(vec3 p){
  float code=abs(aFold.w);
- if(uFold<0.||code<100.)return p;
+ if(uFold<0.||code<100.||code>=128.)return p;
  bool stem=code>=102.;
  float phase=code-(stem?102.:100.);
  float k=smoothstep(0.,.82,uFold-.18*phase);
@@ -4429,6 +4470,7 @@ vec3 folded(vec3 p){
  return p+aFold.xyz*amount;
 }
 void main(){ vec4 p=vec4(folded(aPos),1.); vP=vec3(dot(aX,p),dot(aY,p),dot(aZ,p)); vec3 a=vec3(aX.x,aY.x,aZ.x),b=vec3(aX.y,aY.y,aZ.y),c=vec3(aX.z,aY.z,aZ.z),q=cross(b,c),n=unDir(aNrm); float s=dot(a,q)<0.?-1.:1.; n=(q*n.x+cross(c,a)*n.y+cross(a,b)*n.z)*s; float l=length(n); vN=l>0.?n/l:vec3(0.,0.,1.);
+ vP+=grassOffset(length(b));
  vT=vec3(0.); if(aTan!=0u){ vec3 t=unDir(aTan); t=a*t.x+b*t.y+c*t.z; l=length(t); vT=l>0.?t/l:t; } vS=unSign(aTan)*s; vUv=vec4(aUv,aUv1); vCol=aCol*aTint; vM=int(aMat); vO=int(aWho); gl_Position=uVP*vec4(vP,1.); }`);
 const COPIED = ['shade', 'geo', 'shadow', 'line', 'mask']; for (const k of COPIED) PROGRAMS[k + 'I'] = [COPY_VS, PROGRAMS[k][1]];
 // the stylised looks that draw with programs of their own (71)
@@ -4471,6 +4513,7 @@ function rigidRanges(p, matrix) {
 
 // the box round a part of a mesh in its own space
 function boxOf(p) { if (p.box && p.box.rev === p.rev && p.box.of === p.pos) return p.box; const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30]; for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i], k = i % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v;
+    if (p.grass && !k) p.maxGrass = Math.max(p.maxGrass || 0, p.grass[i/3*4+2]);
     if (p.fold) { const to = v + p.fold[(i-k)/3*4+k]; lo[k] = Math.min(lo[k], to); hi[k] = Math.max(hi[k], to); }
   } return p.box = { lo, hi, rev: p.rev, of: p.pos }; }
 // Fine order of places near each other, so that a run of the list is one patch of ground: ten bits each way, woven together
@@ -4483,10 +4526,15 @@ class Batch {
   // one copy, where it is now. m: 16 numbers
   put(i, m, box) {
     const { W, box: B } = this, o = i * 12, b = i * 6; let straight = 1; for (let r = 0; r < 3; r++) { let lo = m[12 + r], hi = lo, some = 0; for (let c = 0; c < 4; c++) { const v = W[o + r * 4 + c] = m[c * 4 + r]; if (c > 2 || !v) continue; some++; const p = v * box.lo[c], q = v * box.hi[c]; if (p < q) { lo += p; hi += q; } else { lo += q; hi += p; } } if (some > 1) straight = 0; B[b + r] = lo; B[b + 3 + r] = hi; }
+    if (this.prim.maxGrass) {
+      // Wind and contact are world-space displacements scaled by the local up axis.
+      const reach = 1.2 * this.prim.maxGrass * Math.hypot(m[4], m[5], m[6]);
+      for (let r=0;r<3;r++) { B[b+r] -= reach; B[b+3+r] += reach; }
+    }
     this.exact[i] = straight; if (this.slot) this.write(i);
   }
   // A turned box is bigger than what is in it. Where that could show, in the size of the whole scene, the corners themselves are asked
-  tight(i) { if (this.rigid || this.prim.fold || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
+  tight(i) { if (this.rigid || this.prim.fold || this.prim.grass || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
   // stretch a box round all the copies. Only those that could reach further than what is known are looked at closely
   reach(lo, hi) {
     const { box: B, n } = this; for (let k = 0; k < 6; k++) { const s = k < 3 ? -1 : 1, E = k < 3 ? lo : hi, r = k % 3; let far = 0; for (let i = 1; i < n; i++) if (s * B[i * 6 + k] > s * B[far * 6 + k]) far = i; if (!n) continue; this.tight(far); let best = s * E[r]; if (!(s * B[far * 6 + k] <= best)) best = s * B[far * 6 + k]; for (let i = 0; i < n; i++) if (s * B[i * 6 + k] > best) { this.tight(i); best = Math.max(best, s * B[i * 6 + k]); } E[r] = s * best; }
@@ -4518,7 +4566,7 @@ Object.assign(Flat.prototype, {
       it.batch = null; const c = N[it.node].copies, bends = N[it.node].skin >= 0 || it.prim.targets.length, q = this.materials[it.material]; it.times = 1; it.tints = null;
       // A turning globe has one copy of each large mesh. Its local vertices
       // can stay on the card while just the object matrix changes.
-      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && (!!it.prim.fold || it.prim.pos.length >= 12000) && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
+      const rigid = this.rigidWorld?.has(it.node) && uses.get(it.prim) === 1 && !c && (!!it.prim.fold || !!it.prim.grass || it.prim.pos.length >= 12000) && !it.clear && !q.objectNormals && !it.prim.joints && !it.prim.tan;
       if (bends || q.volume || !(rigid || c || this.together && !it.clear && !q.objectNormals)) continue;
       if (c) { it.times = c.n; it.tints = c.tints; } let l = by.get(it.prim); if (!l) by.set(it.prim, l = { p: it.prim, items: [], n: 0, asked: false }); l.items.push(it); l.n += it.times; if (rigid) l.rigid = true; if (c) l.asked = true; }
     const worth = l => (l.n - 1) * l.p.pos.length / 3, all = [...by.values()], some = all.filter(l => !l.asked && l.n > 1 && (l.n >= 32 || worth(l) >= WORTH)).sort((a, b) => worth(b) - worth(a)).slice(0, MOST_BATCHES);
@@ -4573,9 +4621,10 @@ Object.assign(Engine.prototype, {
     const { g, gl, m } = this, was = (m.shapes ||= new Map).get(p); if (was && was.rev === p.rev && was.tan === p.tan && was.pos === p.pos && was.material === p.material) return was; if (was) g.free(was.held); const n = p.pos.length / 3, X = Object.create(Flat.prototype); Object.assign(X, { vertices: n, triangles: p.idx.length / 3 }); X.room(); const it = { v: 0, i: 0, n, count: p.idx.length, prim: p, material: p.material, object: 0 }; X.dress(it);
     for (let i = 0; i < n; i++) { const o = i * STRIDE; for (let k = 0; k < 3; k++) X.f[o + k] = p.pos[i * 3 + k]; X.u[o + 3] = pack(p.nrm[i * 3], p.nrm[i * 3 + 1], p.nrm[i * 3 + 2]); if (p.tan) X.u[o + 6] = pack(p.tan[i * 4], p.tan[i * 4 + 1], p.tan[i * 4 + 2], p.tan[i * 4 + 3]); }
     gl.bindVertexArray(null); const vbo = g.hold('Buffer', gl.createBuffer(), X.buf.byteLength), ibo = g.hold('Buffer', gl.createBuffer(), p.idx.byteLength); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, X.buf, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.idx, gl.STATIC_DRAW); const s = { rev: p.rev, tan: p.tan, pos: p.pos, material: p.material, vbo, ibo, held: [vbo, ibo], lines: null, lineN: 0, count: p.idx.length };
-    if (p.fold) {
-      s.fold = g.hold('Buffer', gl.createBuffer(), p.fold.byteLength); s.held.push(s.fold);
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.fold); gl.bufferData(gl.ARRAY_BUFFER, p.fold, gl.STATIC_DRAW);
+    const motion = p.fold || p.grass;
+    if (motion) {
+      s.fold = g.hold('Buffer', gl.createBuffer(), motion.byteLength); s.held.push(s.fold);
+      gl.bindBuffer(gl.ARRAY_BUFFER, s.fold); gl.bufferData(gl.ARRAY_BUFFER, motion, gl.STATIC_DRAW);
     }
     m.shapes.set(p, s); return s;
   },
@@ -4600,7 +4649,7 @@ Object.assign(Engine.prototype, {
   // One opaque, unshared mesh. Preserve the original order and first instance.
   drawRigid(c, vp, tally) {
     const { b, shape } = c;
-    if (!vp || !b.rigid || b.prim.fold || b.off[0] || shape.count < RUN) return false;
+    if (!vp || !b.rigid || b.prim.fold || b.prim.grass || b.off[0] || shape.count < RUN) return false;
     const spans = rigidRanges(b.prim, M.mul(vp, this.flat.world[b.items[0].node]));
     const { gl } = this;
     if (tally) tally.of += shape.count / 3;
@@ -7301,16 +7350,7 @@ FuseEngine.grass = (() => {
  }
  // root is in world metres. The caller supplies its own contact gradient,
  // pressure and time so shadow passes use exactly the same deformation.
- const vertex=`
-vec3 bendBlade(vec3 root,float t,float h,float seconds,vec2 push,float press){
- float phase=dot(root.xz,vec2(.59,.34));
- float seed=fract(52.982*fract(dot(root.xz,vec2(.06711,.00584))));
- float gust=sin(phase-seconds*1.83)+.42*sin(phase*2.31-root.z*.73-seconds*3.94);
- float flutter=sin(seconds*5.3+6.283*seed);
- vec2 breeze=vec2(.84,.45)*(.12+.12*gust)+vec2(-.04,.074)*flutter;
- vec2 lean=breeze+push*.74;
- return vec3(lean.x,-.5*press-.1*dot(breeze,breeze),lean.y)*h*t*t;
-}`
+ const vertex = GRASS_VERTEX;
  return {ribbons,vertex}
 })();
 

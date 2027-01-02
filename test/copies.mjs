@@ -128,4 +128,64 @@ const soup = e => { const F = e.flat.laid(), out = []; for (let i = 0; i < F.tri
 { // ---- what it saves the page, with no card
   const scene = { materials: paint, meshes: [ball(0, 12)], nodes: [...Array(5000)].map(() => node(0)) }, time = async t => { const s = performance.now(), e = await open({ ...scene, nodes: scene.nodes.map(n => ({ ...n })) }, t), ms = performance.now() - s, q = performance.now(); e.setTransforms(scene.nodes.map((n, i) => [i, n.m])); return { ms, all: performance.now() - q, bytes: e.flat.buf.byteLength + e.flat.idx.byteLength + e.flat.batches.reduce((x, b) => x + b.n * 56, 0) }; }, a = await time(false), b = await time(true); ok('5,000 copies are quicker to open and to move', b.ms < a.ms && b.all < a.all, `open ${a.ms.toFixed(0)} -> ${b.ms.toFixed(0)} ms, move all ${a.all.toFixed(0)} -> ${b.all.toFixed(0)} ms, ${(a.bytes / 1e6).toFixed(0)} -> ${(b.bytes / 1e6).toFixed(1)} MB`);
 }
+{
+  // The box can be rejected only if all eight corners lie beyond one
+  // plane, including the near or far plane when the sides have padding.
+  const bounds = [[-1, -2, -3], [3, 2, 1]];
+  const keep = (m, pad) => {
+    const planes = Array(6).fill(false);
+    for (let mask = 0; mask < 8; mask++) {
+      const x = bounds[mask & 1][0], y = bounds[(mask >> 1) & 1][1], z = bounds[mask >> 2][2];
+      const row = i => x * m[i] + y * m[i + 4] + z * m[i + 8] + m[i + 12];
+      for (let j = 0; j < 6; j++) {
+        if (row(3) * (j < 4 ? 1 + pad : 1) + (j % 2 ? -1 : 1) * row(j >> 1) >= 0) planes[j] = true;
+      }
+    }
+    return planes.every(Boolean);
+  };
+  let same = true;
+  for (let i = 0; i < 128; i++) {
+    const m = Array.from({ length: 16 }, (_, k) => Math.sin(i * 16 + k * k) * (k > 11 ? 10 : 1));
+    const pad = i % 2 ? .002 : 0;
+    if (keep(m, pad) !== edgesOf(m, pad)(...bounds)) same = false;
+  }
+  ok('camera and light clip planes match the eight corners', same);
+}
+{
+  // Each rigid mesh has a matrix, tint and object ID. A changed member
+  // must leave all neighbours alone, even when the scene is reordered.
+  const seed = await open({ materials: paint, meshes: [ball(0, 54)], nodes: [{ mesh: 0 }] }, false, [0]);
+  const Single = seed.flat.batches[0].constructor, box = { lo: [-1, -1, -1], hi: [1, 1, 1] };
+  const batches = Array.from({ length: 18 }, (_, i) => {
+    const b = new Single({ id: i }, [{ node: i, object: i, times: 1 }]);
+    b.rigid = true;
+    b.put(0, M.trs([i, 0, 0], [0, 0, 0, 1], [1, 1, 1]), box);
+    return b;
+  });
+  let vao, target, uploads = 0;
+  const freed = new Set, e = Object.create(Engine.prototype);
+  const gl = {
+    ARRAY_BUFFER: 1,
+    createBuffer: () => ({}),
+    bindBuffer(t, b) { if (t === 1) target = b; },
+    bindVertexArray() {}, enableVertexAttribArray() {}, vertexAttribDivisor() {},
+    vertexAttribPointer(i, ...a) { vao[i] = a.at(-1); },
+    vertexAttribIPointer(i, ...a) { vao[i] = a.at(-1); },
+    bufferData(t, data) { target.words = new Uint32Array(data.buffer || data).slice(); uploads++; }
+  };
+  const g = { hold: (kind, x) => x, free: (...items) => items.flat().forEach(x => freed.add(x)) };
+  Object.assign(e, { flat: { batches }, g, gl, m: {}, shapeOf: p => p, layout() { return vao = {}; } });
+  const correct = cards => cards.every(c => {
+    const offset = c.vao[8] / 4;
+    return c.vao[12] === c.vao[8] + 52 && c.b.u.every((word, j) => c.list.words[j + offset] === word);
+  });
+  const first = e.readyCopies();
+  ok('rigid cards share one upload with independent transforms and IDs', uploads === 1 && correct(first));
+  e.readyCopies();
+  ok('a second pass needs no upload', uploads === 1);
+  batches[12].put(0, M.id(), box);
+  ok('one changed matrix preserves all rows', correct(e.readyCopies()) && uploads === 2);
+  e.flat.batches = batches.slice().reverse();
+  ok('regrouping frees the first buffer and repoints every card', correct(e.readyCopies()) && freed.has(first[0].list) && uploads === 3);
+}
 process.exit(bad ? 1 : 0);

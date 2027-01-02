@@ -12,7 +12,26 @@ const LIGHT = { diffuseDirect: [1, 'diffuseColour'], diffuseIndirect: [2, 'diffu
 // slow: milliseconds that count as long, wait: how many frames each step is judged by; one hitch among them does not count for much.
 const ladder = ({ steps = 3, slow = 22, wait = 90 } = {}) => { let step = 0, sum = 0, n = 0; return { get step() { return step; }, frame(ms) { if (!(ms >= 0)) return step; sum += Math.min(ms, 60); if (++n >= wait) { if (sum / n > slow && step < steps) step++; sum = n = 0; } return step; }, reset() { step = n = sum = 0; } }; };
 // Is a box in view? Six edges from a camera's matrix; pad widens the four sides, so a list made now still does when the view has turned a little.
-const edgesOf = (m, pad = 0) => { const row = i => [m[i], m[i + 4], m[i + 8], m[i + 12]], w = row(3), W = w.map(v => v * (1 + pad)), P = []; [0, 1].forEach(i => { const r = row(i); P.push(W.map((v, k) => v + r[k]), W.map((v, k) => v - r[k])); }); const z = row(2); P.push(w.map((v, k) => v + z[k]), w.map((v, k) => v - z[k])); return (lo, hi) => { for (const p of P) if (p[0] * (p[0] > 0 ? hi[0] : lo[0]) + p[1] * (p[1] > 0 ? hi[1] : lo[1]) + p[2] * (p[2] > 0 ? hi[2] : lo[2]) + p[3] < 0) return false; return true; }; };
+const edgesOf = (m, pad = 0) => {
+  // Hundreds of rigid objects can each have their own camera and shadow
+  // planes. Store the six planes together and avoid temporary row arrays.
+  const x = m[3] * (1 + pad), y = m[7] * (1 + pad), z = m[11] * (1 + pad), w = m[15] * (1 + pad);
+  const planes = [
+    x + m[0], y + m[4], z + m[8], w + m[12],
+    x - m[0], y - m[4], z - m[8], w - m[12],
+    x + m[1], y + m[5], z + m[9], w + m[13],
+    x - m[1], y - m[5], z - m[9], w - m[13],
+    m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14],
+    m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]
+  ];
+  return (lo, hi) => {
+    for (let i = 0; i < 24; i += 4) {
+      const a = planes[i], b = planes[i + 1], c = planes[i + 2];
+      if (a * (a > 0 ? hi[0] : lo[0]) + b * (b > 0 ? hi[1] : lo[1]) + c * (c > 0 ? hi[2] : lo[2]) + planes[i + 3] < 0) return false;
+    }
+    return true;
+  };
+};
 const RUN = 4096 * 3, CULL_FROM = 65536 * 3; // corners in one part of a big model, and how many make it worth it
 // A big model in parts, each with a box round it. The parts are runs of the list the card already has, in its own order, so leaving some out cannot change the picture.
 function partsIn(flat) { const { idx, f, items } = flat, n = Math.ceil(idx.length / RUN), box = new Float32Array(n * 6), moves = new Uint8Array(n); for (let p = 0; p < n; p++) { let a = Infinity, b = Infinity, c = Infinity, d = -Infinity, e = -Infinity, g = -Infinity; for (let i = p * RUN, to = Math.min(idx.length, i + RUN); i < to; i++) { const o = idx[i] * STRIDE, x = f[o], y = f[o + 1], z = f[o + 2]; if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; if (z < c) c = z; if (z > g) g = z; } box.set([a, b, c, d, e, g], p * 6); } for (const it of items) if ((it.moves || it.byCard) && it.count) for (let p = Math.floor(it.i / RUN); p <= Math.floor((it.i + it.count - 1) / RUN); p++) moves[p] = 1; return { n, box, moves }; }
@@ -67,7 +86,7 @@ class Engine {
     const job = ++this.job, say = opt.onProgress || (() => { }), stale = () => { if (job !== this.job) throw new FuseError('abort', 'Another model was opened instead.'); }; this.check(); say('Reading the file'); const model = await readModel(source, opt); stale(); if (opt.empty) model.empty = true; say('Preparing the model'); await soon(true); const flat = new Flat(model, !!this.together, opt.rigidNodes);
     return this.lock(async () => { stale(); this.check(); if (flat.pictures.some(Boolean)) await this.g.until(['resize'], () => { stale(); this.check(); }); this.drop(); this.flat = flat; flat.card = !this.noBend; this.poseAt = 'rest'; this.editedAt = 0; this.geometry = (this.geometry || 0) + 1; this.anim = { index: 0, time: 0, playing: false, last: 0 }; say('Sending it to the graphics card'); this.upload(); this.fileLights(); this.pace.reset(); this.info = this.makeFacts(); const v = model.view; if (v && opt.view !== false) { if (v.world) this.setWorld(v.world); if (v.options) this.setOptions(v.options); if (v.lights) this.setLights(v.lights); } if (opt.frame !== false) this.frame(); this.touch(); this.emit('load', this.info); if (this.opt.warm || this.mode === 'rendered') { this.plan(this.now()); this.tree(); } return this.info; });
   }
-  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.contactTex, m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
+  drop() { const m = this.m; if (m) this.g.free((m.places || []).flatMap(q => [q.tex, q.square]), m.contactTex, m.grid, m.vols, m.vbo, m.ibo, m.vao, m.lines, m.lineVao, m.mat, m.colours, m.data, m.verts, m.idx, m.nodes, m.tris, m.emit, m.floorVbo, m.floorVao, m.boneT, m.rigidRows?.buffer, [...(m.cards || new Map).values()].flatMap(c => c.held), [...(m.shapes || new Map).values()].flatMap(s => s.held), [...(m.rests || new Map).values()].flatMap(r => r.held)); this.m = null; if (this.flat) for (const p of this.flat.pictures) if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); this.flat = null; this.info = null; this.treeAt = -1; this.shadowKey = null; this.lightKey = null; }
   upload() {
     const { g, gl, flat } = this, m = this.m = {}; m.vbo = g.hold('Buffer', gl.createBuffer(), flat.buf.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo); gl.bufferData(gl.ARRAY_BUFFER, flat.buf, flat.model.animations.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     m.vao = this.layout(m.vbo); m.ibo = g.hold('Buffer', gl.createBuffer(), flat.idx.byteLength); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, flat.idx, gl.STATIC_DRAW); gl.bindVertexArray(null); flat.indexChanged = false;

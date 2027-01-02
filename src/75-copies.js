@@ -34,6 +34,9 @@ function rigidRanges(p, matrix) {
     rigidBoxes.set(p, cached);
   }
   const visible = edgesOf(matrix, .002), ranges = [];
+  // Reject only when every corner lies outside the same plane.
+  const box = boxOf(p);
+  if (!visible(box.lo, box.hi)) return ranges;
   for (let i = 0; i < cached.boxes.length; i++) {
     const { lo, hi } = cached.boxes[i];
     if (!visible(lo, hi)) continue;
@@ -59,9 +62,38 @@ class Batch {
     this.exact[i] = straight; if (this.slot) this.write(i);
   }
   // A turned box is bigger than what is in it. Where that could show, in the size of the whole scene, the corners themselves are asked
-  tight(i) { if (this.rigid || this.exact[i]) return; this.exact[i] = 1; const { W, box: B, prim: { pos } } = this, o = i * 12; for (let r = 0; r < 3; r++) { const a = W[o + r * 4], b = W[o + r * 4 + 1], c = W[o + r * 4 + 2], d = W[o + r * 4 + 3]; let lo = Infinity, hi = -Infinity; for (let k = 0; k < pos.length; k += 3) { const v = a * pos[k] + b * pos[k + 1] + c * pos[k + 2] + d; if (v < lo) lo = v; if (v > hi) hi = v; } B[i * 6 + r] = lo; B[i * 6 + 3 + r] = hi; } }
+  tight(i) {
+    if (this.rigid || this.exact[i]) return;
+    this.exact[i] = 1;
+    // Keep exact bounds for sorting translucent copies. Read the corners
+    // once, with the same arithmetic and precision along each axis.
+    const { W, box: B, prim: { pos } } = this, o = i * 12, at = i * 6;
+    const xx = W[o], xy = W[o + 1], xz = W[o + 2], xw = W[o + 3];
+    const yx = W[o + 4], yy = W[o + 5], yz = W[o + 6], yw = W[o + 7];
+    const zx = W[o + 8], zy = W[o + 9], zz = W[o + 10], zw = W[o + 11];
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let k = 0; k < pos.length; k += 3) {
+      const x = pos[k], y = pos[k + 1], z = pos[k + 2];
+      const X = xx * x + xy * y + xz * z + xw, Y = yx * x + yy * y + yz * z + yw, Z = zx * x + zy * y + zz * z + zw;
+      if (X < x0) x0 = X; if (X > x1) x1 = X;
+      if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+      if (Z < z0) z0 = Z; if (Z > z1) z1 = Z;
+    }
+    B[at] = x0; B[at + 1] = y0; B[at + 2] = z0;
+    B[at + 3] = x1; B[at + 4] = y1; B[at + 5] = z1;
+  }
   // stretch a box round all the copies. Only those that could reach further than what is known are looked at closely
   reach(lo, hi) {
+    // A single instance is already the furthest copy on all six sides.
+    if (this.n === 1) {
+      this.tight(0);
+      const box = this.box;
+      for (let k = 0; k < 3; k++) {
+        if (!(box[k] >= lo[k])) lo[k] = box[k];
+        if (!(box[k + 3] <= hi[k])) hi[k] = box[k + 3];
+      }
+      return;
+    }
     const { box: B, n } = this; for (let k = 0; k < 6; k++) { const s = k < 3 ? -1 : 1, E = k < 3 ? lo : hi, r = k % 3; let far = 0; for (let i = 1; i < n; i++) if (s * B[i * 6 + k] > s * B[far * 6 + k]) far = i; if (!n) continue; this.tight(far); let best = s * E[r]; if (!(s * B[far * 6 + k] <= best)) best = s * B[far * 6 + k]; for (let i = 0; i < n; i++) if (s * B[i * 6 + k] > best) { this.tight(i); best = Math.max(best, s * B[i * 6 + k]); } E[r] = s * best; }
   }
   // put the copies in the order they are drawn in, so that each cell of the list is one patch and can be left out when it is out of sight
@@ -150,13 +182,56 @@ Object.assign(Engine.prototype, {
   // the batches, with everything that has changed sent. Whatever draws them asks for them here
   readyCopies() {
     const { g, gl, m, flat } = this; if (!m || !flat.batches.length && !m.cards) return []; m.cards ||= new Map; if (m.cardsOf !== flat.batches) { m.cardsOf = flat.batches; const worn = new Set(flat.batches), shapes = new Set(flat.batches.flatMap(b => b.far ? [b.prim, ...b.far.prims] : [b.prim])); for (const [b, c] of m.cards) if (!worn.has(b)) { g.free(c.held); m.cards.delete(b); } for (const [p, s] of m.shapes || []) if (!shapes.has(p)) { g.free(s.held); m.shapes.delete(p); } }
-    return flat.batches.map(b => {
-      const shape = this.shapeOf(b.prim); let c = m.cards.get(b); const due = b.settle(); if (c && c.shape !== shape) { g.free(c.held); m.cards.delete(b); c = null; }
-      if (!c) { const list = g.hold('Buffer', gl.createBuffer(), b.data.byteLength); gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, list); gl.bufferData(gl.ARRAY_BUFFER, b.data, gl.DYNAMIC_DRAW); c = { b, shape, list, vao: this.copyLayout(shape.vbo, shape.ibo, list), lineVao: null, first: 0, lineFirst: 0, held: [list], prim: b.prim }; c.held.push(c.vao); m.cards.set(b, c); }
-      else if (due.length) { gl.bindBuffer(gl.ARRAY_BUFFER, c.list); for (let i = 0; i < due.length; i += 2) gl.bufferSubData(gl.ARRAY_BUFFER, due[i] * EACH_COPY * 4, b.u, due[i] * EACH_COPY, (due[i + 1] - due[i]) * EACH_COPY); } if (b.far || c.far) this.farCards(c); return c;
+    // Rigid scenery has a single instance per mesh. Point each mesh's
+    // attributes at its own row of one shared buffer. Keep ordinary copies
+    // and distance-sorted meshes on their independently updated buffers.
+    if (m.rigidBatches !== flat.batches) {
+      m.rigidBatches = flat.batches;
+      if (m.rigidRows) g.free(m.rigidRows.buffer);
+      m.rigidRows = null;
+      if (flat.batches.length >= 16 && flat.batches.some(b => b.rigid)) {
+        const words = new Uint32Array(flat.batches.length * EACH_COPY);
+        const buffer = g.hold('Buffer', gl.createBuffer(), words.byteLength);
+        m.rigidRows = { words, buffer };
+      }
+    }
+    const shared = m.rigidRows;
+    let dirty = false;
+    const cards = flat.batches.map((b, index) => {
+      const pooled = !!shared && b.rigid && b.n === 1 && !b.far;
+      const row = pooled ? index : 0, shape = this.shapeOf(b.prim), due = b.settle();
+      let c = m.cards.get(b);
+      if (c && (c.shape !== shape || c.pooled !== pooled || pooled && (c.list !== shared.buffer || c.row !== row))) {
+        g.free(c.held); m.cards.delete(b); c = null;
+      }
+      if (pooled && (!c || due.length)) {
+        shared.words.set(b.u, row * EACH_COPY);
+        dirty = true;
+      }
+      if (!c) {
+        const list = pooled ? shared.buffer : g.hold('Buffer', gl.createBuffer(), b.data.byteLength);
+        if (!pooled) {
+          gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, list);
+          gl.bufferData(gl.ARRAY_BUFFER, b.data, gl.DYNAMIC_DRAW);
+        }
+        const vao = this.copyLayout(shape.vbo, shape.ibo, list, row);
+        c = { b, shape, list, row, pooled, vao, lineVao: null, first: 0, lineFirst: 0, held: pooled ? [vao] : [list, vao], prim: b.prim };
+        m.cards.set(b, c);
+      } else if (!pooled && due.length) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, c.list);
+        for (let i = 0; i < due.length; i += 2)
+          gl.bufferSubData(gl.ARRAY_BUFFER, due[i] * EACH_COPY * 4, b.u, due[i] * EACH_COPY, (due[i + 1] - due[i]) * EACH_COPY);
+      }
+      if (b.far || c.far) this.farCards(c);
+      return c;
     });
+    if (dirty) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, shared.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, shared.words, gl.STREAM_DRAW);
+    }
+    return cards;
   },
-  copyLayout(vbo, ibo, list) { const { gl } = this, a = this.layout(vbo); gl.bindBuffer(gl.ARRAY_BUFFER, list); for (let i = 8; i < 13; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); } this.copiesFrom(0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bindVertexArray(null); return a; },
+  copyLayout(vbo, ibo, list, row = 0) { const { gl } = this, a = this.layout(vbo); gl.bindBuffer(gl.ARRAY_BUFFER, list); for (let i = 8; i < 13; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); } this.copiesFrom(row); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bindVertexArray(null); return a; },
   copiesFrom(n) { const { gl } = this, S = EACH_COPY * 4, o = n * S; for (let k = 0; k < 3; k++) gl.vertexAttribPointer(8 + k, 4, gl.FLOAT, false, S, o + k * 16); gl.vertexAttribPointer(11, 4, gl.UNSIGNED_BYTE, true, S, o + 48); gl.vertexAttribIPointer(12, 1, gl.UNSIGNED_INT, S, o + 52); },
   // runs of copies: [from, count ...]. WebGL has no first copy in a draw, so where a run begins later the list is pointed at from there
   drawRuns(c, runs, lines) {
@@ -210,6 +285,6 @@ Object.assign(Engine.prototype, {
   wears(c) { return !!(this.simple && c.far && c.b.lv); },
   // one node's copies, as they stand
   drawOwn(c, it) { if (!this.wears(c)) { this.drawRuns(c, c.b.runsOf(it)); return; } c.b.spansOf(it).forEach((r, j) => this.drawRuns(j ? c.far[j - 1] : c, r)); },
-  copyLines(cards) { const { g, gl } = this; let n = 0; for (const c of cards) for (const w of this.wears(c) ? [c, ...c.far] : [c]) { const s = w.shape, p = w.prim; if (!s.lines) { const e = edgesIn(p.pos, p.idx); s.lineN = e.length; s.lines = g.hold('Buffer', gl.createBuffer(), e.byteLength); s.held.push(s.lines); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, s.lines); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, e, gl.STATIC_DRAW); } if (!w.lineVao) { w.lineVao = this.copyLayout(s.vbo, s.lines, c.list); c.held.push(w.lineVao); } if (w === c) n += s.lineN * c.b.n; } return n; },
+  copyLines(cards) { const { g, gl } = this; let n = 0; for (const c of cards) for (const w of this.wears(c) ? [c, ...c.far] : [c]) { const s = w.shape, p = w.prim; if (!s.lines) { const e = edgesIn(p.pos, p.idx); s.lineN = e.length; s.lines = g.hold('Buffer', gl.createBuffer(), e.byteLength); s.held.push(s.lines); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, s.lines); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, e, gl.STATIC_DRAW); } if (!w.lineVao) { w.lineVao = this.copyLayout(s.vbo, s.lines, c.list, c.row); c.held.push(w.lineVao); } if (w === c) n += s.lineN * c.b.n; } return n; },
   drawCopyLines(c, see) { if (!this.wears(c)) this.drawRuns(c, c.b.runs(see), true); else c.b.spans(see).forEach((r, j) => this.drawRuns(j ? c.far[j - 1] : c, r, true)); }
 });

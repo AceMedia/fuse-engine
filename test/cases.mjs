@@ -1099,9 +1099,9 @@ export async function spotRange({ page, ok }) {
         if (far) meshes.push(square(far, 0, 1), square(-far, 0, 1));
         await e.load({ materials: [{ colour: [1, 1, 1], roughness: 1, specular: 0 }], meshes });
         const row = [];
-        for (const shadow of [true, false]) {
+        for (const range of [8, undefined]) for (const shadow of [true, false]) {
           const p = await e.render({ mode: 'preview', width: 96, height: 96, samples: 4, output: 'float',
-            lights: [{ type: 'spot', position: [-1, 1.5, 0], direction: [1, -.95, 0], angle: 2.2, range: 8, power: 90, radius: .01, shadow }],
+            lights: [{ type: 'spot', position: [-1, 1.5, 0], direction: [1, -.95, 0], angle: 2.2, range, power: 90, radius: .01, shadow }],
             world: { type: 'colour', colour: [0, 0, 0], shadowRadius: 11 },
             camera: { position: [.58, 2, .001], target: [.58, 0, 0], fovY: .12, maxAutoNear: .01 } });
           let sum = 0;
@@ -1114,5 +1114,6 @@ export async function spotRange({ page, ok }) {
     } finally { e.dispose(); }
   });
   ok('the floor stays lit with shadows off', rows.every(([, lit]) => lit > .2 && Math.abs(lit - rows[0][1]) < .01), rows);
+  ok('a local shadow region also works without a light range', rows.every(([, , dark, lit]) => lit > .2 && Math.abs(lit - rows[0][3]) < .01 && dark < lit * .05), rows);
   ok('a ranged spot keeps its nearby shadow in a large world', rows.every(([dark, lit]) => dark < lit * .05), rows);
 }

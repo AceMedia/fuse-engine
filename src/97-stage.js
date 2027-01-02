@@ -180,9 +180,9 @@ void main(){ int k=gl_VertexID/6,c=gl_VertexID%6; vec2 q=vec2(c==1||c==2||c==4,c
 precision mediump float; out vec4 o; void main(){ o=vec4(1.); }`];
 // a lens in the live view: every point spread as wide as the lens makes it, with the path tracer's own sums. What is sharp and nearer is never smeared over what is behind it
 PROGRAMS.soft = [FULL, `#version 300 es
-precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform sampler2D uG; uniform vec2 uRes; uniform vec4 uSoft; uniform float uTaps;
+precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform sampler2D uG; uniform vec2 uRes; uniform vec4 uSoft; uniform float uTaps, uClearNear;
 float deep(vec2 u){ float d=textureLod(uG,u,0.).w; return d>0.?d:1e5; }
-float wide(float d){ return min(uSoft.x*abs(d-uSoft.y)/d,uSoft.z); }
+float wide(float d){ return d<uClearNear ? 0. : min(uSoft.x*max(0.,abs(d-uSoft.y)-uSoft.w)/d,uSoft.z); }
 void main(){ vec4 c=textureLod(uC,vUv,0.); float d0=deep(vUv),w0=wide(d0),tot=1.,k=uSoft.z*uSoft.z/uTaps,a=0.;
   for(float i=.5;i<uTaps;i+=1.){ float r=sqrt(i*k); a+=2.39996323; vec2 u=vUv+vec2(cos(a),sin(a))*r/uRes; float d=deep(u),w=wide(d); if(d>d0)w=min(w,w0*2.); vec4 q=textureLod(uC,u,0.); c+=mix(c/tot,q,smoothstep(r-.5,r+.5,w)); tot+=1.; }
   o=c/tot; }`];
@@ -325,8 +325,8 @@ class Stage {
   }
   // the lens. stage.lens = { aperture (its radius in metres), focus (metres), most (the widest blur in dots of the picture), taps }
   soften(F, cam, w, h, from = F.col) {
-    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat) return from; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
-    const q = g.use('soft'), [ap, focus] = cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: from, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, 0], uTaps: L.taps || 96 }); g.tri(); return F.softT;
+    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat || (L.preview === true && !(Number.isFinite(L.focus) && L.focus > 0 && Number.isFinite(L.aperture)))) return from; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
+    const q = g.use('soft'), [ap, focus] = L.preview === true ? [L.aperture, L.focus] : cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: from, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, Math.max(0, L.band || 0)], uClearNear: Math.max(0, L.clearNear || 0), uTaps: L.taps || 96 }); g.tri(); return F.softT;
   }
 
   // ---- called by drawTriangles, inside its passes

@@ -1298,3 +1298,20 @@ export async function grass({ page, ok }) {
     ok('grass resets and leaves other meshes alone',!r.clear && !r.reset && !r.other && !r.error,r);
   }
 }
+
+export async function previewFocus({ page, ok }) {
+  const counts = await page.evaluate(async () => {
+    const e = await FuseEngine.create();
+    await e.load(FuseEngine.sample('doughnut'));
+    const stage = e.getStage();
+    const draw = async lens => {
+      stage.lens = lens;
+      return (await e.render({ width: 320, height: 240, samples: 1, mode: 'preview', seed: 1 })).data;
+    };
+    const original = await draw(null);
+    const diff = data => data.reduce((n, v, i) => n + (Math.abs(original[i] - v) > 2), 0);
+    const lens = { preview: true, aperture: .05, focus: .3, most: 5, taps: 12 };
+    return [diff(await draw(lens)), diff(await draw({ ...lens, clearNear: 1000 })), diff(await draw({ ...lens, clearNear: 1e6 })), diff(await draw(null))];
+  });
+  ok('ordinary Preview geometry blurs, stays sharp near the lens and restores exactly within two levels', counts[0] > 100 && counts[1] < counts[0] && counts[2] === 0 && counts[3] === 0, counts);
+}

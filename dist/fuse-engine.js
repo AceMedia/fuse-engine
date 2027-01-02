@@ -2206,7 +2206,7 @@ class Engine {
       scatter.uShaftSun = [...sun.z, Math.min(42, q.r * .94)];
       scatter.uShaftTint = [...sun.rgb.map((v, i) => Math.min(v, 10) * s.world.shafts * [.28, .24, .19][i]), slot];
     }
-    const lens = !!(this.stage?.lists && this.stage.lens && !styl && !wire), end = { ...L, ...scatter, uC: lens && style !== 'cel' ? this.stage.soften(F, cam, w, h) : F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: this.stage?.lists ? 1 : flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null; if (lens && style === 'cel') { if (!F.inkT) { F.inkT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.ink = g.fbo([F.inkT]); } const q = g.use(st.join); g.flat(F.ink, w, h); g.set(q, { ...end, uInkOnly: true, uP: null, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); end.uC = this.stage.soften(F, cam, w, h, F.inkT); end.uInk = [0, 0, 0, 0]; end.uPen = [0, 0, 0, 1]; }
+    const lens = !!(this.stage?.lens && (this.stage.lists || this.stage.lens.preview === true) && !styl && !wire), end = { ...L, ...scatter, uC: lens && style !== 'cel' ? this.stage.soften(F, cam, w, h) : F.col, uG: F.geoT, uRes: [w, h], uLens: [cam.hw, cam.hh, cam.ox + jit[0] * cam.hw, cam.oy + jit[1] * cam.hh], uFlat: cam.flat ? 1 : 0, uCam: cam.m, uRad: this.stage?.lists ? 1 : flat.model.detail || b.radius, uSeed: seed, uBack: s.back, uGrid: gridNumbers(o, fl[0], b.radius, !!this.live && F === this.live.F), uDrop: dropNumbers(s), uFx: fx, uCrush: own ? own.crush : styl ? [o.stylised.levels, o.stylised.dither, 0, 0] : [0, 0, 0, 0], uExp: Math.pow(2, o.exposure), uView: s.linear ? 4 : solid || wire ? 2 : viewNo(o.view), ...(own && own.join) }; let glow = null; if (lens && style === 'cel') { if (!F.inkT) { F.inkT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.ink = g.fbo([F.inkT]); } const q = g.use(st.join); g.flat(F.ink, w, h); g.set(q, { ...end, uInkOnly: true, uP: null, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); end.uC = this.stage.soften(F, cam, w, h, F.inkT); end.uInk = [0, 0, 0, 0]; end.uPen = [0, 0, 0, 1]; }
     if (!wire && flat.air?.length) this.drawAtmospheres(F, end, cam);
     if (grade && grade.bloom > 0) { const G = F.glow = this.glowSet(w, h, F.glow), q = g.use('join2'); g.flat(G.from.f, G.from.w, G.from.h); g.set(q, { ...end, uP: dots, uFx: [0, 0, 0, 0], uCrush: [0, 0, 0, 0], uGrid: new Array(32).fill(0), uDrop: new Array(16).fill(0), uView: 4, uGrade: false, uGlowK: 0, uGlow: null }); g.tri(); glow = this.spread(G, G.from.t, [1, 1], grade, end.uExp); }
     const j = g.use(own ? st.join : grade || dots ? 'join2' : 'join'); g.flat(styl || !i ? F.acc : F.one, w, h); g.set(j, end); if (own || grade || dots) g.set(j, { uP: dots, ...(grade ? this.gradeOf(grade, glow) : { uGrade: false, uGlowK: 0, uGlow: null }) }); g.tri();
@@ -7015,9 +7015,9 @@ void main(){ int k=gl_VertexID/6,c=gl_VertexID%6; vec2 q=vec2(c==1||c==2||c==4,c
 precision mediump float; out vec4 o; void main(){ o=vec4(1.); }`];
 // a lens in the live view: every point spread as wide as the lens makes it, with the path tracer's own sums. What is sharp and nearer is never smeared over what is behind it
 PROGRAMS.soft = [FULL, `#version 300 es
-precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform sampler2D uG; uniform vec2 uRes; uniform vec4 uSoft; uniform float uTaps;
+precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D uC; uniform sampler2D uG; uniform vec2 uRes; uniform vec4 uSoft; uniform float uTaps, uClearNear;
 float deep(vec2 u){ float d=textureLod(uG,u,0.).w; return d>0.?d:1e5; }
-float wide(float d){ return min(uSoft.x*abs(d-uSoft.y)/d,uSoft.z); }
+float wide(float d){ return d<uClearNear ? 0. : min(uSoft.x*max(0.,abs(d-uSoft.y)-uSoft.w)/d,uSoft.z); }
 void main(){ vec4 c=textureLod(uC,vUv,0.); float d0=deep(vUv),w0=wide(d0),tot=1.,k=uSoft.z*uSoft.z/uTaps,a=0.;
   for(float i=.5;i<uTaps;i+=1.){ float r=sqrt(i*k); a+=2.39996323; vec2 u=vUv+vec2(cos(a),sin(a))*r/uRes; float d=deep(u),w=wide(d); if(d>d0)w=min(w,w0*2.); vec4 q=textureLod(uC,u,0.); c+=mix(c/tot,q,smoothstep(r-.5,r+.5,w)); tot+=1.; }
   o=c/tot; }`];
@@ -7160,8 +7160,8 @@ class Stage {
   }
   // the lens. stage.lens = { aperture (its radius in metres), focus (metres), most (the widest blur in dots of the picture), taps }
   soften(F, cam, w, h, from = F.col) {
-    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat) return from; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
-    const q = g.use('soft'), [ap, focus] = cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: from, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, 0], uTaps: L.taps || 96 }); g.tri(); return F.softT;
+    const { gl } = this, g = this.e.g, L = this.lens; if (!(L?.aperture > 0) || cam.flat || (L.preview === true && !(Number.isFinite(L.focus) && L.focus > 0 && Number.isFinite(L.aperture)))) return from; if (!F.softT) { F.softT = g.tex2(w, h, gl.RGBA16F, 0, 0, null, gl.LINEAR); F.soft = g.fbo([F.softT]); }
+    const q = g.use('soft'), [ap, focus] = L.preview === true ? [L.aperture, L.focus] : cam.dof; g.flat(F.soft, w, h); g.set(q, { uC: from, uG: F.geoT, uRes: [w, h], uSoft: [ap / focus * h / (2 * cam.hh), focus, L.most || h / 60, Math.max(0, L.band || 0)], uClearNear: Math.max(0, L.clearNear || 0), uTaps: L.taps || 96 }); g.tri(); return F.softT;
   }
 
   // ---- called by drawTriangles, inside its passes

@@ -67,6 +67,15 @@ ok('where a picture lies', lie(null).join() === '1,0,0,0,1,0,0,0,1' && lie(pic()
 
 { const s = studio(), look = { key: 'sun|', uniforms: { uSunS: { value: null } }, pars: 'uniform highp sampler2DShadow uSunS;', light: 'E*=texture(uSunS,vec3(.5));' }; s.stage.ready(scene(thing(box(), paint({ look })), thing(box(), paint())), eyeAt()); const here = s.gl.createFramebuffer(); s.gl.bindFramebuffer('FRAMEBUFFER', here); ok('a shadow picture that is not there yet does not change where things are drawn', draw(s).length === 2 && s.log.draws.every(d => d.fb === here)); }
 
+{
+  const s = studio(), F = { col: s.g.tex2(1, 1, 'RGBA8'), geoT: null }, cam = { flat: false, dof: [0, 8], hh: .5 };
+  s.stage.lens = { preview: true, aperture: .02, focus: 5, band: 1.1, clearNear: 1.95, most: 4, taps: 12 };
+  s.stage.soften(F, cam, 640, 500);
+  const v = s.log.draws.at(-1).vals;
+  ok('preview focus without a stage scene leaves the camera alone', close(v.uSoft, [2, 5, 4, 1.1]) && v.uClearNear === 1.95 && v.uTaps === 12 && cam.dof[0] === 0);
+  s.stage.lens.focus = 0;
+  ok('invalid preview focus skips the pass', s.stage.soften(F, cam, 640, 500) === F.col);
+}
 // ---- what is hidden behind something, the lens, and lighter shapes for shadows
 { const s = studio(), wall = thing(box(), paint(), [0, 0, 5]), back = thing(box(), paint(), [0, 0, -5]), glass = thing(box(), paint({ transparent: true }), [0, 0, -6]), open = thing(box(), paint(), [0, 0, -7], { userData: { cull: false } }), sc = scene(wall, back, glass, open), cam = eyeAt(), all = [wall, back, glass, open], there = () => all.map(o => +[...s.stage.lists.solid, ...s.stage.lists.clear].some(x => x.o === o)).join(''), hide = new Set, turn = () => { s.log.asked.length = 0; s.stage.ready(sc, cam); draw(s); for (const a of s.log.asked) a.q.seen = !hide.has(a.vals.uM[14]); return there(); };
   let first = true; for (let i = 0; i < 9; i++) first &&= turn() === '1111'; ok('with everything in view all of it is drawn', first); let asked = 0; for (let i = 0; i < 8; i++) { turn(); asked += s.log.asked.length; } ok('each is asked after once in eight pictures, and one that says no to it never is', asked === 3, asked + ' asked'); turn(); s.log.asked.length || turn(); ok('the question leaves no mark on the picture', (() => { for (let i = 0; i < 8 && !s.log.asked.length; i++) turn(); const a = s.log.asked[0]; return a.on.ink === false && a.on.mask === false && close(a.vals.uLo, [-.75, -.75, -.75]) && close(a.vals.uHi, [.75, .75, .75]); })());

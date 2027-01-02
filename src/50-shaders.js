@@ -264,6 +264,7 @@ vec3 shaftGlow(vec3 eye,vec3 ray,float depth){
  return sum;
 }
 uniform float uFlameSize;
+uniform vec2 uFireStyle;
 uniform vec4 uFlame;
 float coalHash(vec3 p){
  p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
@@ -274,17 +275,86 @@ float flameNoise(vec3 p){
  return mix(mix(mix(coalHash(i),coalHash(i+o.yxx),a.x),mix(coalHash(i+o.xyx),coalHash(i+o.yyx),a.x),a.y),
  mix(mix(coalHash(i+o.xxy),coalHash(i+o.yxy),a.x),mix(coalHash(i+o.xyy),coalHash(i+o.yyy),a.x),a.y),a.z);
 }
+// Read the actual visible surface in hearth space, so coals cannot shine
+// through a stone or a foreground character. Each spoke has two tapered logs.
+vec3 logHeat(vec3 p){
+ if(p.y<-.13||p.y>.47||dot(p.xz,p.xz)>.41)return vec3(0.);
+ float sector=floor(atan(p.z,p.x)*.95492966+.5);
+ float angle=sector*1.04719755;
+ vec2 axis=vec2(cos(angle),sin(angle));
+ float side=dot(p.xz,vec2(-axis.y,axis.x));
+ vec2 along=vec2(dot(p.xz,axis),p.y);
+ vec3 colour=vec3(0.);
+ for(int j=0;j<2;j++){
+  vec2 start=j==0?vec2(.524,-.027):vec2(.54,0.);
+  vec2 slope=j==0?vec2(-.616,.393):vec2(-.413,.378);
+  float t=dot(along-start,slope)/dot(slope,slope);
+  if(t<0.||t>1.)continue;
+  float across=dot(along-start,normalize(slope.yx*vec2(1.,-1.)));
+  float radius=j==0?mix(.126,.084,t):mix(.084,.053,t);
+  float skin=length(vec2(side,across))/radius;
+  if(skin<.855||skin>1.04)continue;
+  float seed=sector*17.+float(j)*7.;
+  float grain=atan(side,across)*1.75+seed;
+  float tooth=flameNoise(vec3(grain*2.,t*26.,seed));
+  float seam=abs(fract(grain+.075*sin(24.*t+seed)+.19*tooth)-.5);
+  float split=1.-smoothstep(.032,.139,seam);
+  float feed=fract(uFlame.w*.41+seed*.317+floor(grain)*.137);
+  float front=1.-smoothstep(.014,.106,abs(t-(feed*1.25-.13)));
+  float pulse=.52+.27*sin(3.1*uFlame.w+seed-12.*t)+.21*tooth;
+  float ember=front*smoothstep(.21,.45,tooth);
+  float burn=split*(.28+pulse)+.21*max(0.,pulse-.6);
+  colour+=smoothstep(.01,.19,t)*(vec3(3.4,.185,.008)*burn+vec3(9.,3.1,.24)*ember*split);
+ }
+ return colour;
+}
 vec3 hearthLight(vec3 origin,vec3 direction,float limit){
  vec3 eye=(origin-uFlame.xyz)/uFlameSize,centre=eye-vec3(0.,.78,0.);
  float b=dot(direction,centre),disc=b*b-dot(centre,centre)+1.05;
  if(disc<=0.||b>=0.)return vec3(0.);
  float lo=max(0.,-b-sqrt(disc)),hi=min(limit/uFlameSize,-b+sqrt(disc));
  if(hi<=lo)return vec3(0.);
+ if(uFireStyle.x>.5){
+  // Clip the ray to the column of hot air before sampling the flame.
+  float a=dot(direction.xz,direction.xz);
+  if(a>.00001){
+   float axis=dot(direction.xz,eye.xz);
+   float hit=axis*axis-a*(dot(eye.xz,eye.xz)-.4356);
+   if(hit<=0.)return vec3(0.);
+   float reach=sqrt(hit);
+   lo=max(lo,(-axis-reach)/a);hi=min(hi,(-axis+reach)/a);
+  }
+  if(hi<=lo)return vec3(0.);
+ }
  float stepSize=(hi-lo)/24.,clock=uFlame.w;
  vec3 energy=vec3(0.);
  for(int i=0;i<24;i++){
   vec3 p=eye+direction*(lo+(float(i)+.5)*stepSize);
   float h=p.y;
+  if(uFireStyle.x>.5){
+   if(h<.02||h>1.72)continue;
+   // Advect the folds up the column. The hotter middle rises faster.
+   float wake=h*4.8-4.5*clock;
+   vec3 q=vec3(p.x*4.6,h*2.9-clock*3.75,p.z*4.6);
+   vec2 curl=vec2(flameNoise(q),flameNoise(q+11.1))-.5;
+   p.xz+=curl*(.092+.235*h);
+   p.x+=h*(.058*sin(wake)+.032*sin(wake*1.88));
+   float wave=flameNoise(q*2.34+vec3(curl.x,.22*clock,curl.y)*1.7)-.5;
+   // The two outer tongues peel off from the logs and curl back in.
+   float fork=.348-.071*h-.088*h*h+.061*sin(wake*1.65);
+   vec2 left=p.xz+vec2(fork,.083);
+   vec2 right=p.xz-vec2(fork,.105);
+   float centreHeat=.224-.133*h+.028*sin(wake*.83)-length(p.xz);
+   float leftHeat=.153-.115*h+.048*sin(wake+.6)-length(left);
+   float rightHeat=.146-.124*h-.046*sin(wake)-length(right);
+   float heat=max(centreHeat,max(leftHeat,rightHeat))+wave*(.12+.078*h)+.085*curl.y;
+   float gas=smoothstep(-.024,.019,heat)*smoothstep(.02,.19,h)*(1.-smoothstep(1.31,1.71,h));
+   float wall=1.-smoothstep(.006,.039,abs(heat-.023));
+   float hot=smoothstep(.041,.129,heat+.039*wave+.023*curl.x);
+   vec3 tint=mix(vec3(3.2,.086,.001),vec3(8.7,4.7,1.34),hot);
+   energy+=gas*(tint+wall*vec3(2.9,.98,.026))*stepSize*1.54;
+   continue;
+  }
   if(h<0.||h>1.72||dot(p.xz,p.xz)>.44)continue;
   // Follow three separate draughts out of the log pile. The broad
   // curl rises more slowly than the fine ripples on the flame front.
@@ -326,6 +396,7 @@ void main(){
  if(uFlame.w>=0.||uBeamCount>0){
   float stopAt=g.w>0.?g.w*(uFlat>.5?1.:length(q)):1e8;
   vec3 glow=uFlame.w>=0.?hearthLight(ro,rd,stopAt):vec3(0.);
+  if(uFireStyle.y>.5&&uFlame.w>=0.&&g.w>0.)glow+=logHeat((ro+rd*stopAt-uFlame.xyz)/uFlameSize);
   if(uBeamCount>0)glow+=shaftGlow(ro,rd,stopAt);
   c.rgb+=glow;
   if(uDrop[0].w<=0.&&uBack.a<=.25)c.a=max(c.a,1.-exp(-max(glow.r,max(glow.g,glow.b))));

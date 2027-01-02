@@ -279,6 +279,7 @@ class Engine {
     const flame = s.world.flame;
     scatter.uFlame = flame && !wire ? [...flame.position, flame.seconds ?? 0] : [0, 0, 0, -1];
     scatter.uFlameSize = flame?.size ?? 1;
+    scatter.uFireStyle = [flame?.folded === true ? 1 : 0, flame?.radialLogs === true ? 1 : 0];
     const bank = s.world.mist;
     if (bank && s.world.fog && !wire && !solid && !cam.flat && bank.height > 0 && bank.density > 0) {
       // Leave the full globe clear during a flight or a map view.

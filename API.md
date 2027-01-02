@@ -132,6 +132,8 @@ Set `world.prism` to `{ strength: 1, seconds: 0, distance: 0, still: false }` fo
 
 For shafts of light in dusty air, set `world.beams` to up to eight entries such as `{ from: [0, 5, 0], to: [1, 0, 0], width: .08, colour: [1, .62, .23] }`. Endpoints are world coordinates at least .01 apart. Width is the starting radius (.001 to 100). Linear RGB values (0 to 100) control brightness. Each beam widens and fades towards its end. Opaque surfaces hide the glow behind them. The beams do not illuminate objects. Use an empty list to clear them.
 
+For curling tongues of fire, set `flame.folded` to true. Independently, `flame.radialLogs` adds glowing cracks to visible surfaces along six spokes at 60 degree intervals starting at +X. Use only with matching logs. In flame units each spoke has two tapered logs, from (radius, height) (0.524, -0.027) to (-0.092, 0.366) with thickness radius 0.126 to 0.084, and from (0.54, 0) to (0.127, 0.378) with radius 0.084 to 0.053. Both switches default to false.
+
 For an animated flame in Preview or Stylised views, pass `flame: { position: [0, 0, 0], seconds: 0, size: 1 }` in the world. Position is the base in world units. Advance seconds with game time and hold it steady when paused. Size scales the whole volume from 0.01 to 100. At size 1 it reaches about 1.7 units above its base. Omit flame to switch it off. Add a point light separately to light nearby objects.
 
 For moving low mist in perspective Preview and Stylised views, set fog and pass `mist: { height: 11, radius: 384, density: 0.0032, colour: [0.6, 0.8, 0.95], seconds: 0 }`. Height runs from 0 to 200 metres, radius from 0 to 2000 metres (zero for flat ground), density from 0 to 0.5. Advance seconds to move the bank. Omit mist for volume fog alone.

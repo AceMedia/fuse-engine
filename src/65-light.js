@@ -122,7 +122,9 @@ function checkWorld(w) { // said when a world is chosen, not when it is drawn
       throw new FuseError('unsupported', 'Prism needs strength from 0 to 1, non-negative seconds and distance up to 10000000, and an optional still flag.');
   }
   if (w.flame != null) {
-    const { position, seconds = 0, size = 1 } = w.flame;
+    const { position, seconds = 0, size = 1, folded = false, radialLogs = false } = w.flame;
+    if (typeof folded !== 'boolean' || typeof radialLogs !== 'boolean')
+      throw new FuseError('unsupported', 'Flame folded and radialLogs settings must be boolean.');
     if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||
         !Number.isFinite(seconds) || seconds < 0 || seconds > 1e7 || !Number.isFinite(size) || size < .01 || size > 100)
       throw new FuseError('unsupported', 'A flame needs a base position, a non-negative clock and a size from .01 to 100.');

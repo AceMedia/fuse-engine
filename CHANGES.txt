@@ -1,6 +1,7 @@
 == Changelog ==
 
 = Unreleased =
+* I added optional curling flames and glowing cracks for radial log fires in Preview and Stylised.
 * I added optional depth of field to perspective models in Preview, with a sharp focus band and a separate near limit.
 * I made rigid grass respond to wind and surface contact in Preview and Stylised, including shadows, while keeping both texture channels free.
 * I added pointed grass blades with a rooted bend for gusts and footprints.

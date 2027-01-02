@@ -1164,6 +1164,29 @@ vec3 sunScatter(vec3 origin,vec3 ray,float limit){
 }
 uniform sampler2D uC,uG; uniform vec2 uRes; uniform vec4 uLens; uniform float uFlat,uRad,uSeed; uniform mat4 uCam; uniform vec4 uBack,uFx,uCrush;
 vec3 at(vec2 uv,float d){ vec2 q=uLens.zw+(uv*2.-1.)*uLens.xy; return uFlat>.5?vec3(q,-d):vec3(q*d,-d); }
+// Three vec4s per beam: opening and radius, unit direction and length, tint.
+uniform vec4 uBeams[24];
+uniform int uBeamCount;
+vec3 shaftGlow(vec3 eye,vec3 ray,float depth){
+ vec3 sum=vec3(0.);
+ for(int i=0;i<uBeamCount;i++){
+  vec4 start=uBeams[3*i],axis=uBeams[3*i+1];
+  vec3 delta=start.xyz-eye;
+  float k=dot(ray,axis.xyz),crossing=max(.001,1.-k*k);
+  float t=(dot(ray,delta)-k*dot(axis.xyz,delta))/crossing;
+  // Viewed end-on, sample inside the beam rather than behind the eye.
+  t=mix(dot(ray,delta+axis.xyz*axis.w*.25),t,smoothstep(.001,.005,crossing));
+  vec3 closest=t*ray-delta;
+  float along=dot(closest,axis.xyz),fraction=along/axis.w;
+  float radius=start.w*(1.+1.512*max(fraction,0.));
+  vec3 offset=(closest-axis.xyz*along)/radius;
+  float d=dot(offset,offset),span=min(axis.w*.5,radius*inversesqrt(crossing));
+  float cover=smoothstep(-span,span,depth-t)*smoothstep(0.,span,t);
+  float ends=smoothstep(-.024,.051,fraction)*(1.-smoothstep(.444,1.,fraction));
+  sum+=uBeams[3*i+2].rgb*cover*ends*(exp2(-2.8*d)+.13*exp2(-.27*d));
+ }
+ return sum;
+}
 uniform float uFlameSize;
 uniform vec4 uFlame;
 float coalHash(vec3 p){
@@ -1224,9 +1247,10 @@ void main(){
   float depth=g.w>0.?g.w*(uFlat>.5?1.:length(q)):uShaftSun.w;
   c.rgb+=sunScatter(ro,rd,depth)*((uDrop[0].w>0.||uBack.a>.25)?1.:c.a);
  }
- if(uFlame.w>=0.){
+ if(uFlame.w>=0.||uBeamCount>0){
   float stopAt=g.w>0.?g.w*(uFlat>.5?1.:length(q)):1e8;
-  vec3 glow=hearthLight(ro,rd,stopAt);
+  vec3 glow=uFlame.w>=0.?hearthLight(ro,rd,stopAt):vec3(0.);
+  if(uBeamCount>0)glow+=shaftGlow(ro,rd,stopAt);
   c.rgb+=glow;
   if(uDrop[0].w<=0.&&uBack.a<=.25)c.a=max(c.a,1.-exp(-max(glow.r,max(glow.g,glow.b))));
  }
@@ -1646,6 +1670,14 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.beams != null) {
+    const triple = (a, lo, hi) => Array.isArray(a) && a.length === 3 && [0,1,2].every(i => Number.isFinite(a[i]) && a[i] >= lo && a[i] <= hi);
+    const valid = b => b && triple(b.from,-1e7,1e7) && triple(b.to,-1e7,1e7) &&
+      Math.hypot(...b.from.map((x,i) => x-b.to[i])) >= .01 && triple(b.colour,0,100) &&
+      Number.isFinite(b.width) && b.width >= .001 && b.width <= 100;
+    if (!Array.isArray(w.beams) || w.beams.length > 8 || !Array.from(w.beams).every(valid))
+      throw new FuseError('unsupported', 'Use up to eight beams with distinct endpoints, a positive width and linear RGB colour.');
+  }
   if (w.flame != null) {
     const { position, seconds = 0, size = 1 } = w.flame;
     if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||
@@ -2041,6 +2073,12 @@ class Engine {
     // box takes priority over the camera-following area.
     const slot = !wire && !solid && s.world.shafts > 0 ? this.slots.findIndex(q => this.lamps[q.i].type === 0) : -1;
     const scatter = { uShaftMap: null, uShaftSun: [0, 0, 0, 0], uMistAir: [0,0,0,0], uMistBank: [0,0,0,0] };
+    const beams = !wire && !solid && s.world.beams;
+    scatter.uBeamCount = beams ? beams.length : 0;
+    if (scatter.uBeamCount) scatter.uBeams = beams.flatMap(({from,to,width,colour}) => {
+      const delta = to.map((x,i) => x-from[i]), length = Math.hypot(...delta);
+      return [...from,width,...delta.map(x => x/length),length,...colour,0];
+    });
     const flame = s.world.flame;
     scatter.uFlame = flame && !wire ? [...flame.position, flame.seconds ?? 0] : [0, 0, 0, -1];
     scatter.uFlameSize = flame?.size ?? 1;

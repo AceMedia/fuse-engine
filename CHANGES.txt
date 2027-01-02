@@ -1,6 +1,7 @@
 == Changelog ==
 
 = Unreleased =
+* I added shafts of light between two points, with a width and colour for each opening.
 * I split the flame into three curling plumes so the base of the fire stays visible.
 * I added mushrooms and flowers to the tree workshop.
 * I added an optional animated flame with adjustable size and scene depth occlusion in Preview and Stylised views.

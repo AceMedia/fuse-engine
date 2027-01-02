@@ -106,6 +106,14 @@ const picId = v => v.id == null ? v.data : 'id:' + v.id; // a picture with a nam
 const worldId = w => w.type === 'equirect' ? picId(w) : w.type === 'clouds' ? 'clouds' + JSON.stringify(cloudsOf(w)) : w.type;
 const dotsIn = v => v && v.data && v.width > 0 && v.height > 0 && [3, 4].includes(v.data.length / v.width / v.height);
 function checkWorld(w) { // said when a world is chosen, not when it is drawn
+  if (w.beams != null) {
+    const triple = (a, lo, hi) => Array.isArray(a) && a.length === 3 && [0,1,2].every(i => Number.isFinite(a[i]) && a[i] >= lo && a[i] <= hi);
+    const valid = b => b && triple(b.from,-1e7,1e7) && triple(b.to,-1e7,1e7) &&
+      Math.hypot(...b.from.map((x,i) => x-b.to[i])) >= .01 && triple(b.colour,0,100) &&
+      Number.isFinite(b.width) && b.width >= .001 && b.width <= 100;
+    if (!Array.isArray(w.beams) || w.beams.length > 8 || !Array.from(w.beams).every(valid))
+      throw new FuseError('unsupported', 'Use up to eight beams with distinct endpoints, a positive width and linear RGB colour.');
+  }
   if (w.flame != null) {
     const { position, seconds = 0, size = 1 } = w.flame;
     if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||

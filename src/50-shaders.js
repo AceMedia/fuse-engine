@@ -223,6 +223,29 @@ vec3 sunScatter(vec3 origin,vec3 ray,float limit){
 }
 uniform sampler2D uC,uG; uniform vec2 uRes; uniform vec4 uLens; uniform float uFlat,uRad,uSeed; uniform mat4 uCam; uniform vec4 uBack,uFx,uCrush;
 vec3 at(vec2 uv,float d){ vec2 q=uLens.zw+(uv*2.-1.)*uLens.xy; return uFlat>.5?vec3(q,-d):vec3(q*d,-d); }
+// Three vec4s per beam: opening and radius, unit direction and length, tint.
+uniform vec4 uBeams[24];
+uniform int uBeamCount;
+vec3 shaftGlow(vec3 eye,vec3 ray,float depth){
+ vec3 sum=vec3(0.);
+ for(int i=0;i<uBeamCount;i++){
+  vec4 start=uBeams[3*i],axis=uBeams[3*i+1];
+  vec3 delta=start.xyz-eye;
+  float k=dot(ray,axis.xyz),crossing=max(.001,1.-k*k);
+  float t=(dot(ray,delta)-k*dot(axis.xyz,delta))/crossing;
+  // Viewed end-on, sample inside the beam rather than behind the eye.
+  t=mix(dot(ray,delta+axis.xyz*axis.w*.25),t,smoothstep(.001,.005,crossing));
+  vec3 closest=t*ray-delta;
+  float along=dot(closest,axis.xyz),fraction=along/axis.w;
+  float radius=start.w*(1.+1.512*max(fraction,0.));
+  vec3 offset=(closest-axis.xyz*along)/radius;
+  float d=dot(offset,offset),span=min(axis.w*.5,radius*inversesqrt(crossing));
+  float cover=smoothstep(-span,span,depth-t)*smoothstep(0.,span,t);
+  float ends=smoothstep(-.024,.051,fraction)*(1.-smoothstep(.444,1.,fraction));
+  sum+=uBeams[3*i+2].rgb*cover*ends*(exp2(-2.8*d)+.13*exp2(-.27*d));
+ }
+ return sum;
+}
 uniform float uFlameSize;
 uniform vec4 uFlame;
 float coalHash(vec3 p){
@@ -283,9 +306,10 @@ void main(){
   float depth=g.w>0.?g.w*(uFlat>.5?1.:length(q)):uShaftSun.w;
   c.rgb+=sunScatter(ro,rd,depth)*((uDrop[0].w>0.||uBack.a>.25)?1.:c.a);
  }
- if(uFlame.w>=0.){
+ if(uFlame.w>=0.||uBeamCount>0){
   float stopAt=g.w>0.?g.w*(uFlat>.5?1.:length(q)):1e8;
-  vec3 glow=hearthLight(ro,rd,stopAt);
+  vec3 glow=uFlame.w>=0.?hearthLight(ro,rd,stopAt):vec3(0.);
+  if(uBeamCount>0)glow+=shaftGlow(ro,rd,stopAt);
   c.rgb+=glow;
   if(uDrop[0].w<=0.&&uBack.a<=.25)c.a=max(c.a,1.-exp(-max(glow.r,max(glow.g,glow.b))));
  }

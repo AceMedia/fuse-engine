@@ -1127,8 +1127,13 @@ export async function flame({page, ok}) {
       for (const flame of [{}, {position:[NaN,0,0]}, {position:[0,0,0],size:0}, {position:[0,0,0],seconds:-1}]) {
         try { engine.setWorld({flame}); rejected.push(false); } catch (e) { rejected.push(e.code === 'unsupported'); }
       }
-      const shot = async (z, seconds, size = 1) => {
+      const beam = z => ({from:[0,1.5,z],to:[0,-.5,z],width:.08,colour:[1,.62,.23]});
+      for (const beams of [Array(9).fill(beam(1)),Array(1),[{...beam(1),width:0}],[{...beam(1),to:[0,1.5,1]}],[{...beam(1),colour:[1,NaN,0]}]]) {
+        try { engine.setWorld({beams}); rejected.push(false); } catch (e) { rejected.push(e.code === 'unsupported'); }
+      }
+      const shot = async (z, seconds, size = 1, beams) => {
         const world = {type:'colour',colour:[0,0,0],background:[0,0,0]};
+        if (beams) world.beams = beams;
         if (seconds != null) world.flame = {position:[0,0,z], seconds, size};
         const p = await engine.render({width:96,height:96,mode,samples:1,output:'float',world,lights:[],
           camera:{position:[0,.7,4],target:[0,.7,0],fovY:.8,maxAutoNear:.01}});
@@ -1138,10 +1143,13 @@ export async function flame({page, ok}) {
       const off=await shot(1), lit=await shot(1,0), moving=await shot(1,.25), small=await shot(1,0,.5), behind=await shot(-1,0), reset=await shot(1);
       const paused=await shot(1,0);
       const diff=(a,b)=>a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0);
-      return {mode,rejected,paused:diff(paused,lit),light:diff(lit,off),animation:diff(moving,lit),small:diff(small,off),behind:diff(behind,off),reset:diff(reset,off)};
+      const shafts = (...beams) => shot(0,null,1,beams);
+      const front=await shafts(beam(1)), pair=await shafts(beam(1),beam(1)), hidden=await shafts(beam(-1)), clear=await shafts();
+      return {mode,rejected,beam:diff(front,off),pair:diff(pair,off),hidden:diff(hidden,off),clear:diff(clear,off),paused:diff(paused,lit),light:diff(lit,off),animation:diff(moving,lit),small:diff(small,off),behind:diff(behind,off),reset:diff(reset,off)};
     } finally { engine.dispose(); }
   }, mode);
-  ok('flame rejects invalid clocks, scales and coordinates',report.rejected.every(Boolean),report);
+  ok('beams add, stop at geometry and clear without a flame',report.beam>1 && report.pair>report.beam && report.hidden===0 && report.clear===0,report);
+  ok('flame and beam settings reject invalid input',report.rejected.every(Boolean),report);
   ok('flame moves and scales',report.light>report.small && report.small>1 && report.animation>1 && report.paused===0,report);
   ok('solid surfaces occlude flames and disabling clears the effect',report.behind===0 && report.reset===0,report);
   }

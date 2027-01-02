@@ -1059,9 +1059,10 @@ void pressSurface(inout Mat m){
   float grassMask=smoothstep(.003,.047,m.base.g-max(m.base.b,m.base.r*.83))*smoothstep(.56,.88,abs(m.ns.y));
   if(grassMask>.01){
    vec2 field=vUv.xy*vec2(377.,188.);
-   float broad=sin(field.x*6.283185+2.2*sin(field.y*6.283185))*.09;
+   float broad=sin(field.x*6.283185+2.2*sin(field.y*6.283185))*.125;
+   broad+=.085*cos(field.y*6.283185+3.*cos(field.x*6.283185));
    float tips=cos(6.283185*(blade.x+.29*sin(blade.y*3.14159)+.23*sin(field.x*6.283185)));
-   float fine=(1.-smoothstep(.28,1.2,footprintGrass))*tips*.24;
+   float fine=(1.-smoothstep(.28,1.2,footprintGrass))*tips*.35;
    m.base.rgb*=1.+uMeadow*grassMask*(vec3(-.072,.039,-.115)+broad+fine);
   }
  }
@@ -1182,6 +1183,7 @@ uniform sampler2D uC,uG; uniform vec2 uRes; uniform vec4 uLens; uniform float uF
 vec3 at(vec2 uv,float d){ vec2 q=uLens.zw+(uv*2.-1.)*uLens.xy; return uFlat>.5?vec3(q,-d):vec3(q*d,-d); }
 // Three vec4s per beam: opening and radius, unit direction and length, tint.
 uniform vec4 uBeams[24];
+uniform vec4 uPrism;
 uniform int uBeamCount;
 vec3 shaftGlow(vec3 eye,vec3 ray,float depth){
  vec3 sum=vec3(0.);
@@ -1272,6 +1274,70 @@ void main(){
  }
  float had=c.a; vec4 bg=vec4(0.); if(uDrop[0].w>0.); else if(uBack.a>.5)bg=vec4(uBack.rgb,1.); else if(uBack.a>.25)bg=vec4(behind(envTurn(rd)),1.);
  c=c+(1.-c.a)*bg; vec3 r=look(c.rgb/max(c.a,1e-4)); if(uDrop[0].w>0.){ r=mix(dropAt(vUv,rd,gl_FragCoord.xy),r,c.a); c.a=1.; } else if(uGrid[7].z>0.&&had<1.)r+=grain(gl_FragCoord.xy)/255.*(1.-had);
+ if(uPrism.x>0.){
+  vec3 d=rd;
+  float t=uPrism.y,k=uPrism.x;
+  float depth=g.w*length(q),edge=length(fwidth(r));
+  if(g.w<=0.||(uPrism.z>0.&&depth>uPrism.z)){
+   // Fold the direction on the unit sphere. Integer petals meet at the meridian.
+   float phi=(dot(d.xz,d.xz)>1e-12?atan(d.x,-d.z):0.);
+   float pole=1.-smoothstep(.7,.99,abs(d.y));
+   float arch=.5+.5*cos(8.*phi+.46*t+3.*d.y);
+   vec2 cell=vec2((arch-.5)*1.64*pole,(d.y-.23)*6.+.27*sin(t*.54+phi*4.)*pole);
+   float radius=length(cell);
+   float turn=(radius>1e-6?atan(cell.y,cell.x):0.)+1.93*radius-.49*t;
+   float petal=cos(6.*turn+1.8*sin(3.*turn+.4*t))*exp(-.53*radius)*pole;
+   float ripple=sin(11.*radius+petal*2.7-1.1*t);
+   float warp=sin(7.*d.x+2.*d.z+t*.53)+.42*sin(14.*d.z-5.*d.y-t*.31);
+   float wave=12.*d.y+1.37*warp+1.56*petal+1.12*ripple+sin(8.*d.y-t*.6);
+   vec3 dye=.5+.5*cos(vec3(.2,2.2944,4.3888)+wave+t*.67);
+   float silk=pow(.5+.5*cos(2.3*wave-.91*t),5.);
+   float lace=pow(.5+.5*cos(25.*radius+4.*petal+1.3*ripple-.7*t),14.)*pole;
+   vec3 mist=vec3(.35,.39,.49)+.24*dye.yzx;
+   vec3 enamel=vec3(.105,.069,.198)+dye*(.41+.21*silk)+vec3(.14,.25,.23)*lace;
+   vec3 heavens=mix(mist,enamel,smoothstep(-.12,.235,d.y));
+   // Small flecks move with the sphere, never with screen pixels.
+   vec3 dust=fract(d*86.+.17*sin(t*.29+d.yzx*7.))-.5;
+   heavens+=vec3(.43,.32,.21)*smoothstep(.0,.07,.082-length(dust));
+   float roll=t*.038-.28;
+   float sector=floor(((dot(d.xz,d.xz)>1e-12?atan(d.x,-d.z):0.)-roll)*1.1140846+.5);
+   float a=sector*.8975979+roll,j=mod(sector,7.);
+   float el=.163+.066*mod(j,3.)+.026*sin(t*.64+j);
+   vec3 axis=vec3(sin(a)*cos(el),sin(el),-cos(a)*cos(el));
+   vec3 east=vec3(cos(a),0.,sin(a));
+   float rad=.084+.025*cos(j*2.6);
+   vec2 uv=vec2(dot(d,east),dot(d,cross(east,axis)))/rad;
+   float rr=length(uv);
+   if(dot(d,axis)>.95&&rr<2.4){
+    float fade=smoothstep(.15,.94,k);
+    float z=sqrt(max(0.,1.-rr*rr));
+    float w=uv.y+.22*uv.x+.025*sin(11.*uv.x+t*.7);
+    float rings=length(vec2(uv.x,w*3.95));
+    float belt=smoothstep(1.18,1.22,rings)*(1.-smoothstep(1.62,1.68,rings));
+    float day=max(0.,dot(vec3(uv,z),vec3(-.68,.61,.4)));
+    vec3 tint=.48+.46*cos(vec3(.2,2.294,4.389)+j*2.6+.36*sin(w*21.+z*3.+t*.5));
+    vec3 surface=vec3(.032,.014,.082)+tint*(.18+.69*day)+vec3(.17,.25,.42)*pow(1.-z,3.);
+    heavens+=tint*.17*exp(-4.*abs(rr-1.))*fade;
+    heavens=mix(heavens,surface,fade*(1.-smoothstep(.98,1.01,rr)));
+    heavens=mix(heavens,vec3(.98,.67,.28),belt*fade*(.58+.27*cos(43.*rings))*max(step(1.,rr),step(w,0.)));
+   }
+   r=mix(r,heavens,k);
+  }else{
+   // Restrict relief to the landscape. Match distant air to the sky.
+   float farAir=smoothstep(28.,152.,depth);
+   vec3 vivid=max(vec3(0.),(r-.45)*1.24+.386);
+   vivid+=clamp((r-.47)*edge*.49,vec3(-.09),vec3(.09));
+   vivid=mix(vivid,vec3(.46,.49,.62),.38*farAir);
+   r=mix(r,vivid,k);
+  }
+  // Apply the colour shift to the picture before editor and HUD overlays.
+  float phase=t*.47-.65*sin(t*.47);
+  float angle=radians(k*(uPrism.w>0.?38.:128.*sin(phase)+42.*sin(2.2*phase)));
+  float cs=cos(angle),sn=sin(angle);
+  float luma=dot(r,vec3(.213,.715,.072));
+  vec3 rotated=mix(vec3(luma),r,cs)+sn*vec3(r.b-luma,dot(r,vec3(.143,.140,-.283)),luma-r.r);
+  r=clamp((mix(vec3(luma),rotated,1.+k*(uPrism.w>0.?.13:.22))-.5)*(1.+k*.115)+.5,0.,1.);
+ }
  if(uGrid[0].w>0.){ float z; vec4 l=gridAt(vUv,uLens,uRes,uFlat,uCam,z); if(uView==4)l.rgb=pow(l.rgb,vec3(2.2)); if(!(g.w>0.&&z>0.&&z<=g.w*(base?1.02:1.)))l.a*=1.-had; float k=l.a+c.a*(1.-l.a); r=mix(r*c.a,l.rgb,l.a)/max(k,1e-5); c.a=k; }
  r=mix(r,r*vec3(.10,.09,.16),ed*uFx.w); c.a=max(c.a,ed*uFx.w);
  if(uCrush.x>1.){ r=pow(r,vec3(.94))*vec3(1.03,1.,.96); r=(r-.5)*1.06+.5; r=floor(clamp(r+bayer(px)*uCrush.y/uCrush.x,0.,1.)*uCrush.x+.5)/uCrush.x; c.a=c.a>.5?1.:0.; }
@@ -1694,6 +1760,11 @@ function checkWorld(w) { // said when a world is chosen, not when it is drawn
     if (!Array.isArray(w.beams) || w.beams.length > 8 || !Array.from(w.beams).every(valid))
       throw new FuseError('unsupported', 'Use up to eight beams with distinct endpoints, a positive width and linear RGB colour.');
   }
+  if (w.prism != null) {
+    const { strength, seconds = 0, distance = 0, still = false } = w.prism;
+    if (![strength,seconds,distance].every(Number.isFinite) || strength < 0 || strength > 1 || seconds < 0 || seconds > 1e7 || distance < 0 || distance > 1e7 || typeof still !== 'boolean')
+      throw new FuseError('unsupported', 'Prism needs strength from 0 to 1, non-negative seconds and distance up to 10000000, and an optional still flag.');
+  }
   if (w.flame != null) {
     const { position, seconds = 0, size = 1 } = w.flame;
     if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||
@@ -2095,6 +2166,8 @@ class Engine {
       const delta = to.map((x,i) => x-from[i]), length = Math.hypot(...delta);
       return [...from,width,...delta.map(x => x/length),length,...colour,0];
     });
+    const prism = !wire && !solid && !cam.flat && s.world.prism;
+    scatter.uPrism = prism ? [prism.strength, prism.still ? 0 : prism.seconds ?? 0, prism.distance ?? 0, prism.still ? 1 : 0] : [0,0,0,0];
     const flame = s.world.flame;
     scatter.uFlame = flame && !wire ? [...flame.position, flame.seconds ?? 0] : [0, 0, 0, -1];
     scatter.uFlameSize = flame?.size ?? 1;

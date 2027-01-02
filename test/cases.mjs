@@ -1191,3 +1191,30 @@ export async function meadow({ page, ok }) {
     ok('meadow leaves bare rock and cleared surfaces alone', !result.error && green.off===0 && green.clear===0 && Object.values(rock).every(x=>x===0), result);
   }
 }
+
+export async function prism({ page, ok }) {
+  for (const mode of ['preview','stylised']) {
+    const result = await page.evaluate(async mode => {
+      const e = await FuseEngine.create();
+      try {
+        const refused = [];
+        for (const prism of [{}, {strength:1.1}, {strength:-1}, {strength:1,seconds:Infinity}, {strength:1,distance:-1}, {strength:1,still:'false'}]) {
+          try { e.setWorld({prism}); refused.push(false); } catch (err) { refused.push(err.code==='unsupported'); }
+        }
+        await e.load({materials:[{colour:[.05,.35,.05]}],meshes:[{...FuseEngine.shapes.cube(0,0,0,1,1,1),material:0}]});
+        const draw = async prism => (await e.render({width:96,height:96,mode,samples:1,output:'float',lights:[],
+          world:{type:'colour',colour:[.32,.52,.72],background:[.14,.21,.32],prism},
+          camera:{position:[0,0,4],target:[0,0,0],fovY:.9}})).data;
+        const diff = (a,b) => a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0);
+        const plain=await draw(), off=await draw({strength:0}), a=await draw({strength:1}), b=await draw({strength:1,seconds:3});
+        const near=await draw({strength:1,distance:2}), far=await draw({strength:1,distance:10});
+        const still=await draw({strength:1,still:true}), later=await draw({strength:1,still:true,seconds:8});
+        return {mode,refused,off:diff(plain,off),on:diff(plain,a),motion:diff(a,b),near:diff(a,near),far:diff(a,far),
+          still:diff(still,later),reset:diff(plain,await draw()),error:e.gl.getError()};
+      } finally { e.dispose(); }
+    },mode);
+    ok('prism rejects invalid settings',result.refused.every(Boolean),result);
+    ok('prism sky moves, respects distance and freezes on request',result.on>1 && result.motion>1 && result.near>1 && result.far===0 && result.still===0,result);
+    ok('prism is opt-in and clears without residue',result.off===0 && result.reset===0 && !result.error,result);
+  }
+}

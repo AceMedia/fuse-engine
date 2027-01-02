@@ -274,6 +274,8 @@ class Engine {
       const delta = to.map((x,i) => x-from[i]), length = Math.hypot(...delta);
       return [...from,width,...delta.map(x => x/length),length,...colour,0];
     });
+    const prism = !wire && !solid && !cam.flat && s.world.prism;
+    scatter.uPrism = prism ? [prism.strength, prism.still ? 0 : prism.seconds ?? 0, prism.distance ?? 0, prism.still ? 1 : 0] : [0,0,0,0];
     const flame = s.world.flame;
     scatter.uFlame = flame && !wire ? [...flame.position, flame.seconds ?? 0] : [0, 0, 0, -1];
     scatter.uFlameSize = flame?.size ?? 1;

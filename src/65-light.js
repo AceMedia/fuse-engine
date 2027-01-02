@@ -114,6 +114,11 @@ function checkWorld(w) { // said when a world is chosen, not when it is drawn
     if (!Array.isArray(w.beams) || w.beams.length > 8 || !Array.from(w.beams).every(valid))
       throw new FuseError('unsupported', 'Use up to eight beams with distinct endpoints, a positive width and linear RGB colour.');
   }
+  if (w.prism != null) {
+    const { strength, seconds = 0, distance = 0, still = false } = w.prism;
+    if (![strength,seconds,distance].every(Number.isFinite) || strength < 0 || strength > 1 || seconds < 0 || seconds > 1e7 || distance < 0 || distance > 1e7 || typeof still !== 'boolean')
+      throw new FuseError('unsupported', 'Prism needs strength from 0 to 1, non-negative seconds and distance up to 10000000, and an optional still flag.');
+  }
   if (w.flame != null) {
     const { position, seconds = 0, size = 1 } = w.flame;
     if (!Array.isArray(position) || position.length !== 3 || ![0,1,2].every(i => Number.isFinite(position[i]) && Math.abs(position[i]) <= 1e7) ||

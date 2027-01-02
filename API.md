@@ -1192,3 +1192,9 @@ These need no engine either, apart from `inView`. Each has a small page in `exam
 
 ### `engine.toBlob(picture, type?, quality?)`, `engine.dispose()`
 `dispose()` frees everything on the graphics card. Call `load()` again instead if you only want another model.
+
+### Procedural plants
+
+`FuseEngine.plants.plantParts({form: "mushroom", seed: 47, variant: 2, height: 4})` returns local mesh parts with an indexed face list `f`, metre coordinates `v` and a palette `slot`. Y points up. Forms include `mushroom` and `flower`. Choose variant 0 to 4, spread, lean, segments (5 to 64) and spots (0 to 48). The palette belongs to the game. Slots 0 to 4 colour caps, 5 is the stalk and spots, and 6 is the gills or petals.
+
+`plantPair(grow, treeRecipe, plantRecipe)` accepts an existing tree grower returning a recipe with height and seed. It returns the original tree and an alternate sharing its height and seed unless overridden. Bake both at the same root. Call `plantTransition(progress)` for a pair of eased growth weights from 0 to 1. Scale about the root, or move a globe layer radially. Reverse progress to return. Collision and save IDs can stay attached to the root.

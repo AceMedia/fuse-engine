@@ -1924,6 +1924,15 @@ class Engine {
         r = area.radius; const W = M.look(l.z, [0, 0, 0]), t = 2 * r / S; let at = area.centre; for (const k of [0, 4]) { const x = [W[k], W[k + 1], W[k + 2]], d = V.dot(at, x); at = V.add(at, V.mul(x, Math.round(d / t) * t - d)); }
         const up = Math.max(r * 2, 6); Vm = M.inv(M.look(V.add(at, V.mul(l.z, up)), at)); Pm = M.proj(r, r, 0, 0, .01, up + (area.reach ?? r), true); soft = Math.max(.0012, .012 / r); }
       else if (l.type === 0) { Vm = M.inv(M.look(V.add(C, V.mul(l.z, R * 1.5)), C)); Pm = M.proj(R * 1.02, R * 1.02, 0, 0, .01 * R, R * 14, true); soft = Math.max(.0012, Math.tan(Math.acos(l.b)) * .35); }
+      else if (l.type === 2 && l.range > 0 && l.range < R) {
+        // Nothing beyond the cone's range receives this light. Keep distant
+        // scenery out of both the depth interval and the receiver bias.
+        r = l.range;
+        const t = Math.tan(Math.min(1.45, Math.acos(l.outer)));
+        Vm = M.inv(M.look(l.at, V.sub(l.at, l.z)));
+        Pm = M.proj(t, t, 0, 0, r * .002, r, false);
+        soft = clamp((l.size || l.a) * .16 / (r * .25 * t), .0012, .04);
+      }
       else { const d = V.len(V.sub(l.at, C)), out = d > R * 1.06, h = l.type === 2 && !(out && Math.asin(R / d) < Math.acos(l.outer)) ? Math.min(1.45, Math.acos(l.outer)) : out ? Math.asin(R / d) * 1.02 : 1.2, aim = out && !(l.type === 2 && h < Math.asin(R / d)) ? C : V.sub(l.at, l.z); if (l.type === 1 && !out) return; Vm = M.inv(M.look(l.at, aim)); const t = Math.tan(h); Pm = M.proj(t, t, 0, 0, Math.max(d - R * 1.05, d * .01, R * .002), d + R * 14, false); soft = clamp((l.size || l.a) / Math.max(d, 1e-6) * .16 / t, .0012, .04); }
       list.push({ i, m: M.mul(Pm, Vm), soft, bias: 2 * r / S * 1.6, r, near: l.type === 0 && area ? 1 : 0 }); });
     if (!m.shadowN || m.shadowN < list.length || !this.shadowTex) { g.free(this.shadowTex, this.shadowFb); this.shadowTex = g.shadows(S, Math.max(1, list.length)); this.shadowFb = g.hold('Framebuffer', gl.createFramebuffer(), 0); m.shadowN = Math.max(1, list.length); }

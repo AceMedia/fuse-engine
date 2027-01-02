@@ -1086,3 +1086,33 @@ export async function cartoons({ page, ok }) {
   });
   for (const n in r.same) ok(`with no hull a person is drawn as any other thing, ${n}`, r.same[n] === 0, r.same[n]); for (const n in r.on) ok(`${n} shows on a stage, by itself`, r.on[n] > 100, r.on[n]); for (const n in r.sets) ok('the cartoon called ' + n, r.sets[n][0] && !r.sets[n][1], r.sets[n]); ok('no two of them look the same', r.differ > 300, r.differ); ok('ink goes soft with a lens', r.lens[0] > 200 && r.lens[1] < r.lens[0] * .7, r.lens); ok('without a stage it is the same twice, and each setting shows', r.plain.again === 0 && ['hatch', 'dots', 'pop', 'flat'].every(n => r.plain[n] > 50), r.plain); ok('no errors from the card', !r.wrong && !r.lens[2] && !r.last, [r.wrong, r.lens[2], r.last]);
 }
+
+// A small blocker casts a shadow on a white floor. The distant squares
+// change the scene bounds without touching the light cone or the camera.
+export async function spotRange({ page, ok }) {
+  const rows = await page.evaluate(async () => {
+    const e = await FuseEngine.create(), rows = [];
+    const square = (x, y, k) => ({ positions: new Float32Array([x-k,y,-k, x+k,y,-k, x-k,y,k, x+k,y,k]), indices: new Uint32Array([0,2,1, 1,2,3]), material: 0 });
+    try {
+      for (const far of [0, 500, 2000]) {
+        const meshes = [square(0, 0, 4), square(0, .55, .24)];
+        if (far) meshes.push(square(far, 0, 1), square(-far, 0, 1));
+        await e.load({ materials: [{ colour: [1, 1, 1], roughness: 1, specular: 0 }], meshes });
+        const row = [];
+        for (const shadow of [true, false]) {
+          const p = await e.render({ mode: 'preview', width: 96, height: 96, samples: 4, output: 'float',
+            lights: [{ type: 'spot', position: [-1, 1.5, 0], direction: [1, -.95, 0], angle: 2.2, range: 8, power: 90, radius: .01, shadow }],
+            world: { type: 'colour', colour: [0, 0, 0], shadowRadius: 11 },
+            camera: { position: [.58, 2, .001], target: [.58, 0, 0], fovY: .12, maxAutoNear: .01 } });
+          let sum = 0;
+          for (let i = 0; i < p.data.length; i += 4) sum += p.data[i];
+          row.push(sum * 4 / p.data.length);
+        }
+        rows.push(row);
+      }
+      return rows;
+    } finally { e.dispose(); }
+  });
+  ok('the floor stays lit with shadows off', rows.every(([, lit]) => lit > .2 && Math.abs(lit - rows[0][1]) < .01), rows);
+  ok('a ranged spot keeps its nearby shadow in a large world', rows.every(([dark, lit]) => dark < lit * .05), rows);
+}
